@@ -1,4 +1,4 @@
-package app.ringpine;
+package com.milvasoft.ringpine;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

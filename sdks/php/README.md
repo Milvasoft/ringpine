@@ -1,5 +1,7 @@
 # Ringpine for PHP
 
+[Ringpine](https://github.com/Milvasoft/ringpine) is an open-source log server that shows what broke, not only the lines that mention it. Install with `composer require milvasoft/ringpine`.
+
 ```php
 $log = new Monolog\Logger('app');
 $log->pushHandler(new Ringpine\Handler('http://localhost:8080', 'YOUR_KEY', 'checkout'));

@@ -1,11 +1,13 @@
 # Ringpine log server: Java client
 
+[Ringpine](https://github.com/Milvasoft/ringpine) is an open-source log server that shows what broke, not only the lines that mention it. Maven coordinates: `com.milvasoft:ringpine-client:0.1.0`.
+
 This client sends to the Ringpine **log server**. It adds an appender to the logging library you already use.
 
 SLF4J with logback-classic (Spring Boot's default), `logback.xml`:
 
 ```xml
-<appender name="REMOTE" class="app.ringpine.LogServerAppender">
+<appender name="REMOTE" class="com.milvasoft.ringpine.LogServerAppender">
   <url>http://localhost:8080</url>
   <key>YOUR_KEY</key>
   <service>checkout</service>
@@ -16,7 +18,7 @@ SLF4J with logback-classic (Spring Boot's default), `logback.xml`:
 Log4j2, `log4j2.xml`:
 
 ```xml
-<Configuration packages="app.ringpine">
+<Configuration packages="com.milvasoft.ringpine">
   <Appenders><LogServer name="REMOTE" url="http://localhost:8080" key="YOUR_KEY" service="checkout" /></Appenders>
   <Loggers><Root level="info"><AppenderRef ref="REMOTE" /></Root></Loggers>
 </Configuration>

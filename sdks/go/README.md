@@ -1,6 +1,10 @@
 # Ringpine for Go
 
+[Ringpine](https://github.com/Milvasoft/ringpine) is an open-source log server that shows what broke, not only the lines that mention it. Install with `go get github.com/Milvasoft/ringpine/sdks/go`.
+
 ```go
+import ringpine "github.com/Milvasoft/ringpine/sdks/go"
+
 h := ringpine.NewHandler(ringpine.Options{URL: "http://localhost:8080", Key: "YOUR_KEY", Service: "checkout"})
 defer h.Close()
 slog.SetDefault(slog.New(h))

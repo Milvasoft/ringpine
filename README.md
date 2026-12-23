@@ -1,12 +1,20 @@
 <p><img src="brand/yatay-renkli.svg" alt="Ringpine" width="300"></p>
 
-Open-source log collection, search and incident analysis that you run on your own server. When something breaks, people and AI agents get a small, evidence-based **incident packet** instead of thousands of raw lines.
+**Ringpine tells you what broke. Most log tools give you a search box and leave the rest to you.**
 
-- **Collects** from .NET (Serilog, ILogger, NLog), Node, browser, Python, Java, Go, PHP, Ruby, Rust, OpenTelemetry and plain HTTP. Seq-compatible (CLEF) clients only need a new address.
+When errors start, Ringpine compares the time before and after and shows which error is new, which deploy it began with, the file and line it comes from, and the services it reached. You read it on one page. Your AI agent gets the same facts as one small packet instead of thousands of raw lines: in a blind test it found the cause as often as with raw log search, 11 times out of 12, and used **7.7 times fewer tokens** ([method, results and limits](docs/olcumler.md), in Turkish).
+
+![The incident page: checkout 1.5.0 was deployed, and a coupon error in CartService.cs line 142 has appeared since](docs/images/incident.png)
+
+It is open source and runs on your own server. No AI is needed to produce this page.
+
+- **Knows what is new.** Lines are grouped into patterns as they arrive, so "errors first seen since the last deploy" is a stored fact, not a search.
 - **Does not lose lines.** A request is confirmed after its lines are on disk. If the database is down, lines wait in a disk queue. If the queue is full, senders get 503 and try again.
-- **Finds what changed.** Lines are grouped into patterns as they arrive, so "errors first seen since the last deploy" is a stored fact, not a search.
 - **Masks** e-mail addresses, card numbers, tokens and passwords before they are stored, and again before anything goes to an AI.
-- **Made for AI agents.** A built-in MCP server with eight tools. In a blind test an agent found the cause as often as with raw log search and used 7.7 times fewer tokens ([method, results and limits](docs/olcumler.md), in Turkish).
+- **Works with your agent.** A built-in MCP server with eight tools.
+- **Collects** from .NET (Serilog, ILogger, NLog), Node, browser, Python, Java, Go, PHP, Ruby, Rust, OpenTelemetry and plain HTTP. Seq-compatible (CLEF) clients only need a new address.
+
+![The log page: search, filters by level and service, a chart of errors and warnings, and the lines](docs/images/logs.png)
 
 Status: 0.1, not yet used in production. There is one shared password; separate users, roles and alerts are not built yet.
 
@@ -36,20 +44,20 @@ Log.Logger = new LoggerConfiguration()
     .CreateLogger();
 ```
 
-**The packages are not on NuGet, npm, PyPI or other registries yet.** Install them from this repository:
-
-| Language | From the repository | Guide |
+| Language | Install | Guide |
 |---|---|---|
-| .NET | `dotnet add reference sdks/dotnet/Serilog` (or `MEL`, `NLog`) | [sdks/dotnet](sdks/dotnet) |
-| Node, pino, winston | `npm install ./sdks/node` | [sdks/node](sdks/node) |
-| Browser | `npm install ./sdks/browser` | [sdks/browser](sdks/browser) |
-| Python | `pip install ./sdks/python` | [sdks/python](sdks/python) |
-| Java (Logback, Log4j2) | `mvn install` in `sdks/java` | [sdks/java](sdks/java) |
-| Go | a `replace` line in `go.mod` | [sdks/go](sdks/go) |
-| PHP | a `path` repository in `composer.json` | [sdks/php](sdks/php) |
-| Ruby | `gem "ringpine-client", path: "sdks/ruby"` | [sdks/ruby](sdks/ruby) |
-| Rust | a `path` dependency | [sdks/rust](sdks/rust) |
+| .NET | `dotnet add package Ringpine.Serilog` (or `Ringpine.Extensions.Logging`, `Ringpine.NLog`) | [sdks/dotnet](sdks/dotnet) |
+| Node, pino, winston | `npm install @milvasoft/ringpine-node` | [sdks/node](sdks/node) |
+| Browser | `npm install @milvasoft/ringpine-browser` | [sdks/browser](sdks/browser) |
+| Python | `pip install ringpine-client` | [sdks/python](sdks/python) |
+| Java (Logback, Log4j2) | `com.milvasoft:ringpine-client:0.1.0` | [sdks/java](sdks/java) |
+| Go | `go get github.com/Milvasoft/ringpine/sdks/go` | [sdks/go](sdks/go) |
+| PHP | `composer require milvasoft/ringpine` | [sdks/php](sdks/php) |
+| Ruby | `gem install ringpine-client` | [sdks/ruby](sdks/ruby) |
+| Rust | `cargo add ringpine-client` | [sdks/rust](sdks/rust) |
 | Anything else | OTLP over HTTP (`/v1/logs`) or gRPC (port 4317) | [sdks/SPEC.md](sdks/SPEC.md) |
+
+The Go package is available now. The others are on their way to their registries; until yours is there, install it from its folder in this repository.
 
 Send the `version` of your application with its logs. A new version is recorded as a deploy. Your pipeline can also report it with the commit and the changed files (**Deploys → Report from your pipeline**), which lets the packet point at the suspect file.
 

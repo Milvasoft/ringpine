@@ -1,5 +1,7 @@
 # Ringpine for .NET
 
+[Ringpine](https://github.com/Milvasoft/ringpine) is an open-source log server that shows what broke, not only the lines that mention it. Packages: `Ringpine.Serilog`, `Ringpine.Extensions.Logging` and `Ringpine.NLog`.
+
 ```csharp
 // Serilog: dotnet add package Ringpine.Serilog
 Log.Logger = new LoggerConfiguration()

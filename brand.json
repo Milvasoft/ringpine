@@ -2,13 +2,14 @@
   "name": "Ringpine",
   "slug": "ringpine",
   "envPrefix": "RINGPINE",
-  "npmScope": "@ringpine-app",
+  "npmPrefix": "@milvasoft/ringpine-",
   "nugetPrefix": "Ringpine",
   "pypi": "ringpine-client",
-  "mavenGroup": "app.ringpine",
-  "goModule": "github.com/ringpine-app/ringpine-go",
-  "composer": "ringpine-app/ringpine",
+  "mavenGroup": "com.milvasoft",
+  "javaPackage": "com.milvasoft.ringpine",
+  "goModule": "github.com/Milvasoft/ringpine/sdks/go",
+  "composer": "milvasoft/ringpine",
   "gem": "ringpine-client",
   "crate": "ringpine-client",
-  "published": false
+  "published": ["go"]
 }

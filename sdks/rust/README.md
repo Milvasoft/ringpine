@@ -1,5 +1,7 @@
 # Ringpine for Rust
 
+[Ringpine](https://github.com/Milvasoft/ringpine) is an open-source log server that shows what broke, not only the lines that mention it. Install with `cargo add ringpine-client tracing tracing-subscriber`.
+
 ```rust
 use tracing_subscriber::prelude::*;
 

@@ -1,4 +1,4 @@
-package app.ringpine.e2e;
+package com.milvasoft.ringpine.e2e;
 
 import java.io.ByteArrayInputStream;
 
@@ -13,7 +13,7 @@ public class Main {
         try { failingPayment(); } catch (IllegalStateException e) { boom = e; }
         String attrs = "url=\"" + url + "\" key=\"" + key + "\" service=\"" + service + "\" env=\"e2e\" version=\"1.0.0\"";
         if (a[0].equals("logback")) {
-            String xml = "<configuration><appender name=\"R\" class=\"app.ringpine.LogServerAppender\"><url>" + url + "</url><key>" + key + "</key><service>" + service + "</service><env>e2e</env><version>1.0.0</version></appender><root level=\"INFO\"><appender-ref ref=\"R\"/></root></configuration>";
+            String xml = "<configuration><appender name=\"R\" class=\"com.milvasoft.ringpine.LogServerAppender\"><url>" + url + "</url><key>" + key + "</key><service>" + service + "</service><env>e2e</env><version>1.0.0</version></appender><root level=\"INFO\"><appender-ref ref=\"R\"/></root></configuration>";
             var ctx = (ch.qos.logback.classic.LoggerContext) org.slf4j.LoggerFactory.getILoggerFactory();
             ctx.reset();
             var c = new ch.qos.logback.classic.joran.JoranConfigurator();
@@ -25,7 +25,7 @@ public class Main {
             log.warn("Stock is low for {}", "SKU-1");
             log.error("Payment failed for {}", 7, boom);
         } else {
-            String xml = "<Configuration packages=\"app.ringpine\"><Appenders><LogServer name=\"R\" " + attrs + "/></Appenders><Loggers><Root level=\"info\"><AppenderRef ref=\"R\"/></Root></Loggers></Configuration>";
+            String xml = "<Configuration packages=\"com.milvasoft.ringpine\"><Appenders><LogServer name=\"R\" " + attrs + "/></Appenders><Loggers><Root level=\"info\"><AppenderRef ref=\"R\"/></Root></Loggers></Configuration>";
             org.apache.logging.log4j.core.config.Configurator.initialize(null, new org.apache.logging.log4j.core.config.ConfigurationSource(new ByteArrayInputStream(xml.getBytes("UTF-8"))));
             org.apache.logging.log4j.ThreadContext.put("Run", run);
             var log = org.apache.logging.log4j.LogManager.getLogger("shop.Orders");

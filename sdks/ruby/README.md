@@ -1,5 +1,7 @@
 # Ringpine for Ruby
 
+[Ringpine](https://github.com/Milvasoft/ringpine) is an open-source log server that shows what broke, not only the lines that mention it. Install with `gem install ringpine-client`.
+
 ```ruby
 require "ringpine_client"
 

@@ -5,10 +5,17 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ringpine-client"
 version = "0.1.0"
-description = "logging handler for Ringpine"
+description = "logging handler for the Ringpine log server"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
+authors = [{ name = "Milvasoft" }]
+keywords = ["logging", "logs", "ringpine"]
+
+[project.urls]
+Homepage = "https://github.com/Milvasoft/ringpine"
+Documentation = "https://github.com/Milvasoft/ringpine/tree/master/sdks/python"
+Issues = "https://github.com/Milvasoft/ringpine/issues"
 
 [tool.setuptools]
 packages = ["ringpine_client"]

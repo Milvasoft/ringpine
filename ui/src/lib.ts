@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-declare const __BRAND__: { name: string; slug: string; envPrefix: string; npmScope: string; nugetPrefix: string; pypi: string; mavenGroup: string; goModule: string; composer: string; gem: string; crate: string; published: boolean }
+declare const __BRAND__: { name: string; slug: string; envPrefix: string; npmPrefix: string; nugetPrefix: string; pypi: string; mavenGroup: string; javaPackage: string; goModule: string; composer: string; gem: string; crate: string; published: string[] }
 export const brand = __BRAND__
 
 export type Level = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'

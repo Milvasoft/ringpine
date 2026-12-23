@@ -1,3 +1,3 @@
-module github.com/ringpine-app/ringpine-go
+module github.com/Milvasoft/ringpine/sdks/go
 
 go 1.21

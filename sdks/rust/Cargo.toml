@@ -6,6 +6,9 @@ rust-version = "1.74"
 license = "Apache-2.0"
 description = "tracing layer that sends to the Ringpine log server"
 readme = "README.md"
+repository = "https://github.com/Milvasoft/ringpine"
+keywords = ["logging", "tracing", "logs", "ringpine"]
+categories = ["development-tools::debugging"]
 
 [dependencies]
 tracing-core = "0.1"

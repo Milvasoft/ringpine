@@ -1,4 +1,4 @@
-package app.ringpine;
+package com.milvasoft.ringpine;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;

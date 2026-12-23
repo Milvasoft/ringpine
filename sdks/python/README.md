@@ -1,5 +1,7 @@
 # Ringpine for Python
 
+[Ringpine](https://github.com/Milvasoft/ringpine) is an open-source log server that shows what broke, not only the lines that mention it. Install with `pip install ringpine-client`.
+
 ```python
 import logging
 from ringpine_client import RingpineHandler

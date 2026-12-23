@@ -3,7 +3,13 @@
   <PropertyGroup>
     <InvariantGlobalization />
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <Authors>$(Brand) contributors</Authors>
+    <Authors>Milvasoft</Authors>
+    <PackageProjectUrl>https://github.com/Milvasoft/ringpine</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Milvasoft/ringpine</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>logging;logs;ringpine;serilog;nlog</PackageTags>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>

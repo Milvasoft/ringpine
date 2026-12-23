@@ -25,7 +25,7 @@ export function Connect() {
 }
 function Send({ secret }: { secret: string }) {
   const list = snippets(location.origin, secret, 'checkout'), [id, setId] = useState('dotnet'), s = list.find((x) => x.id === id)!
-  return <div className="stack"><div className="row wrap" role="group" aria-label={t('sendLogs')}>{list.map((x) => <button key={x.id} className="btn small" aria-pressed={x.id === id} onClick={() => setId(x.id)}>{x.label}</button>)}</div>{s.install && !brand.published && <p className="soft">{t('notPublished')}</p>}{s.install && <Code text={s.install} />}<Code text={s.code} /></div>
+  return <div className="stack"><div className="row wrap" role="group" aria-label={t('sendLogs')}>{list.map((x) => <button key={x.id} className="btn small" aria-pressed={x.id === id} onClick={() => setId(x.id)}>{x.label}</button>)}</div>{s.install && !brand.published.includes(s.id) && <p className="soft">{t('notPublished')}</p>}{s.install && <Code text={s.install} />}<Code text={s.code} /></div>
 }
 function Agents({ secret }: { secret: string }) {
   return <div className="stack"><p className="soft">{t('mcpText')}</p>{mcpSnippets(location.origin, secret).map((s) => <div key={s.id} className="stack" style={{ gap: 6 }}><h2>{s.label}</h2><Code text={s.code} /></div>)}</div>

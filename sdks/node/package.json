@@ -1,8 +1,14 @@
 {
-  "name": "@ringpine-app/node",
+  "name": "@milvasoft/ringpine-node",
   "version": "0.1.0",
   "description": "Logger, pino transport and winston transport for Ringpine.",
   "license": "Apache-2.0",
+  "author": "Milvasoft",
+  "homepage": "https://github.com/Milvasoft/ringpine",
+  "bugs": "https://github.com/Milvasoft/ringpine/issues",
+  "repository": { "type": "git", "url": "git+https://github.com/Milvasoft/ringpine.git", "directory": "sdks/node" },
+  "keywords": ["logging", "logs", "ringpine", "pino", "winston"],
+  "publishConfig": { "access": "public" },
   "type": "module",
   "engines": { "node": ">=18" },
   "exports": {

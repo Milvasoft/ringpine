@@ -1,7 +1,9 @@
 # Ringpine for the browser
 
+[Ringpine](https://github.com/Milvasoft/ringpine) is an open-source log server that shows what broke, not only the lines that mention it. Install with `npm install @milvasoft/ringpine-browser`.
+
 ```js
-import { init } from '@ringpine-app/browser'
+import { init } from '@milvasoft/ringpine-browser'
 const log = init({ url: 'https://logs.example.com', key: 'YOUR_BROWSER_KEY', service: 'shop-web' })
 log.warn('Coupon {Code} was refused', { Code: 'WINTER' })
 ```

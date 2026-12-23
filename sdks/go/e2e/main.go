@@ -8,7 +8,7 @@ import (
 	"os"
 	"strconv"
 
-	ringpine "github.com/ringpine-app/ringpine-go"
+	ringpine "github.com/Milvasoft/ringpine/sdks/go"
 )
 
 func failingPayment() error { return errors.New("card was refused") }

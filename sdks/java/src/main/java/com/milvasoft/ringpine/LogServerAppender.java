@@ -1,4 +1,4 @@
-package app.ringpine;
+package com.milvasoft.ringpine;
 
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxyUtil;

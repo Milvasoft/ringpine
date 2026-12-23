@@ -7,7 +7,7 @@ import { delimiter } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const [url = 'http://localhost:18080', ...only] = process.argv.slice(2), root = fileURLToPath(new URL('..', import.meta.url)), exe = process.platform === 'win32' ? '.exe' : ''
 const net = `${root}dotnet/e2e/bin/Debug/net10.0/e2e.dll`, cp = `${root}java/target/classes${delimiter}${root}java/target/dependency/*`
-const CASES = { serilog: ['dotnet', net, 'serilog'], node: ['node', `${root}node/e2e.mjs`, 'node'], pino: ['node', `${root}node/e2e.mjs`, 'pino'], python: ['python', `${root}python/e2e.py`], go: [`${root}../.dev/bin/e2e-go${exe}`], java: ['java', '-cp', cp, 'app.ringpine.e2e.Main', 'logback'], rust: [`${root}rust/target/debug/examples/e2e${exe}`] }
+const CASES = { serilog: ['dotnet', net, 'serilog'], node: ['node', `${root}node/e2e.mjs`, 'node'], pino: ['node', `${root}node/e2e.mjs`, 'pino'], python: ['python', `${root}python/e2e.py`], go: [`${root}../.dev/bin/e2e-go${exe}`], java: ['java', '-cp', cp, 'com.milvasoft.ringpine.e2e.Main', 'logback'], rust: [`${root}rust/target/debug/examples/e2e${exe}`] }
 const run = ([cmd, ...args], extra) => new Promise((done) => {
   const t0 = Date.now(), p = spawn(cmd, [...args, ...extra], { env: { ...process.env, PYTHONPATH: `${root}python` } }); let err = ''
   const t = setTimeout(() => p.kill(), 40_000)

@@ -1,6 +1,11 @@
 {
-  "name": "ringpine-app/ringpine",
-  "description": "Monolog handler for Ringpine.",
+  "name": "milvasoft/ringpine",
+  "description": "Monolog handler for the Ringpine log server.",
+  "type": "library",
+  "keywords": ["logging", "logs", "monolog", "ringpine"],
+  "homepage": "https://github.com/Milvasoft/ringpine",
+  "authors": [{ "name": "Milvasoft" }],
+  "support": { "issues": "https://github.com/Milvasoft/ringpine/issues", "source": "https://github.com/Milvasoft/ringpine/tree/master/sdks/php" },
   "license": "Apache-2.0",
   "require": { "php": ">=8.1", "monolog/monolog": "^3.0", "ext-curl": "*", "ext-zlib": "*" },
   "autoload": { "psr-4": { "Ringpine\\": "src/" } }
