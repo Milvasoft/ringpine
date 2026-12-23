@@ -82,11 +82,13 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
         try
         {
             if (c.Kind == "email") { await Mail(c, o); return ""; }
-            using var q = Request(c, o, _protector.Reveal(c.Target), _protector.Reveal(c.Secret));
-            using var r = await Outbound.Http.SendAsync(q);
+            using var q = Request(c, o, _protector.Reveal(c.Target), _protector.Reveal(c.Secret), _protector.Reveal(c.Headers), _protector.Reveal(c.Body));
+            var http = c.Inner ? Outbound.Http : Outbound.Outer;
+            using var r = await http.SendAsync(q);
             if (r.IsSuccessStatusCode)
             {
-                if (MoreChannels.AfterTest(c, o, _protector.Reveal(c.Target), _protector.Reveal(c.Secret)) is { } end) using (end) using (await Outbound.Http.SendAsync(end)) { }
+                if (MoreChannels.Refused(c, await r.Content.ReadAsStringAsync()) is { Length: > 0 } why) return why;
+                if (MoreChannels.AfterTest(c, o, _protector.Reveal(c.Target), _protector.Reveal(c.Secret)) is { } end) using (end) using (await http.SendAsync(end)) { }
                 return "";
             }
 
@@ -95,11 +97,12 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException or UriFormatException or System.Net.Sockets.SocketException or MailKit.ProtocolException or MailKit.CommandException or MailKit.Security.AuthenticationException or SslHandshakeException or FormatException)
         {
-            return e is TaskCanceledException ? "timeout" : e.Message.Split('\n')[0];
+            // .NET iletinin sonuna adresi ekler; kod yalın kalsın ki arayüz çevirebilsin
+            return e is TaskCanceledException ? "timeout" : e.Message.StartsWith("address_not_allowed") ? "address_not_allowed" : e.Message.Split('\n')[0];
         }
     }
 
-    internal static HttpRequestMessage Request(Channel c, Outgoing o, string target, string secret)
+    internal static HttpRequestMessage Request(Channel c, Outgoing o, string target, string secret, string headers = "", string template = "")
     {
         if (MoreChannels.Kinds.Contains(c.Kind)) return MoreChannels.Request(c, o, target, secret);
         static string Slack(string v) => v.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
@@ -116,7 +119,10 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
             _ => new { id = o.Source.Id, time = o.Source.Ts, status = o.Source.Status, title = o.Title, text = string.Join('\n', o.Lines), url = o.Url, ack = o.Ack, data = o.Source.Data },
         };
         var json = JsonSerializer.Serialize(body, new JsonSerializerOptions(JsonSerializerDefaults.Web) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
-        var q = new HttpRequestMessage(HttpMethod.Post, c.Kind == "telegram" ? $"https://api.telegram.org/bot{secret}/sendMessage" : target) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        var custom = c.Kind == "webhook" && template.Length > 0 ? CustomBody.Content(template, headers, o) : null;
+        if (custom is not null) json = CustomBody.Fill(template, custom.Headers.ContentType!.ToString(), CustomBody.Values(o));
+        var q = new HttpRequestMessage(HttpMethod.Post, c.Kind == "telegram" ? $"https://api.telegram.org/bot{secret}/sendMessage" : target) { Content = custom ?? new StringContent(json, Encoding.UTF8, "application/json") };
+        if (c.Kind == "webhook") CustomBody.Add(q, headers);
         if (c.Kind == "webhook" && secret.Length > 0)
         {
             // Alıcı "zaman.gövde" metnini aynı anahtarla imzalayıp karşılaştırır
@@ -137,21 +143,26 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
         return card;
     }
 
+    internal static string Html(Outgoing o)
+    {
+        static string H(string v) => System.Net.WebUtility.HtmlEncode(v);
+        return o.Html ?? $"<div style=\"font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#171717;max-width:640px\"><h2 style=\"font-size:18px;margin:0 0 12px\">{H(o.Title)}</h2>{string.Concat(o.Lines.Where(l => l.Length > 0).Select(l => $"<p style=\"margin:0 0 8px\">{H(l)}</p>"))}{(o.Url.Length > 0 ? $"<p style=\"margin:16px 0 0\"><a href=\"{H(o.Url)}\" style=\"color:#0e6a4c\">{H(o.UrlText)}</a></p>" : "")}{(o.Ack.Length > 0 ? $"<p style=\"margin:8px 0 0\"><a href=\"{H(o.Ack)}\" style=\"color:#0e6a4c\">{H(o.AckText)}</a></p>" : "")}</div>";
+    }
+
     private async Task Mail(Channel c, Outgoing o)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var m = new MimeMessage { Subject = o.Title };
         m.From.Add(MailboxAddress.Parse(c.From));
         foreach (var a in c.Target.Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) m.To.Add(MailboxAddress.Parse(a));
-        static string H(string v) => System.Net.WebUtility.HtmlEncode(v);
         m.Body = new BodyBuilder
         {
             TextBody = string.Join('\n', o.Lines) + (o.Url.Length > 0 ? "\n\n" + o.Url : "") + (o.Ack.Length > 0 ? $"\n\n{o.AckText}: {o.Ack}" : ""),
-            HtmlBody = o.Html ?? $"<div style=\"font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#171717;max-width:640px\"><h2 style=\"font-size:18px;margin:0 0 12px\">{H(o.Title)}</h2>{string.Concat(o.Lines.Where(l => l.Length > 0).Select(l => $"<p style=\"margin:0 0 8px\">{H(l)}</p>"))}{(o.Url.Length > 0 ? $"<p style=\"margin:16px 0 0\"><a href=\"{H(o.Url)}\" style=\"color:#0e6a4c\">{H(o.UrlText)}</a></p>" : "")}{(o.Ack.Length > 0 ? $"<p style=\"margin:8px 0 0\"><a href=\"{H(o.Ack)}\" style=\"color:#0e6a4c\">{H(o.AckText)}</a></p>" : "")}</div>",
+            HtmlBody = Html(o),
         }.ToMessageBody();
-        await Outbound.Resolve(c.Host, cts.Token);
         using var s = new SmtpClient { Timeout = 15_000 };
-        await s.ConnectAsync(c.Host, c.Port, c.Security switch { "ssl" => SecureSocketOptions.SslOnConnect, "none" => SecureSocketOptions.None, _ => SecureSocketOptions.StartTls }, cts.Token);
+        await using var line = await Outbound.Open(c.Host, c.Port, !c.Inner, cts.Token);
+        await s.ConnectAsync(line, c.Host, c.Port, c.Security switch { "ssl" => SecureSocketOptions.SslOnConnect, "none" => SecureSocketOptions.None, _ => SecureSocketOptions.StartTls }, cts.Token);
         if (c.UserName.Length > 0) await s.AuthenticateAsync(c.UserName, _protector.Reveal(c.Secret), cts.Token);
         await s.SendAsync(new MailKit.SendRequest(m), cts.Token);
         await s.DisconnectAsync(true, cts.Token);

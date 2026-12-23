@@ -148,7 +148,7 @@ public static class StatusEndpoints
         {
             enabled = s.Rules.Enabled, off = !s.Enabled && s.Rules.Enabled, publicUrl = m.General.PublicUrl,
             monitors = w.All.Where(x => scope.Allows(x.Project, x.Service)).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).Select(x => new { x.Id, x.Name, x.Kind }),
-            mail = admin ? m.Channels.Where(x => x is { Kind: "email", Enabled: true }).Select(x => new { x.Id, x.Name }) : null,
+            mail = admin ? m.Channels.Where(x => x is { Kind: "email", Enabled: true, Project: null }).Select(x => new { x.Id, x.Name }) : null,
             pages = s.Pages.Where(p => admin || Allowed(scope, p, w.All)).OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).Select(p => new
             {
                 p.Id, p.Name, p.Slug, p.Description, p.Published, p.Theme, p.Language, p.Days, p.Groups, locked = p.Password.Length > 0, p.Host, p.Index, p.AutoIncidents, p.AutoAfter, p.MailChannel, logo = p.LogoHash.Length > 0,
@@ -211,7 +211,7 @@ public static class StatusEndpoints
         var p = Shape(old, r with { Host = host }, Mine(c.Actor().Scope(Perm.Alerts), w.All));
         if (s.Pages.Any(x => x.Id != p.Id && x.Slug == p.Slug)) throw new ArgumentException("status_slug_used");
         if (host.Length > 0 && s.Pages.Any(x => x.Id != p.Id && x.Host == host)) throw new ArgumentException("status_host_used");
-        if (p.MailChannel.Length > 0 && p.MailChannel != old?.MailChannel && m.Channels.All(x => x.Id != p.MailChannel || x.Kind != "email")) throw new ArgumentException("status_mail");
+        if (p.MailChannel.Length > 0 && p.MailChannel != old?.MailChannel && m.Channels.All(x => x.Id != p.MailChannel || x.Kind != "email" || x.Project is not null)) throw new ArgumentException("status_mail");
         return p;
     }
 

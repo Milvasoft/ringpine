@@ -7,13 +7,16 @@ using LogServer.Access;
 
 namespace LogServer.Alerts;
 
-/// <summary>PagerDuty, Discord, Mattermost ve ntfy: hedefin denetimi ve gönderilen istek.</summary>
+/// <summary>PagerDuty, Discord, Mattermost, ntfy, Crewhall ve Notifike: hedefin denetimi ve gönderilen istek.</summary>
 public static partial class MoreChannels
 {
-    public static readonly string[] Kinds = ["pagerduty", "discord", "mattermost", "ntfy"];
+    public static readonly string[] Kinds = ["pagerduty", "discord", "mattermost", "ntfy", "crewhall", "notifike"];
+    public static readonly Dictionary<string, int> Vias = new() { ["email"] = 1, ["sms"] = 2, ["push"] = 3, ["whatsapp"] = 4 };
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     [GeneratedRegex("^[A-Za-z0-9]{32}$")] private static partial Regex RoutingKey();
     [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")] private static partial Regex Topic();
+    [GeneratedRegex(@"^\+?[0-9][0-9 ()-]{5,24}$")] private static partial Regex Phone();
+    [GeneratedRegex("^[A-Za-z0-9._-]{1,100}$")] private static partial Regex TemplateKey();
     [GeneratedRegex(@"[\\*_~`|>\[\]#]")] private static partial Regex Marks();
 
     public static Channel Build(Protector p, Channel? old, string kind, string id, string name, string given, AlertEndpoints.ChannelRequest r)
@@ -28,6 +31,24 @@ public static partial class MoreChannels
             if (given.Length == 0 && old is null) throw new ArgumentException("notify_routing_key");
             if (given.Length == 0 && old!.Target != to) throw new ArgumentException("secret_again");
             return new(id, kind, name, r.Enabled, to, given.Length > 0 ? p.Protect(given) : old!.Secret);
+        }
+
+        if (kind == "notifike")
+        {
+            // Adres sır değildir; kayıtlı anahtar başka sunucuya gönderilmez
+            var to = Outbound.Url(r.Target, "channel", "https", "http");
+            var via = r.Via ?? old?.Via ?? "email";
+            if (!Vias.ContainsKey(via)) throw new ArgumentException("notify_via");
+            if (given.Length == 0 && (old is null || old.Secret.Length == 0)) throw new ArgumentException("notify_api_key");
+            if (given.Any(x => x is <= ' ' or > '~')) throw new ArgumentException("notify_api_key");
+            if (given.Length == 0 && old!.Target != to) throw new ArgumentException("secret_again");
+            var list = (r.To ?? "").Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().ToArray();
+            if (list.Length is 0 or > 50 || list.Any(x => via switch { "email" => !MimeKit.MailboxAddress.TryParse(x, out var m) || m.Address != x || !x.Contains('@'), "push" => x.Length > 4096 || x.Any(char.IsWhiteSpace), _ => !Phone().IsMatch(x) })) throw new ArgumentException(via == "email" ? "email_invalid" : via == "push" ? "notify_push_to" : "notify_phone");
+            var template = r.Template?.Trim() ?? "";
+            if (template.Length > 0 && !TemplateKey().IsMatch(template)) throw new ArgumentException("notify_template");
+            // WhatsApp, konuşma başlatan mesajda yalnızca onaylı şablona izin verir
+            if (via == "whatsapp" && template.Length == 0) throw new ArgumentException("notify_template_needed");
+            return new(id, kind, name, r.Enabled, to, given.Length > 0 ? p.Protect(given) : old!.Secret, Via: via, To: string.Join(", ", list), Template: template);
         }
 
         var before = p.Reveal(old?.Target);
@@ -63,7 +84,7 @@ public static partial class MoreChannels
         return Cut($"{Settings.Brand.ToLowerInvariant()}/{(n.RuleId.Length > 0 ? n.RuleId : n.Data.Kind)}/{what}".TrimEnd('/'), 255);
     }
 
-    private static string Severity(Notice n) => n.Data.Kind is "test" or "report" ? "info" : n.Kind != "system" ? "error" : n.Data.Problem is "database" or "queue" ? "critical" : "warning";
+    internal static string Severity(Notice n) => n.Data.Kind is "test" or "report" ? "info" : n.Kind != "system" ? "error" : n.Data.Problem is "database" or "queue" ? "critical" : "warning";
 
     public static HttpRequestMessage Request(Channel c, Outgoing o, string target, string secret)
     {
@@ -84,6 +105,12 @@ public static partial class MoreChannels
                 return Post(target, new { allowed_mentions = new { parse = Array.Empty<string>() }, embeds = new[] { new { title = Cut(Plain(o.Title), 256), description = Cut(Plain(text), Math.Clamp(4000 - more.Length, 200, 3500)) +(more.Length > 0 ? "\n\n" + more : ""), color = ok ? 0x16A34A : n.Data.Kind is "test" or "report" ? 0x737373 : 0xDC2626 } } });
             case "mattermost":
                 return Post(target, new { text = $"**{Quiet(o.Title)}**\n{Cut(Quiet(text), 12000)}" + string.Concat(new[] { (o.Url, o.UrlText), (o.Ack, o.AckText) }.Where(l => l.Item1.Length > 0).Select(l => $"\n[{Plain(l.Item2)}]({l.Item1})")) });
+            case "crewhall":
+                var buttons = new[] { (o.Url, o.UrlText), (o.Ack, o.AckText) }.Where(l => l.Item1.Length > 0).Select(l => new { text = Cut(l.Item2, 80), url = l.Item1 }).ToArray();
+                return Post(target, new { card = new Dictionary<string, object> { ["severity"] = ok ? "success" : Severity(n) switch { "info" => "info", "warning" => "warning", _ => "critical" }, ["title"] = Cut(o.Title, 300), ["source"] = Settings.Brand, ["buttons"] = buttons }
+                    .With("subtitle", Cut(n.Data.Service + (n.Data.Env.Length > 0 ? $" ({n.Data.Env})" : ""), 300)).With("text", Cut(text, 4000)) });
+            case "notifike":
+                return Notifike(c, o, target, secret);
             default:
                 var i = target.LastIndexOf('/');
                 var actions = new[] { (o.Url, o.UrlText), (o.Ack, o.AckText) }.Where(l => l.Item1.Length > 0).Select(l => new { action = "view", label = l.Item2, url = l.Item1 }).ToArray();
@@ -92,6 +119,65 @@ public static partial class MoreChannels
                 if (secret.Length > 0) q.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
                 return q;
         }
+    }
+
+    private static HttpRequestMessage Notifike(Channel c, Outgoing o, string target, string secret)
+    {
+        var n = o.Source;
+        var text = string.Join('\n', o.Lines.Where(l => l.Length > 0));
+        var values = CustomBody.Values(o);
+        // WhatsApp şablon değerinde satır sonu kabul etmez
+        if (c.Via == "whatsapp") foreach (var k in values.Keys.ToList()) values[k] = Cut(values[k].Replace("\n", " · "), 900);
+        static object[] Pairs(IEnumerable<KeyValuePair<string, string>> v) => [.. v.Select(x => new { key = x.Key, value = x.Value })];
+        var links = string.Concat(new[] { o.Url, o.Ack }.Where(l => l.Length > 0).Select(l => "\n" + l));
+        var body = new Dictionary<string, object>
+        {
+            ["channel"] = Vias.GetValueOrDefault(c.Via, 1), ["priority"] = n.Status == "resolved" || Severity(n) == "info" ? 5 : 9, ["tags"] = new[] { Settings.Brand.ToLowerInvariant() },
+            // Aynı mesaj yeniden denenirse karşı taraf ikinci kez göndermez
+            ["recipients"] = c.To.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(to =>
+            {
+                var r = new Dictionary<string, object> { ["to"] = to, ["externalId"] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes($"{n.Id}|{n.Ts.Ticks}|{n.Status}|{c.Id}|{to}"))) };
+                if (c.Template.Length > 0) r["variables"] = Pairs(values);
+                return r;
+            }).ToArray(),
+        };
+        if (c.Template.Length > 0) body["templateKey"] = c.Template;
+        else
+        {
+            // SMS'in konusu yoktur ve uzunluğu ücretlidir: başlık, ilk satır ve bağlantılar yeter
+            if (c.Via != "sms") body["subject"] = Cut(o.Title.ReplaceLineEndings(" "), 500);
+            body["body"] = c.Via switch { "email" => Sender.Html(o), "sms" => Cut(o.Title + (o.Lines.FirstOrDefault(l => l.Length > 0) is { } l ? "\n" + l : ""), 300) + links, _ => Cut(text.Length > 0 ? text : o.Title, 1000) };
+        }
+        if (c.Via == "push") body["data"] = Pairs(new[] { KeyValuePair.Create("url", o.Url), KeyValuePair.Create("status", n.Status) }.Where(x => x.Value.Length > 0));
+        var q = Post(target + "/api/v1.0/notifications/send", body);
+        q.Headers.TryAddWithoutValidation("X-Api-Key", secret);
+        return q;
+    }
+
+    /// <summary>Hatayı 200 ile dönen hizmetler için: cevap kabul edilmediğini söylüyorsa nedeni, yoksa boş.</summary>
+    public static string Refused(Channel c, string answer)
+    {
+        if (c.Kind == "webhook" && c.Body.Length > 0)
+        {
+            // DingTalk, WeCom ve Feishu (Lark) reddettiği mesaja da 200 der; nedeni errcode ya da code alanındadır
+            try
+            {
+                using var d = JsonDocument.Parse(answer);
+                var x = d.RootElement;
+                string? Said(string code, string text) => x.ValueKind == JsonValueKind.Object && x.TryGetProperty(code, out var n) && n.ValueKind == JsonValueKind.Number && n.GetDouble() != 0 && x.TryGetProperty(text, out var t) && t.ValueKind == JsonValueKind.String ? Cut($"{n} {t.GetString()}", 200) : null;
+                return Said("errcode", "errmsg") ?? Said("code", "msg") ?? "";
+            }
+            catch (JsonException) { return ""; }
+        }
+
+        if (c.Kind != "notifike") return "";
+        try
+        {
+            using var d = JsonDocument.Parse(answer);
+            if (d.RootElement.ValueKind == JsonValueKind.Object && d.RootElement.TryGetProperty("isSuccess", out var ok) && ok.ValueKind == JsonValueKind.True) return "";
+            return d.RootElement.TryGetProperty("messages", out var m) && m.ValueKind == JsonValueKind.Array && m.GetArrayLength() > 0 && m[0].TryGetProperty("message", out var t) && t.GetString() is { Length: > 0 } said ? Cut(said, 200) : "notify_unexpected";
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return "notify_unexpected"; }
     }
 
     /// <summary>Deneme mesajı nöbetçinin üzerinde açık kalmasın: hemen ardından kapatılır.</summary>

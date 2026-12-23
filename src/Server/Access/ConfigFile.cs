@@ -64,7 +64,7 @@ public static class ConfigKinds
     private static void Shown(JsonObject v) { if (v["project"]?.GetValue<string>() is { } p) v["project"] = Project.Shown(p); }
     private static string? Known(MetaStore m, string? project) => string.IsNullOrEmpty(project) ? null : m.Projects.FirstOrDefault(p => p.Id == Project.Stored(project))?.Id ?? throw new ArgumentException("project_unknown");
     /// <summary>Arayüzde bilinmeyen kanal sessizce düşer; dosyada bu bir yazım hatasıdır.</summary>
-    private static void Channels(MetaStore m, IEnumerable<string>? ids) { if (ids?.Any(x => m.Channels.All(c => c.Id != x)) == true) throw new ArgumentException("file_channel_unknown"); }
+    private static void Channels(MetaStore m, IEnumerable<string>? ids, string? project) { var at = string.IsNullOrEmpty(project) ? null : Project.Stored(project); if (ids?.Any(x => m.Channels.All(c => c.Id != x || !AlertEndpoints.Fits(m, c, at))) == true) throw new ArgumentException("file_channel_unknown"); }
     private static string Slot(string id, string field) => $"${{channel.{id}.{field}}}";
 
     /// <summary>Kontrolün dosyaya yazılabilen alanları. Buraya eklenmemiş bir alanı dolu olan kontrol (parola, başlık, gövde gibi) dosyaya hiç girmez: sır sızmasın, alanı eksik bir kontrol de kurulmasın.</summary>
@@ -86,17 +86,25 @@ public static class ConfigKinds
     [
         ConfigKind.Of<Project, ApiEndpoints.ProjectRequest>("projects", "project", Perm.Projects, (c, _) => Now(c.Meta.Projects), p => Project.Shown(p.Id), p => p.Name,
             (_, id, old, r) => Project.IdFormat().IsMatch(id) ? new(Project.Stored(id), AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), AccessEndpoints.Text(r.Description, 300), old?.Created ?? DateTime.UtcNow) : throw new ArgumentException("project_id_invalid"),
-            keep: async (c, ch, p, ct) => c.Meta.Keys.Any(k => k.Project == p.Id) || c.Meta.Roles.Any(r => r.Limits?.Any(l => l.Project == p.Id) == true) || c.Meta.Rules.Any(r => r.Project == p.Id) || await Watches.Uses(c.Meta, p.Id, ct) ? "project_used"
+            keep: async (c, ch, p, ct) => c.Meta.Keys.Any(k => k.Project == p.Id) || c.Meta.Roles.Any(r => r.Limits?.Any(l => l.Project == p.Id) == true) || c.Meta.Rules.Any(r => r.Project == p.Id) || c.Meta.Channels.Any(x => x.Project == p.Id) || await Watches.Uses(c.Meta, p.Id, ct) ? "project_used"
                 : (await ch.Query($"SELECT 1 AS x FROM {ch.Db}.logs WHERE project = {{p:String}} LIMIT 1", new Dictionary<string, object> { ["p"] = p.Id }, ct)).Count > 0 ? "project_has_logs" : null),
         ConfigKind.Of<Channel, AlertEndpoints.ChannelRequest>("channels", "channel", Perm.Settings, (c, _) => Now(c.Meta.Channels), x => x.Id, x => x.Name,
-            (c, id, old, r) => old is not null && r.Kind != old.Kind ? throw new ArgumentException("file_channel_kind") : AlertEndpoints.Build(c.Protector, old, r) with { Id = id },
+            (c, id, old, r) => old is not null && r.Kind != old.Kind ? throw new ArgumentException("file_channel_kind") 
+                // Dosyadaki boş değer "yer tutucu duruyor, kayıtlıyı koru" demektir; hiç yazılmamış alan ise silinmiştir
+                : AlertEndpoints.Build(c.Http, c.Meta, c.Protector, old, r with { Headers = r.Headers is null ? "" : r.Headers.Length == 0 ? null : r.Headers, Body = r.Body is null ? "" : r.Body.Length == 0 ? null : r.Body }) with { Id = id },
             (x, v) =>
             {
                 // Webhook adresini bilen herkes oraya yazabilir; adres de sır sayılır
-                if (x.Kind is not ("email" or "telegram" or "pagerduty")) v["target"] = Slot(x.Id, "target");
+                if (x.Kind is not ("email" or "telegram" or "pagerduty" or "notifike")) v["target"] = Slot(x.Id, "target");
                 if (x.Secret.Length > 0) v["secret"] = Slot(x.Id, "secret"); else v.Remove("secret");
+                if (x.Headers.Length > 0) v["headers"] = Slot(x.Id, "headers"); else v.Remove("headers");
+                // Bazı hizmetler anahtarı gövdede ister
+                if (x.Body.Length > 0) v["body"] = Slot(x.Id, "body"); else v.Remove("body");
                 if (x.Kind != "email") foreach (var k in new[] { "host", "port", "userName", "from", "security" }) v.Remove(k);
-            }, secrets: ["target", "secret"]),
+                if (x.Kind != "notifike") foreach (var k in new[] { "via", "to" }) v.Remove(k);
+                if (x.Template.Length == 0) v.Remove("template");
+                Shown(v);
+            }, secrets: ["target", "secret", "headers", "body"]),
         ConfigKind.Of<Role, AccessEndpoints.RoleRequest>("roles", "role", Perm.Users, (c, _) => Now(c.Meta.Roles.Where(r => r.Id != "admin")), r => r.Id, r => r.Name,
             (c, id, old, r) =>
             {
@@ -110,12 +118,12 @@ public static class ConfigKinds
         ConfigKind.Of<ProcessingRule, ProcessingRule>("processing", "processing", Perm.Settings, (c, _) => Now(c.Meta.Processing), x => x.Id, x => x.Name,
             (c, id, _, r) => (r with { Id = id, Project = Known(c.Meta, r.Project) }).Checked(), (_, v) => Shown(v), most: ProcessingRule.Max),
         ConfigKind.Of<Rule, AlertEndpoints.RuleRequest>("rules", "rule", Perm.Alerts, (c, _) => Now([.. c.Meta.Rules.Select(x => x.Kind == "new_error" ? x with { Threshold = 0 } : x)]) /* eski kurulumun hazır kuralında 1 yazar, anlamı yoktur */, x => x.Id, x => x.Name,
-            (c, id, old, r) => { Channels(c.Meta, r.Channels); Channels(c.Meta, r.Escalate?.Channels); return AlertEndpoints.Build(c.Http, c.Meta, id, r) with { MutedUntil = old?.MutedUntil }; }, (_, v) => Shown(v)),
+            (c, id, old, r) => { Channels(c.Meta, r.Channels, r.Project); Channels(c.Meta, r.Escalate?.Channels, r.Project); return AlertEndpoints.Build(c.Http, c.Meta, id, r) with { MutedUntil = old?.MutedUntil }; }, (_, v) => Shown(v)),
         // Haber bekleyen işler dosyaya girmez: adresleri tek kez gösterilen bir sırdır, dosyadan kurulan bir işe kimse ulaşamaz
         ConfigKind.Of<Watch, MonitorEndpoints.UptimeRequest>("uptime", Watches.Kind, Perm.Settings, async (c, ct) => (await Stored<Watch>(c, Watches.Kind, ct)).Where(x => x.Target is { } t && Check(t) is not null), x => x.Id, x => x.Name,
             (c, id, old, r) =>
             {
-                Channels(c.Meta, r.Channels);
+                Channels(c.Meta, r.Channels, r.Project ?? Project.DefaultName);
                 if (old is not null && r.Kind is not null && r.Kind != old.Kind) throw new ArgumentException("file_check_kind");
                 return MonitorEndpoints.Build(c.Http, c.Meta, old, string.IsNullOrEmpty(r.Url) ? r with { Url = old?.Target?.Url } : r) with { Id = id };
             },
@@ -127,9 +135,9 @@ public static class ConfigKinds
                 if (x.Target!.Url.Contains('?')) v["url"] = $"${{uptime.{x.Id}.url}}";
             }, secrets: ["url"], most: MonitorEndpoints.MaxUptime),
         ConfigKind.Of<Slo, MonitorEndpoints.SloRequest>("slos", Watches.SloKind, Perm.Alerts, (c, ct) => Stored<Slo>(c, Watches.SloKind, ct), x => x.Id, x => x.Name,
-            (c, id, old, r) => { Channels(c.Meta, r.Channels); return MonitorEndpoints.Build(c.Http, c.Meta, old, r) with { Id = id }; }, (_, v) => Shown(v), most: MonitorEndpoints.MaxSlos),
+            (c, id, old, r) => { Channels(c.Meta, r.Channels, r.Project ?? Project.DefaultName); return MonitorEndpoints.Build(c.Http, c.Meta, old, r) with { Id = id }; }, (_, v) => Shown(v), most: MonitorEndpoints.MaxSlos),
         ConfigKind.Of<Report, Reports.ReportRequest>("reports", "report", Perm.Alerts, (c, ct) => Stored<Report>(c, "report", ct), x => x.Id, x => x.Name,
-            (c, id, old, r) => { Channels(c.Meta, r.Channels); return Reports.Build(c.Http, c.Meta, id, r, old); }, (_, v) => Shown(v), most: 200),
+            (c, id, old, r) => { Channels(c.Meta, r.Channels, r.Project); return Reports.Build(c.Http, c.Meta, id, r, old); }, (_, v) => Shown(v), most: 200),
         ConfigKind.Of<Dashboard, Workspace.DashboardRequest>("dashboards", "dashboard", Perm.Dashboards, (c, ct) => Stored<Dashboard>(c, "dashboard", ct), x => x.Id, x => x.Name,
             (c, id, _, r) => r.Widgets?.Any(w => string.IsNullOrWhiteSpace(w.Id)) == true ? throw new ArgumentException("file_widget_id") : Workspace.Build(id, c.Http.Actor().Name, r)),
         // Kişiye özel aramalar dosyaya girmez
@@ -317,7 +325,7 @@ public static partial class ConfigFile
                     if (k.Record == Watches.Kind && old is null && await c.Meta.Get(Watches.Kind, id, ct) is not null) { Bad("file_id_used"); continue; }
                     c.Meta.Assume(k.Record, k.Record == "project" ? Project.Stored(id) : id, next.Value);
                     var fields = Fields(old?.View, next.View);
-                    if (old?.Value is Channel a && next.Value is Channel b) foreach (var (field, was, now_) in new[] { ("target", a.Target, b.Target), ("secret", a.Secret, b.Secret) }) if (fields.All(x => x.Name != field) && c.Protector.Reveal(was) != c.Protector.Reveal(now_)) fields.Add(new(field, null, null));
+                    if (old?.Value is Channel a && next.Value is Channel b) foreach (var (field, was, now_) in new[] { ("target", a.Target, b.Target), ("secret", a.Secret, b.Secret), ("headers", a.Headers, b.Headers), ("body", a.Body, b.Body) }) if (fields.All(x => x.Name != field) && c.Protector.Reveal(was) != c.Protector.Reveal(now_)) fields.Add(new(field, null, null));
                     if (old?.Value is Watch { Target: { } was2 } && next.Value is Watch { Target: { } now2 } && was2.Url != now2.Url && fields.All(x => x.Name != "url")) fields.Add(new("url", null, null));
                     plan.Changes.Add(new(k.Name, id, next.Name, old is null ? "add" : fields.Count > 0 ? "change" : "same", fields));
                     if (old is null || fields.Count > 0) plan.Writes.Add((k, next, false));

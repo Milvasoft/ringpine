@@ -10,7 +10,7 @@ interface Result { added: number; rows: Row[] }
 const why = (k: string) => tOr(`monImp.${k}`, tOr(`err.${k}`, k))
 
 /** Uptime Kuma yedeği: dosya seçilince ne olacağı gösterilir, kayıt ikinci adımdadır. */
-export function ImportMonitors({ channels, onSaved, onClose }: { channels: (value: string[], onChange: (v: string[]) => void) => ReactNode; onSaved: () => void; onClose: () => void }) {
+export function ImportMonitors({ channels, onSaved, onClose }: { channels: (value: string[], onChange: (v: string[]) => void, project: string) => ReactNode; onSaved: () => void; onClose: () => void }) {
   const [file, setFile] = useState<{ name: string; backup: unknown }>(), [seen, setSeen] = useState<Result>(), [done, setDone] = useState<Result>(), [bad, setBad] = useState(false), act = useAct()
   const [v, setV] = useState({ project: new URLSearchParams(location.search).get('project') || 'default', service: '', channels: [] as string[] }), places = usePlaces(v.project)
   // Yer hızlı değişince eski yerin yanıtı sonra gelebilir
@@ -34,7 +34,7 @@ export function ImportMonitors({ channels, onSaved, onClose }: { channels: (valu
           <div className="row"><label className="btn filebtn">{t('chooseFile')}<input type="file" className="vh" accept=".json,application/json" data-tour="monitor-import-file" disabled={act.busy} onChange={(e) => { read(e.target.files?.[0]); e.target.value = '' }} /></label>{file && <span className="soft any">{file.name}</span>}</div>
           {bad && <p className="note bad" role="alert">{t('err.import_invalid')}</p>}
           <ProjectField tour="monitor-project" value={v.project} onChange={(project) => set({ project })} all={false} /><ServiceField tour="monitor-service" list={places.services} value={v.service} onChange={(service) => set({ service })} />
-          {channels(v.channels, (x) => set({ channels: x }))}</>}
+          {channels(v.channels, (x) => set({ channels: x }), v.project)}</>}
         {fresh.length > 0 && <div className="stack" style={{ gap: 12 }}><p className="note warn" role="status">{t('monImportAddresses')}</p>{fresh.map((x, i) => <div key={i} className="stack" style={{ gap: 4 }}><b className="any">{x.name}</b><Code text={`${location.origin}/ping/${x.token}`} tour="monitor-address-copy" /></div>)}</div>}
         {shown && (shown.rows.length ? <div className="stack" style={{ gap: 4 }}><b role="status">{done ? tf('monImportDone', { n: done.added }) : tf('monImportFound', { n: shown.added, all: shown.rows.length })}</b>
           <div className="sessions">{shown.rows.map((x, i) => <div key={i} className="item stack" style={{ gap: 2 }}><span className="row wrap" style={{ gap: '2px 8px' }}><span className={'any' + (x.error ? ' faint' : '')}>{x.name}</span>{x.error ? <span className="tag grew">{t('monImportSkipped')}</span> : x.enabled === false && <span className="tag">{t('mon.state.paused')}</span>}</span>

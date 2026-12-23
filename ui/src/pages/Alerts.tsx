@@ -5,7 +5,7 @@ import { setParams, useApi, useLocation, useProjects } from '../lib'
 import { send, useAct, useCan } from '../me'
 import { Bar, Checks, Confirm, Drawer, Empty, Err, Field, Head, Icon, Link, Menu, Select, Switch, useToast, type Item } from '../ui'
 import { typed, unitOf, withUnit, type Metric } from '../units'
-import { kindName } from './Channels'
+import { kindName, useFits } from './Channels'
 import { AlertTabs, EscalateFields, type Escalate } from './AlertBits'
 import { ANOMALY, ANOMALY_MINUTES, AnomalyFields, AnomalyPreview, type AnomalySeen, type AnomalySetting } from './Anomaly'
 import { HOST_WHATS, HostFields, hostCondition, hostOk, type HostSeen, type HostSetting } from './HostRule'
@@ -16,7 +16,7 @@ import { EnvField, ProjectField, ServiceField, usePlaces } from './Places'
 type Kind = 'new_error' | 'above' | 'below' | 'metric_above' | 'metric_below' | 'anomaly' | 'host' | 'system'
 const metric = (k: Kind) => k === 'metric_above' || k === 'metric_below'
 interface R { mine: boolean; project: string | null; mutedUntil: string | null; measure: Measure | null; id: string; name: string; kind: Kind; enabled: boolean; query: string; service: string; env: string; threshold: number; minutes: number; channels: string[]; escalate: Escalate | null; anomaly: AnomalySetting | null; host: HostSetting | null; status: string | null; last: string | null }
-interface Ch { id: string; name: string; kind: 'email'; enabled: boolean }
+interface Ch { id: string; name: string; kind: 'email'; enabled: boolean; project?: string | null }
 
 const condition = (r: R, metrics: Metric[]) => {
   if (r.kind === 'system') return t('cond.system')
@@ -66,10 +66,11 @@ export function Alerts() {
 }
 
 const MINUTES = [1, 5, 10, 15, 30, 60, 180, 360, 720, 1440]
-function Form({ r, start, startHost = '', known, system, channels, onSaved, onClose }: { r: R | null; start?: Measure; startHost?: string; known: Metric[]; system: boolean; channels: Ch[]; onSaved: () => void; onClose: () => void }) {
+function Form({ r, start, startHost = '', known, system, channels: every, onSaved, onClose }: { r: R | null; start?: Measure; startHost?: string; known: Metric[]; system: boolean; channels: Ch[]; onSaved: () => void; onClose: () => void }) {
   const can = useCan(), here = new URLSearchParams(location.search).get('project') ?? '', { all: projects, many } = useProjects()
   const first = useMemo(() => ({ name: r ? ruleName(r) : start ? start.metric + (start.query ? ` (${start.query})` : '') : '', kind: r?.kind ?? ((start ? 'metric_above' : startHost ? 'host' : 'above') as Kind), host: r?.host ?? ({ what: 'down', hosts: startHost ? [startHost] : [] } as HostSetting), enabled: r?.enabled ?? true, query: r?.query ?? 'level >= error', project: r?.project ?? here, service: r?.service ?? start?.service ?? '', env: r?.env ?? '', threshold: String(Number(r?.threshold ?? 100) / typed(unitOf(known.find((x) => x.name === r?.measure?.metric))).scale), minutes: r?.minutes ?? (startHost ? 2 : 5), channels: r?.channels ?? [], escalate: r?.escalate ?? null, anomaly: r?.anomaly ?? ANOMALY, oddTime: r?.kind === 'anomaly' && !!r.measure, measure: r?.measure ?? start ?? ({ source: 'duration', query: '', metric: '', agg: 'p95', service: '', env: '', group: '' } as Measure) }), []) // eslint-disable-line
   const [v, setV] = useState(first), [done, setDone] = useState(false), [del, setDel] = useState(false), [seen, setSeen] = useState<{ now: number | null; min: number | null; max: number | null } | AnomalySeen | HostSeen | string>(), act = useAct(), toast = useToast()
+  const channels = useFits()(every, v.project || null)
   const counts = v.kind === 'above' || v.kind === 'below', measures = metric(v.kind), odd = v.kind === 'anomaly', machine = v.kind === 'host', timed = measures || (odd && v.oddTime), dirty = !done && JSON.stringify(v) !== JSON.stringify(first), places = usePlaces(v.project), metrics = useApi<Metric[]>(measures ? `/metrics?from=7d${v.project ? `&project=${v.project}` : ''}` : null)
   const set = (x: Partial<typeof v>) => setV({ ...v, ...x }), m = v.measure, mUnit = m.source === 'metric' ? unitOf([...(metrics.data ?? []), ...known].find((x) => x.name === m.metric)) : '', limit = typed(mUnit), number = Number(v.threshold.replace(',', '.')) * (measures ? limit.scale : 1), body = () => ({ ...v, name: v.name.trim() || '-', threshold: number || 0, project: v.kind === 'system' ? null : v.project || null, measure: measures ? m : timed ? { ...m, source: 'duration', query: '', metric: '', group: '', agg: m.agg || 'p95' } : null, anomaly: odd ? v.anomaly : null, host: machine ? v.host : null, ...(machine ? { service: '' } : {}) })
   const show = (x: number | null) => (x === null ? '–' : measures ? withUnit(x, m, mUnit) : num(x)), ready = !measures || m.source !== 'metric' || !!m.metric
@@ -102,7 +103,7 @@ function Form({ r, start, startHost = '', known, system, channels, onSaved, onCl
           <div className="pair even"><Field label={counts ? t(v.kind === 'above' ? 'moreThan' : 'fewerThan') : t(v.kind === 'metric_above' ? 'above' : 'below') + (m.source === 'duration' ? ' (ms)' : limit.label ? ` (${limit.label})` : '')}>{(id) => <input id={id} className="input" data-tour="rule-threshold" autoComplete="off" inputMode={counts ? 'numeric' : 'decimal'} value={v.threshold} onChange={(e) => set({ threshold: e.target.value.replace(counts ? /\D/g : /[^\d.,-]/g, '').slice(0, 18) })} />}</Field><Field label={t('within')}>{(id) => <Select id={id} label={t('within')} tour="rule-minutes" width="100%" value={String(v.minutes)} onChange={(x) => set({ minutes: Number(x) })} options={[...new Set([...MINUTES, v.minutes])].sort((x, y) => x - y).map((x) => ({ value: String(x), label: x < 60 || x % 60 ? unit(x, 'minute') : unit(x / 60, 'hour') }))} />}</Field></div>
           {measures && typeof seen === 'string' && <p className="err" role="alert">{seen}</p>}
           <p className="soft" role="status">{seen && typeof seen !== 'string' && 'now' in seen ? (measures && seen.now === null && seen.min === null ? t('noMeasure') : tf(measures ? 'previewMeasure' : 'previewText', { now: show(seen.now), min: show(seen.min), max: show(seen.max) })) : typeof seen === 'string' || !ready ? '' : t('measuring')}</p></>}
-        {channels.length ? <Checks label={t('sendTo')} tip={t('sendToTip')} tour="rule-channels" value={v.channels} onChange={(x) => set({ channels: x })} items={channels.map((c) => ({ id: c.id, label: c.name, note: kindName(c.kind) + (c.enabled ? '' : `, ${low(t('switchedOff'))}`) }))} /> : <p className="note">{t('noChannelsYet')} {can('settings.manage') && <Link className="link" to="/settings/channels">{t('addChannel')}</Link>}</p>}
+        {channels.length ? <Checks label={t('sendTo')} tip={t('sendToTip')} tour="rule-channels" value={v.channels} onChange={(x) => set({ channels: x })} items={channels.map((c) => ({ id: c.id, label: c.name, note: kindName(c.kind) + (c.enabled ? '' : `, ${low(t('switchedOff'))}`) }))} /> : <p className="note">{t('noChannelsYet')} {can('alerts.write') && <Link className="link" to="/settings/channels">{t('addChannel')}</Link>}</p>}
         {channels.length > 0 && <EscalateFields value={v.escalate} onChange={(escalate) => set({ escalate })} channels={channels.map((c) => ({ id: c.id, label: c.name, note: kindName(c.kind) + (c.enabled ? '' : `, ${low(t('switchedOff'))}`) }))} />}
         <Switch label={t('enabled')} tour="rule-enabled" on={v.enabled} onChange={(enabled) => set({ enabled })} /></div>
       {del && <Confirm text={tf('deleteRule', { name: ruleName(r!) })} yes={t('remove')} onYes={async () => { if (await act.run(() => send('DELETE', `/rules/${r!.id}`))) { setDone(true); onSaved(); shut() } }} onClose={() => setDel(false)} />}

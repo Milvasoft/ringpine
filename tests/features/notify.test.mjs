@@ -30,6 +30,39 @@ export default async function (ok, { port, opened }) {
     ok('a test opens and closes', test.d.error === '' && hook.got.map((x) => x.d.event_action).join() === 'trigger,resolve', { test, got: hook.got })
     hook.got.length = 0
 
+    // ---- Crewhall, Notifike ve kendi biçimini isteyen hizmetler
+    const said = (x) => c.post('/channels/test', { name: 'x', enabled: true, ...x }), api = await fake((x) => (x.h['x-api-key'] === 'nfk_good' ? { isSuccess: true } : { isSuccess: false, messages: [{ message: 'Unknown key' }] }))
+    ok('crewhall gets a card', (await said({ kind: 'crewhall', target: hook.url + '/hook/a' })).d.error === '' && hook.got[0]?.d.card?.severity === 'info' && !!hook.got[0].d.card.title, hook.got)
+    const sms = { kind: 'notifike', target: api.url, via: 'sms', to: '+90 555 111 22 33' }
+    ok('notifike sends an SMS', (await said({ ...sms, secret: 'nfk_good' })).d.error === '' && api.got[0].path === '/api/v1.0/notifications/send' && api.got[0].d.channel === 2 && api.got[0].d.recipients[0].to === '+90 555 111 22 33', api.got)
+    ok('a refusal of notifike is shown', (await said({ ...sms, secret: 'nfk_bad' })).d.error === 'Unknown key')
+    hook.got.length = 0
+    const own = await make({ name: 'own', kind: 'webhook', target: hook.url + '/own', headers: 'X-Gotify-Key: hidden1', body: '{"message":"{{title}}","priority":5}' })
+    const kept = (await c.get('/channels')).d.find((x) => x.id === own)
+    ok('header values are not shown again', kept.headers === 'X-Gotify-Key:' && kept.body.includes('{{title}}') && !JSON.stringify(kept).includes('hidden1'), kept)
+    ok('the saved header goes out with the own body', (await c.post(`/channels/test?id=${own}`, { ...kept, target: '' })).d.error === '' && hook.got[0].h['x-gotify-key'] === 'hidden1' && hook.got[0].d.priority === 5 && hook.got[0].d.message.includes('Ringpine'), hook.got)
+    ok('and not to another server', (await c.put(`/channels/${own}`, { ...kept, target: second.url + '/own' })).d.error === 'secret_again')
+    ok('a wrong body is refused', (await said({ kind: 'webhook', target: hook.url, body: '{"a":{{title}} x}' })).d.error === 'notify_body_json')
+
+    // ---- projenin kendi kanalı
+    await c.post('/projects', { id: 'shop', name: 'Shop' })
+    const lead = (await c.post('/roles', { name: 'Shop lead', permissions: ['logs.read', 'alerts.write'], limits: [{ project: 'shop', services: [] }] })).d.id, word = 'temp-password-1'; await c.post('/users', { userName: 'lead', name: 'Lead', roles: [lead], password: word })
+    const u = s.client(); await u.login('lead', word); await u.post('/me/password', { current: word, password: 'lead-password-1' })
+    const mine = { name: 'Shop chat', kind: 'webhook', enabled: true, target: 'https://hooks.example.com/a', project: 'shop' }
+    ok('a channel for all projects needs the settings permission', (await u.post('/channels', { ...mine, project: null })).d.error === 'out_of_scope')
+    const shop = await u.post('/channels', mine), seen0 = (await u.get('/channels')).d
+    ok('who manages the alerts of a project adds a channel for it', shop.s === 201 && seen0.find((x) => x.id === shop.d.id)?.mine === true && seen0.find((x) => x.id === own)?.mine === false && !('hint' in seen0.find((x) => x.id === own)), { shop, seen0 })
+    ok('but cannot change the others', (await u.put(`/channels/${own}`, mine)).s === 404 && (await u.del(`/channels/${own}`)).s === 404)
+    ok('and cannot reach the network of the server', (await u.post('/channels/test', { ...mine, target: hook.url })).d.error === 'address_not_allowed')
+    const smtp = { ...mine, kind: 'email', target: 'a@example.com', from: 'b@example.com', host: '127.0.0.1', port, security: 'none' }
+    ok('not with e-mail either', (await u.post('/channels/test', smtp)).d.error === 'address_not_allowed')
+    const watch = (project) => c.post('/rules', { name: 'Where ' + project, kind: 'above', enabled: false, threshold: 1, minutes: 5, project, channels: [shop.d.id, own] })
+    await watch('shop'); await watch('default')
+    const used = async (n) => (await c.get('/rules')).d.find((x) => x.name === 'Where ' + n).channels
+    ok('the channel works only in its project', (await used('shop')).length === 2 && (await used('default')).join() === own, [await used('shop'), await used('default')])
+    ok('a project with a channel is not deleted', (await c.del('/projects/shop')).d.error === 'project_used')
+    api.stop(); hook.got.length = 0
+
     // ---- bakım zamanı
     const window = { name: 'Update', enabled: true, rules: [], services: ['quiet'], weekly: false, from: new Date(Date.now() - 60e3).toISOString(), to: new Date(Date.now() + 3600e3).toISOString(), zone: 'UTC' }
     const quiet = (await c.post('/silences', window)).d.id

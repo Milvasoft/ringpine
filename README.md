@@ -12,7 +12,7 @@ It is open source and runs on your own server. No AI is needed to produce this p
 - **Does not lose lines.** A request is confirmed after its lines are on disk. If the database is down, lines wait in a disk queue. If the queue is full, senders get 503 and try again.
 - **Masks** e-mail addresses, card numbers, tokens and passwords before they are stored, and again before anything goes to an AI.
 - **Works with your agent.** A built-in MCP server with ten tools.
-- **Tells you.** A new error, too many lines, silence or trouble in the log server itself reaches the bell, e-mail, Slack, Teams, Google Chat, Telegram, PagerDuty, Discord, Mattermost, ntfy or a webhook.
+- **Tells you.** A new error, too many lines, silence or trouble in the log server itself reaches the bell, e-mail, Slack, Teams, Google Chat, Telegram, PagerDuty, Discord, Mattermost, ntfy, Crewhall, Notifike (SMS, WhatsApp, push) or a webhook with your own text.
 - **Tracks an error to its end.** Give it to someone, mute it, mark it resolved. If it comes back in a later version, it opens again and you are told.
 - **Fits a team.** Projects with their own members, limits per key, roles, single sign-on (OpenID Connect, SAML, LDAP), two-step sign-in and a record of who changed what.
 - **Shows more than lines.** Traces, a map of who calls whom, metrics and dashboards from the same data.

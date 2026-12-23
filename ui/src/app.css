@@ -26,7 +26,7 @@ main:focus, .drawer:focus { outline: 0; } h1, h2 { text-wrap: balance; } .skip {
 .row { display: flex; align-items: center; gap: 8px; min-width: 0; } .wrap { flex-wrap: wrap; } .stack { display: grid; gap: 12px; min-width: 0; } .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 .app { display: grid; grid-template-columns: 196px minmax(0, 1fr); height: 100%; }
-.side { display: flex; flex-direction: column; padding: 16px 0 12px 12px; gap: 2px; overflow: auto; }
+.side { display: flex; flex-direction: column; padding: 16px 0 12px 12px; gap: 2px; overflow: hidden auto; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 16px; padding: 2px 8px 16px; } .brand img { width: 26px; height: 26px; } :root:not([data-theme="dark"]) .ondark, :root[data-theme="dark"] .onlight { display: none; }
 .navgroup { display: flex; flex-direction: column; gap: 1px; flex: none; } .navgroup + .navgroup { margin-top: 10px; } .navgroup > :is(h2, h3) { margin: 0; padding: 4px 10px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--faint); }
 .nav { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; color: var(--soft); flex: none; } .nav:hover { background: var(--fill); color: var(--text); } .nav[aria-current] { background: var(--accent-fill); color: var(--accent-text); font-weight: 600; } .nav[aria-current] svg { stroke-width: 2.1; }

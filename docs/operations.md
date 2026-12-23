@@ -32,7 +32,19 @@ Rules run from top to bottom, and each one sees the result of the one before. Th
 
 ## Alerts, maintenance and reports
 
-Channels are set under Settings, Notification channels: e-mail, Slack, Teams, Google Chat, Telegram, PagerDuty, Discord, Mattermost, ntfy and webhook. PagerDuty gets a trigger and, when the alert is over, a resolve with the same key.
+Channels are set under Settings, Notification channels: e-mail, Slack, Teams, Google Chat, Telegram, PagerDuty, Discord, Mattermost, ntfy, Crewhall, Notifike and webhook. PagerDuty gets a trigger and, when the alert is over, a resolve with the same key.
+
+**Notifike** sends the alert as e-mail, SMS, mobile push or WhatsApp. Enter the address of its API and the API key of an application that has a route for that kind of message. With a template key, Notifike writes the text from its own template; the variables are the fields listed below. WhatsApp always needs a template.
+
+**Any other service.** A webhook can send your own text and headers. Choose Gotify, Pushover, Rocket.Chat, Webex, Feishu (Lark), DingTalk or WeCom to start from a working body, or write one:
+
+```json
+{ "title": "{{title}}", "message": "{{text}}\n{{url}}" }
+```
+
+The fields are `title`, `text`, `url`, `ack`, `status` (`firing`, `resolved` or `event`), `severity` (`critical`, `error`, `warning` or `info`), `kind`, `rule`, `project`, `service`, `env`, `host`, `id` and `time`. A body that starts with `{` or `[` is sent as JSON, everything else as plain text, unless you add a `Content-Type` header. Values are escaped to fit. Header values are stored encrypted and not shown again; everyone who can edit the channel sees the body.
+
+**Channels of a project.** Whoever may manage all alerts of a project can add channels for that project, without the settings permission. Only the rules, monitors and reports of that project can use them. Such a channel cannot reach private addresses (10.x, 192.168.x, localhost and so on), so that it does not open the network of the server; an address that an administrator entered can. Channels for all projects need the settings permission.
 
 **Acknowledge and pass on.** A rule can send an alert to a second channel when nobody acknowledges it in time. Acknowledge it in the alert history or with the link in the message. The link works for 7 days without signing in, and it needs the public address in Settings, General. Anyone who has the message can use it. When the alert is over, the second channel is told too.
 
@@ -310,7 +322,7 @@ Errors with the same cause can be merged: select them in the list. They become o
 
 **Settings → Settings file** exports projects, notification channels, roles, processing rules, alert rules, uptime checks, objectives, reports, dashboards, shared searches and retention as one JSON file. Keep it in version control and apply it to the same server or another one.
 
-- **No secrets.** Passwords, tokens and webhook addresses are replaced by placeholders such as `${channel.ops.secret}`; the list is under `placeholders`. A placeholder of an existing entry keeps the stored value. For a new entry you give the value when you import.
+- **No secrets.** Passwords, tokens and the addresses, headers and bodies of webhooks are replaced by placeholders such as `${channel.ops.secret}`; the list is under `placeholders`. A placeholder of an existing entry keeps the stored value. For a new entry you give the value when you import.
 - **Compare first.** Choosing a file shows what would be added, changed and removed. Nothing is written until you apply it, and one wrong entry stops the whole file.
 - **Removing is a switch.** Without it, entries that are missing from the file stay. With it, they are removed, but only in the sections the file contains.
 - An entry is recognised by its `id`. Choose your own for new ones: letters, digits, `-` and `_`, at most 40.

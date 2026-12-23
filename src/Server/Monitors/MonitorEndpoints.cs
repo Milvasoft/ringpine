@@ -296,7 +296,7 @@ public static class MonitorEndpoints
         if (m.Projects.All(x => x.Id != p)) throw new ArgumentException("project_unknown");
         var s = AccessEndpoints.Text(service, 200);
         c.Require(perm, p, s);
-        return (AccessEndpoints.Required(AccessEndpoints.Text(name, 100), "name_required"), p, s, AccessEndpoints.Text(env, 200), [.. (channels ?? []).Where(v => m.Channels.Any(y => y.Id == v)).Distinct()]);
+        return (AccessEndpoints.Required(AccessEndpoints.Text(name, 100), "name_required"), p, s, AccessEndpoints.Text(env, 200), Alerts.AlertEndpoints.Usable(m, channels, p));
     }
 
     private static string NewId() => Guid.NewGuid().ToString("N")[..12];

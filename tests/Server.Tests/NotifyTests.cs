@@ -69,6 +69,123 @@ public class NotifyTests
         Assert.Equal("secret_again", Assert.Throws<ArgumentException>(() => MoreChannels.Build(p, c, "ntfy", "1", "x", "", Asked("https://evil.example.net/alerts"))).Message);
     }
 
+    private static AlertEndpoints.ChannelRequest Ask(object v) => JsonSerializer.Deserialize<AlertEndpoints.ChannelRequest>(JsonSerializer.Serialize(v), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    private static Outgoing Linked(Notice? n = null) => Sender.Render(n ?? Alert(), En) with { Ack = "https://logs.example.com/ack?t=x", AckText = "Acknowledge" };
+
+    [Fact]
+    public async Task Crewhall_gets_a_card_with_buttons()
+    {
+        var card = (await Body(MoreChannels.Request(Ch("crewhall"), Linked(), "https://chat.example.com/hook/a", ""))).GetProperty("card");
+        Assert.Equal(("critical", "checkout (prod)", 2), (card.GetProperty("severity").GetString(), card.GetProperty("subtitle").GetString(), card.GetProperty("buttons").GetArrayLength()));
+        var calm = (await Body(MoreChannels.Request(Ch("crewhall"), Sender.Render(Alert("resolved"), new("")), "https://chat.example.com/hook/a", ""))).GetProperty("card");
+        Assert.Equal(("success", 0), (calm.GetProperty("severity").GetString(), calm.GetProperty("buttons").GetArrayLength()));
+    }
+
+    [Fact]
+    public async Task Notifike_gets_one_message_per_recipient_and_repeats_carry_the_same_id()
+    {
+        var c = Ch("notifike") with { Via = "email", To = "a@example.com, b@example.com" };
+        var q = MoreChannels.Request(c, Linked(), "https://api.example.com", "nfk_1");
+        var mail = await Body(q);
+        Assert.Equal("https://api.example.com/api/v1.0/notifications/send", q.RequestUri!.ToString());
+        Assert.Equal("nfk_1", q.Headers.GetValues("X-Api-Key").Single());
+        Assert.Equal((1, 9, 2), (mail.GetProperty("channel").GetInt32(), mail.GetProperty("priority").GetInt32(), mail.GetProperty("recipients").GetArrayLength()));
+        Assert.Contains("/ack?t=x", mail.GetProperty("body").GetString()!);
+        static string Id(JsonElement b, int i) => b.GetProperty("recipients")[i].GetProperty("externalId").GetString()!;
+        Assert.Equal(Id(mail, 0), Id(await Body(MoreChannels.Request(c, Linked(), "https://api.example.com", "nfk_1")), 0));
+        Assert.NotEqual(Id(mail, 0), Id(mail, 1));
+        Assert.NotEqual(Id(mail, 0), Id(await Body(MoreChannels.Request(c, Linked(Alert("resolved")), "https://api.example.com", "nfk_1")), 0));
+
+        var sms = await Body(MoreChannels.Request(c with { Via = "sms", To = "+905551112233" }, Linked(), "https://api.example.com", "k"));
+        Assert.False(sms.TryGetProperty("subject", out _));
+        Assert.EndsWith("/ack?t=x", sms.GetProperty("body").GetString());
+        var chat = await Body(MoreChannels.Request(c with { Via = "whatsapp", To = "+905551112233", Template = "alert" }, Linked(), "https://api.example.com", "k"));
+        Assert.Equal("alert", chat.GetProperty("templateKey").GetString());
+        Assert.False(chat.TryGetProperty("body", out _));
+        var vars = chat.GetProperty("recipients")[0].GetProperty("variables").EnumerateArray().ToDictionary(v => v.GetProperty("key").GetString()!, v => v.GetProperty("value").GetString()!);
+        Assert.Equal("shop", vars["project"]);
+        Assert.DoesNotContain('\n', vars["text"]);
+    }
+
+    [Theory]
+    [InlineData("email", "a@example.com", "", null)]
+    [InlineData("email", "a@example.com, nobody", "", "email_invalid")]
+    [InlineData("sms", "+90 555 111 22 33", "", null)]
+    [InlineData("sms", "a@example.com", "", "notify_phone")]
+    [InlineData("push", "", "", "notify_push_to")]
+    [InlineData("whatsapp", "+905551112233", "", "notify_template_needed")]
+    [InlineData("whatsapp", "+905551112233", "a b", "notify_template")]
+    [InlineData("fax", "+905551112233", "", "notify_via")]
+    public void Notifike_settings_are_checked(string via, string to, string template, string? error)
+    {
+        Channel Build() => MoreChannels.Build(Keys(), null, "notifike", "1", "x", "nfk_1", Ask(new { target = "https://api.example.com/", via, to, template }));
+        if (error is null) Assert.Equal("https://api.example.com", Build().Target); else Assert.Equal(error, Assert.Throws<ArgumentException>(Build).Message);
+    }
+
+    [Theory]
+    [InlineData("notifike", "{\"isSuccess\":true,\"messages\":[]}", "")]
+    [InlineData("notifike", "{\"isSuccess\":false,\"messages\":[{\"message\":\"No route\"}]}", "No route")]
+    [InlineData("notifike", "<html>", "notify_unexpected")]
+    [InlineData("webhook", "{\"errcode\":310000,\"errmsg\":\"keywords not in content\"}", "310000 keywords not in content")]
+    [InlineData("webhook", "{\"errcode\":0,\"errmsg\":\"ok\"}", "")]
+    [InlineData("webhook", "ok", "")]
+    public void A_refusal_with_status_200_is_noticed(string kind, string answer, string error) => Assert.Equal(error, MoreChannels.Refused(Ch(kind) with { Body = "x" }, answer));
+
+    [Fact]
+    public async Task A_custom_body_keeps_its_format_whatever_the_log_says()
+    {
+        var o = Linked() with { Title = "He said \"no\" & left", Lines = ["a\nb", "{{url}}"] };
+        async Task<(string Type, string Body)> Sent(string template, string headers = "")
+        {
+            var q = Sender.Request(Ch("webhook"), o, "https://x.example.com/a", "sign", headers, template);
+            Assert.True(q.Headers.Contains($"X-{Settings.Brand}-Signature"));
+            return (q.Content!.Headers.ContentType!.MediaType!, await q.Content.ReadAsStringAsync());
+        }
+        var (type, json) = await Sent("{\"t\":\"{{title}}\",\"m\":\"{{ text }}\"}");
+        var d = JsonSerializer.Deserialize<JsonElement>(json);
+        Assert.Equal(("application/json", o.Title, "a\nb\n{{url}}"), (type, d.GetProperty("t").GetString(), d.GetProperty("m").GetString()));
+        Assert.Equal(("text/plain", o.Title), await Sent("{{title}}"));
+        Assert.Equal(("application/x-www-form-urlencoded", "t=He%20said%20%22no%22%20%26%20left"), await Sent("t={{title}}", "Content-Type: application/x-www-form-urlencoded"));
+    }
+
+    [Fact]
+    public void Custom_headers_and_bodies_are_checked_and_stay_with_their_server()
+    {
+        static string Error(Action a) => Assert.Throws<ArgumentException>(a).Message;
+        Assert.Equal("notify_body_field", Error(() => CustomBody.Template("{{nothing}}", "")));
+        Assert.Equal("notify_body_json", Error(() => CustomBody.Template("{\"a\": {{title}} b}", "")));
+        Assert.Equal("notify_headers", Error(() => CustomBody.Headers("Host: x", "", true)));
+        Assert.Equal("notify_headers", Error(() => CustomBody.Headers("X-Key:", "", true)));
+        Assert.Equal("X-Key: a\nX-New: b", CustomBody.Headers("x-key:\nX-New: b".Replace("x-key", "X-Key"), "X-Key: a", true));
+        Assert.Equal("secret_again", Error(() => CustomBody.Headers("X-Key:", "X-Key: a", false)));
+        Assert.Equal("secret_again", Error(() => CustomBody.Headers(null, "X-Key: a", false)));
+        Assert.Equal("", CustomBody.Headers("", "X-Key: a", true));
+        Assert.Equal("X-Key:", CustomBody.Shown("X-Key: a"));
+        var p = Keys();
+        var c = AlertEndpoints.Build(p, null, Ask(new { kind = "webhook", name = "x", target = "https://x.example.com/a", headers = "Authorization: Bearer hush", body = "{{title}} token=hush" }));
+        Assert.DoesNotContain("hush", JsonSerializer.Serialize(c));
+        Assert.Equal("{{title}} token=hush", p.Reveal(AlertEndpoints.Build(p, c, Ask(new { name = "y" })).Body));
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("10.1.2.3", true)]
+    [InlineData("172.20.0.5", true)]
+    [InlineData("172.32.0.5", false)]
+    [InlineData("192.168.1.9", true)]
+    [InlineData("100.64.0.1", true)]
+    [InlineData("0.0.0.0", true)]
+    [InlineData("224.0.0.1", true)]
+    [InlineData("93.184.216.34", false)]
+    [InlineData("::1", true)]
+    [InlineData("::ffff:10.0.0.1", true)]
+    [InlineData("fd12::1", true)]
+    [InlineData("fe80::1", true)]
+    [InlineData("64:ff9b::a00:1", true)]
+    [InlineData("2002:a00:1::", true)]
+    [InlineData("2606:4700::1111", false)]
+    public void Private_addresses_are_recognised(string ip, bool inner) => Assert.Equal(inner, Outbound.Private(System.Net.IPAddress.Parse(ip)));
+
     // ---- bakım zamanları
     private static Silence Quiet(bool weekly = false, string[]? rules = null, string? project = null, string[]? services = null, int[]? days = null, int start = 0, int minutes = 60) => new("s", "Update", true, rules ?? [], project, services ?? [], weekly, weekly ? null : Utc("2026-12-01 10:00"), weekly ? null : Utc("2026-12-01 12:00"), days ?? [], start, minutes, "UTC");
 

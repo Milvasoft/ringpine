@@ -174,7 +174,7 @@ public sealed class Reports(MetaStore meta, ClickHouse ch, Issues issues, Sender
         var project = string.IsNullOrEmpty(r.Project) ? null : Project.Stored(r.Project);
         if (project is not null && m.Projects.All(p => p.Id != project)) throw new ArgumentException("project_unknown");
         // PagerDuty olay açar; özet için uygun değildir
-        var channels = (r.Channels ?? []).Where(v => m.Channels.Any(x => x.Id == v && x.Kind != "pagerduty")).Distinct().ToArray();
+        var channels = AlertEndpoints.Usable(m, r.Channels, project).Where(v => m.Channels.Any(x => x.Id == v && x.Kind != "pagerduty")).ToArray();
         if (!preview && channels.Length == 0) throw new ArgumentException("notify_report_to");
         var services = (r.Services ?? []).Select(v => AccessEndpoints.Text(v, 200)).Where(v => v.Length > 0).Distinct().Take(100).ToArray();
         var x = new Report(id, name.Length > 0 ? name : "–", r.Enabled, r.Weekly, r.Weekly ? r.Day : 0, r.Time, r.Zone ?? "UTC", project, services, AccessEndpoints.Text(r.Env, 200), channels, r.Language ?? "", DateTime.UtcNow);

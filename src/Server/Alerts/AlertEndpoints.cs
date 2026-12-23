@@ -9,7 +9,7 @@ namespace LogServer.Alerts;
 public static class AlertEndpoints
 {
     public sealed record RuleRequest(string? Name, string? Kind, bool Enabled, string? Query, string? Service, string? Env, double Threshold, int Minutes, string[]? Channels, string? Project = null, Measure? Measure = null, Escalation? Escalate = null, Monitors.AnomalySetting? Anomaly = null, Hosts.HostRule? Host = null);
-    public sealed record ChannelRequest(string? Kind, string? Name, bool Enabled, string? Target, string? Secret, string? Host, int Port, string? UserName, string? From, string? Security);
+    public sealed record ChannelRequest(string? Kind, string? Name, bool Enabled, string? Target, string? Secret, string? Host, int Port, string? UserName, string? From, string? Security, string? Via = null, string? To = null, string? Template = null, string? Headers = null, string? Body = null, string? Project = null);
 
     public sealed record MuteRequest(DateTime? Until);
 
@@ -58,18 +58,28 @@ public static class AlertEndpoints
 
         app.MapGet("/api/channels", async (HttpContext c, MetaStore m, CancellationToken ct) =>
         {
-            if (!c.Actor().Can(Perm.Settings)) return Results.Json(m.Channels.Select(x => new { x.Id, x.Name, x.Kind, x.Enabled }));
-            var last = (await m.List("chstat", ct)).ToDictionary(x => x.Key, x => x.Value);
+            var all = m.Channels.Where(x => Sees(c, x)).ToList();
+            var last = all.Any(x => Manages(c, x)) ? (await m.List("chstat", ct)).ToDictionary(x => x.Key, x => x.Value) : [];
             var prot = c.RequestServices.GetRequiredService<Protector>();
-            // Webhook adresleri sırdır, yalnızca sunucu adı gösterilir
-            return Results.Json(m.Channels.Select(x => new { x.Id, x.Name, x.Kind, x.Enabled, target = x.Kind is "email" or "telegram" or "pagerduty" ? x.Target : "", hint = x.Kind is "email" or "telegram" or "pagerduty" ? "" : Uri.TryCreate(prot.Reveal(x.Target), UriKind.Absolute, out var u) ? u.Host : "", hasSecret = x.Secret.Length > 0, x.Host, x.Port, x.UserName, x.From, x.Security, last = last.TryGetValue(x.Id, out var l) ? l : (object?)null, rules = m.Rules.Count(r => r.Channels.Contains(x.Id) || r.Escalate?.Channels.Contains(x.Id) == true) }));
+            return Results.Json(all.Select(x =>
+            {
+                var project = x.Project is null ? null : Project.Shown(x.Project);
+                if (!Manages(c, x)) return (object)new { x.Id, x.Name, x.Kind, x.Enabled, project, mine = false };
+                // Webhook adresleri sırdır, yalnızca sunucu adı gösterilir
+                var open = x.Kind is "email" or "telegram" or "pagerduty" or "notifike";
+                return new
+                {
+                    x.Id, x.Name, x.Kind, x.Enabled, project, mine = true, target = open ? x.Target : "", hint = !open && Uri.TryCreate(prot.Reveal(x.Target), UriKind.Absolute, out var u) ? u.Host : "", hasSecret = x.Secret.Length > 0, x.Host, x.Port, x.UserName, x.From, x.Security,
+                    x.Via, x.To, x.Template, headers = CustomBody.Shown(prot.Reveal(x.Headers)), body = prot.Reveal(x.Body), last = last.TryGetValue(x.Id, out var l) ? l : (object?)null, rules = m.Rules.Count(r => r.Channels.Contains(x.Id) || r.Escalate?.Channels.Contains(x.Id) == true),
+                };
+            }));
         }).Need(Perm.Alerts);
-        var ch = app.MapGroup("/api/channels").Need(Perm.Settings);
-        ch.MapPost("", async (HttpContext c, MetaStore m, Protector p, Activity log, ChannelRequest r, CancellationToken ct) => { var x = Build(p, null, r); await m.Save("channel", x.Id, x, ct); await log.Add(c, "channel.create", x.Name, x.Kind); return Results.Json(new { x.Id }, statusCode: 201); });
-        ch.MapPut("/{id}", async (HttpContext c, MetaStore m, Protector p, Activity log, string id, ChannelRequest r, CancellationToken ct) => { var x = Build(p, m.Channels.FirstOrDefault(v => v.Id == id) ?? throw new KeyNotFoundException(), r); await m.Save("channel", id, x, ct); await log.Add(c, "channel.update", x.Name, x.Enabled ? "" : "disabled"); return Results.NoContent(); });
+        var ch = app.MapGroup("/api/channels").Need(Perm.Alerts);
+        ch.MapPost("", async (HttpContext c, MetaStore m, Protector p, Activity log, ChannelRequest r, CancellationToken ct) => { var x = Build(c, m, p, null, r); if (m.Channels.Count >= MostChannels) throw new ArgumentException("notify_too_many_channels"); await m.Save("channel", x.Id, x, ct); await log.Add(c, "channel.create", x.Name, x.Kind); return Results.Json(new { x.Id }, statusCode: 201); });
+        ch.MapPut("/{id}", async (HttpContext c, MetaStore m, Protector p, Activity log, string id, ChannelRequest r, CancellationToken ct) => { var x = Build(c, m, p, Own(c, m, id), r); await m.Save("channel", id, x, ct); await log.Add(c, "channel.update", x.Name, x.Enabled ? "" : "disabled"); return Results.NoContent(); });
         ch.MapDelete("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) =>
         {
-            var x = m.Channels.FirstOrDefault(v => v.Id == id) ?? throw new KeyNotFoundException();
+            var x = Own(c, m, id);
             foreach (var r in m.Rules.Where(r => r.Channels.Contains(id) || r.Escalate?.Channels.Contains(id) == true).ToList()) await m.Put("rule", r.Id, System.Text.Json.JsonSerializer.Serialize(r with { Channels = [.. r.Channels.Where(v => v != id)], Escalate = r.Escalate?.Channels.Any(v => v != id) == true ? r.Escalate with { Channels = [.. r.Escalate.Channels.Where(v => v != id)] } : null }), ct);
             await m.Delete("channel", id, ct);
             await log.Add(c, "channel.delete", x.Name);
@@ -77,7 +87,7 @@ public static class AlertEndpoints
         });
         ch.MapPost("/test", async (HttpContext c, MetaStore m, Protector p, Sender s, Activity log, string? id, ChannelRequest r) =>
         {
-            var x = Build(p, m.Channels.FirstOrDefault(v => v.Id == id), r);
+            var x = Build(c, m, p, string.IsNullOrEmpty(id) ? null : Own(c, m, id), r);
             await log.Add(c, "channel.test", x.Name, x.Kind);
             return Results.Json(new { error = await s.Try(x, Sender.Render(new("test", DateTime.UtcNow, "", "system", "event", new(x.Name, "test")), m.General)) });
         });
@@ -87,6 +97,29 @@ public static class AlertEndpoints
 
     /// <summary>Kişi kuralın baktığı her yeri görebiliyorsa değiştirebilir.</summary>
     internal static bool Owns(HttpContext c, Rule r) => c.Actor().Can(Perm.Alerts) && c.Actor().Scope(Perm.Alerts).Covers(r.Scope) && (r.Kind != "system" || c.Actor().Can(Perm.System));
+    private const int MostChannels = 500;
+    /// <summary>Genel kanallar ayar yetkisi olanındır; projeninkini o projenin bütün uyarılarını yönetebilenler de değiştirir.</summary>
+    internal static bool Manages(HttpContext c, Channel x) => c.Actor().Can(Perm.Settings) || x.Project is not null && c.Actor().Can(Perm.Alerts) && c.Actor().Scope(Perm.Alerts).Covers(Scope.Of(x.Project));
+    private static bool Sees(HttpContext c, Channel x) => x.Project is null || Manages(c, x) || c.Actor().Scope(Perm.Alerts).Within(x.Project).Limits is not { Length: 0 };
+    private static Channel Own(HttpContext c, MetaStore m, string id) => m.Channels.FirstOrDefault(v => v.Id == id && Manages(c, v)) ?? throw new KeyNotFoundException();
+    /// <summary>İstenen kanallardan var olan ve bu projede kullanılabilenler.</summary>
+    internal static string[] Usable(MetaStore m, string[]? ids, string? project) => [.. (ids ?? []).Where(v => m.Channels.Any(x => x.Id == v && Fits(m, x, project))).Distinct()];
+    /// <summary>Tek proje varken "bütün projeler" de o projedir.</summary>
+    internal static bool Fits(MetaStore m, Channel x, string? project) => x.Serves(project ?? (m.Projects is [var only] ? only.Id : null));
+
+    internal static Channel Build(HttpContext c, MetaStore m, Protector p, Channel? old, ChannelRequest r)
+    {
+        var admin = c.Actor().Can(Perm.Settings);
+        var project = string.IsNullOrEmpty(r.Project) ? old?.Project : Project.Stored(r.Project);
+        // Başka projeye taşınan kanal eski projenin kurallarında asılı kalırdı
+        if (old is not null && project != old.Project) throw new ArgumentException("channel_project");
+        if (project is not null && m.Projects.All(x => x.Id != project)) throw new ArgumentException("project_unknown");
+        var x = Build(p, old, r) with { Project = project };
+        if (!Manages(c, x)) throw new ArgumentException("out_of_scope");
+        // İç ağa ancak yöneticinin yazdığı adres gidebilir. Adres aynı kaldıkça hak da aynı kalır: yöneticinin başkasının kanalını kaydetmesi ona iç ağı açmaz
+        return x with { Inner = old is not null && p.Reveal(old.Target) == p.Reveal(x.Target) && (old.Host, old.Port) == (x.Host, x.Port) ? old.Inner : admin };
+    }
+
     /// <summary>Kural listesinde görünür mü: bütün projelere bakan "yeni hata" kuralı herkese bildirim üretir, o yüzden herkes görür.</summary>
     private static bool Watches(Scope reads, Rule r) => reads.Covers(r.Scope) || r is { Kind: "new_error", Project: null };
 
@@ -108,14 +141,14 @@ public static class AlertEndpoints
         var host = r.Kind == "host" ? Hosts.HostRule.Checked(r.Host, r.Threshold, r.Minutes) : null;
         var project = r.Kind == "system" || string.IsNullOrEmpty(r.Project) ? null : Project.Stored(r.Project);
         if (project is not null && m.Projects.All(p => p.Id != project)) throw new ArgumentException("project_unknown");
-        var x = new Rule(id, AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 100), "name_required"), r.Kind, r.Enabled, query, r.Kind is not ("system" or "host") ? AccessEndpoints.Text(r.Service, 200) : "", r.Kind == "new_error" ? AccessEndpoints.Text(r.Env, 200) : "", count || metric || host?.What is "disk" or "memory" or "cpu" ? r.Threshold : 0, count || metric || host is not null ? r.Minutes : 5, [.. (r.Channels ?? []).Where(v => m.Channels.Any(y => y.Id == v)).Distinct()], project, measure, Escalate: Second(m, r.Escalate), Anomaly: anomaly, Host: host);
+        var x = new Rule(id, AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 100), "name_required"), r.Kind, r.Enabled, query, r.Kind is not ("system" or "host") ? AccessEndpoints.Text(r.Service, 200) : "", r.Kind == "new_error" ? AccessEndpoints.Text(r.Env, 200) : "", count || metric || host?.What is "disk" or "memory" or "cpu" ? r.Threshold : 0, count || metric || host is not null ? r.Minutes : 5, Usable(m, r.Channels, project), project, measure, Escalate: Second(m, r.Escalate, project), Anomaly: anomaly, Host: host);
         return Owns(c, x) ? x : throw new ArgumentException("out_of_scope");
     }
 
-    private static Escalation? Second(MetaStore m, Escalation? e)
+    private static Escalation? Second(MetaStore m, Escalation? e, string? project)
     {
         if (e is null) return null;
-        var to = (e.Channels ?? []).Where(v => m.Channels.Any(c => c.Id == v)).Distinct().ToArray();
+        var to = Usable(m, e.Channels, project);
         if (to.Length == 0) throw new ArgumentException("notify_escalate_to");
         return e.Minutes is >= 1 and <= 1440 ? new(e.Minutes, to) : throw new ArgumentException("rule_minutes");
     }
@@ -123,12 +156,12 @@ public static class AlertEndpoints
     internal static Channel Build(Protector p, Channel? old, ChannelRequest r)
     {
         var kind = old?.Kind ?? r.Kind;
-        if (kind is not ("email" or "slack" or "teams" or "gchat" or "telegram" or "webhook" or "pagerduty" or "discord" or "mattermost" or "ntfy")) throw new ArgumentException("unknown channel kind");
+        if (kind is not ("email" or "slack" or "teams" or "gchat" or "telegram" or "webhook") && !MoreChannels.Kinds.Contains(kind ?? "")) throw new ArgumentException("unknown channel kind");
         var name = AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 60), "name_required");
         var id = old?.Id ?? Guid.NewGuid().ToString("N")[..12];
         var given = r.Secret?.Trim() ?? "";
         if (given.Length > 1000) throw new ArgumentException("text_invalid");
-        if (MoreChannels.Kinds.Contains(kind)) return MoreChannels.Build(p, old, kind, id, name, given, r);
+        if (MoreChannels.Kinds.Contains(kind!)) return MoreChannels.Build(p, old, kind!, id, name, given, r);
         if (kind == "email")
         {
             var to = (r.Target ?? "").Split([',', ';', '\n', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -151,8 +184,12 @@ public static class AlertEndpoints
         }
 
         var url = string.IsNullOrWhiteSpace(r.Target) && old is not null ? old.Target : p.Protect(Outbound.Url(r.Target, "channel", kind == "webhook" ? ["https", "http"] : ["https"]));
-        // Adres başka sunucuya dönerse kayıtlı imza anahtarıyla orası için imza üretilmez
-        if (kind == "webhook" && given.Length == 0 && old is { Secret.Length: > 0 } && (!Uri.TryCreate(p.Reveal(old.Target), UriKind.Absolute, out var was) || new Uri(p.Reveal(url)) is var now && (was.Scheme, was.Authority) != (now.Scheme, now.Authority))) throw new ArgumentException("secret_again");
-        return new(id, kind, name, r.Enabled, url, kind != "webhook" ? "" : given.Length > 0 ? p.Protect(given) : old?.Secret ?? "");
+        if (kind != "webhook") return new(id, kind!, name, r.Enabled, url, "");
+        // Adres başka sunucuya dönerse kayıtlı imza anahtarı ve başlıklar oraya gitmez
+        var same = old is null || Uri.TryCreate(p.Reveal(old.Target), UriKind.Absolute, out var was) && new Uri(p.Reveal(url)) is var now && (was.Scheme, was.Authority) == (now.Scheme, now.Authority);
+        if (given.Length == 0 && old is { Secret.Length: > 0 } && !same) throw new ArgumentException("secret_again");
+        var headers = CustomBody.Headers(r.Headers, p.Reveal(old?.Headers), same);
+        var body = CustomBody.Template(r.Body ?? p.Reveal(old?.Body), headers);
+        return new(id, kind, name, r.Enabled, url, given.Length > 0 ? p.Protect(given) : old?.Secret ?? "", Headers: headers.Length > 0 ? p.Protect(headers) : "", Body: body.Length > 0 ? p.Protect(body) : "");
     }
 }

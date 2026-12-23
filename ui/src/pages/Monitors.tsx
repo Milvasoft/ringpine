@@ -5,7 +5,7 @@ import { qs, setParams, useApi, useLocation, useProjects, useScope } from '../li
 import { send, useAct, useCan } from '../me'
 import { Bar, Checks, Code, Confirm, Drawer, Empty, Err, Field, Head, Icon, InfoTip, Link, Segments, Select, Switch, Tabs, useToast } from '../ui'
 import { dur } from '../units'
-import { kindName } from './Channels'
+import { kindName, useFits } from './Channels'
 import { CHECKS, checkError } from './MonitorNotice'
 import { ImportMonitors } from './MonitorImport'
 import { EnvField, NumField, ProjectField, ServiceField, usePlaces } from './Places'
@@ -16,7 +16,7 @@ interface Job extends Place { writeLog: boolean; schedule: { every: number; cron
 interface Site extends Place { kind: string; writeLog: boolean; target: { url: string; method: string; expect: string; contains: string; timeout: number; every: number; certDays: number; anyCert: boolean; headers: string; body: string; user: string; jsonPath: string; jsonValue: string; record: string; resolver: string }; state: string; last: string | null; ms: number | null; code: number | null; error: string | null; expires: string | null; checks: number | null; failed: number | null; avg: number | null }
 interface Goal extends Place { source: 'logs' | 'traces'; limitMs: number; percent: number; days: number; alert: boolean; good: number; total: number; left: number | null; hour: number | null; sixHours: number | null; burning: '' | 'fast' | 'slow' }
 interface All { heartbeats: Job[]; uptime: Site[]; slos: Goal[] }
-interface Ch { id: string; name: string; kind: 'email'; enabled: boolean }
+interface Ch { id: string; name: string; kind: 'email'; enabled: boolean; project?: string | null }
 type Tab = 'heartbeats' | 'uptime' | 'slos'
 type Open = { mode: 'new' | 'edit' | 'view'; id: string }
 
@@ -56,7 +56,7 @@ export function Monitors() {
       {tabs}
       {tags.length > 0 && <div className="row"><Select label={t('monTag')} tour="monitor-tag" value={only} onChange={setTag} options={[{ value: '', label: t('monAllTags') }, ...tags.map((x) => ({ value: x, label: x }))]} /></div>}
       <div className="card"><Bar on={r.loading} />{list && (list.length ? lists[tab]() : <Empty title={t(`monNone.${tab}`)} text={t(`monNoneText.${tab}`)} />)}</div>
-      {loading && <ImportMonitors onSaved={r.reload} onClose={() => setLoading(false)} channels={(value, onChange) => <Channels list={ch.data ?? []} value={value} onChange={onChange} />} />}
+      {loading && <ImportMonitors onSaved={r.reload} onClose={() => setLoading(false)} channels={(value, onChange, project) => <Channels list={ch.data ?? []} project={project} value={value} onChange={onChange} />} />}
       {fresh ? <Address token={fresh.token} onClose={close} />
         : tab === 'heartbeats' ? open && (open.mode === 'new' || now) && (open.mode === 'view' ? <JobView j={now as Job} onChanged={r.reload} onEdit={edit} onToken={(token) => setFresh({ id: now!.id, token })} onClose={close} /> : <JobForm key={open.id} j={(now as Job) ?? null} {...shared} onCreated={(id, token) => { setFresh({ id, token }); r.reload() }} />)
         : tab === 'uptime' ? open && (open.mode === 'new' || now) && (open.mode === 'view' ? <SiteView s={now as Site} onChanged={r.reload} onEdit={edit} onClose={close} /> : <SiteForm key={open.id} s={(now as Site) ?? null} {...shared} />)
@@ -159,9 +159,9 @@ function WhereFields({ v, set, tip }: { v: Where; set: (x: Partial<Where>) => vo
   const p = usePlaces(v.project)
   return <><ProjectField tour="monitor-project" value={v.project} onChange={(project) => set({ project })} all={false} /><div className="pair even"><ServiceField tour="monitor-service" tip={tip} list={p.services} value={v.service} onChange={(service) => set({ service })} /><EnvField tour="monitor-env" list={p.envs} value={v.env} onChange={(env) => set({ env })} /></div></>
 }
-function Channels({ list, value, onChange }: { list: Ch[]; value: string[]; onChange: (v: string[]) => void }) {
-  const can = useCan()
-  return list.length ? <Checks label={t('sendTo')} tip={t('sendToTip')} tour="monitor-channels" value={value} onChange={onChange} items={list.map((c) => ({ id: c.id, label: c.name, note: kindName(c.kind) + (c.enabled ? '' : `, ${low(t('switchedOff'))}`) }))} /> : <p className="note">{t('noChannelsYet')} {can('settings.manage') && <Link className="link" to="/settings/channels">{t('addChannel')}</Link>}</p>
+function Channels({ list: all, project, value, onChange }: { list: Ch[]; project: string; value: string[]; onChange: (v: string[]) => void }) {
+  const can = useCan(), list = useFits()(all, project || 'default')
+  return list.length ? <Checks label={t('sendTo')} tip={t('sendToTip')} tour="monitor-channels" value={value} onChange={onChange} items={list.map((c) => ({ id: c.id, label: c.name, note: kindName(c.kind) + (c.enabled ? '' : `, ${low(t('switchedOff'))}`) }))} /> : <p className="note">{t('noChannelsYet')} {can('alerts.write') && <Link className="link" to="/settings/channels">{t('addChannel')}</Link>}</p>
 }
 const TagsField = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => <Field label={t('monTags')} tip={t('monTagsTip')}>{(id) => <input id={id} className="input" data-tour="monitor-tags" autoComplete="off" maxLength={420} value={value} onChange={(e) => onChange(e.target.value)} />}</Field>
 const words = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean)
@@ -199,7 +199,7 @@ function JobForm({ j, channels, onSaved, onClose, onCreated }: { j: Job | null; 
       <Span label={t('monMaxRun')} tip={t('monMaxRunTip')} tour="monitor-max-run" v={v.maxRun} set={(x) => set({ maxRun: x })} />
       <TagsField value={v.tags} onChange={(tags) => set({ tags })} />
       <WhereFields v={v} set={set} tip={t('monWhereTip')} />
-      <Channels list={channels} value={v.channels} onChange={(x) => set({ channels: x })} />
+      <Channels list={channels} project={v.project} value={v.channels} onChange={(x) => set({ channels: x })} />
       <Switch label={t('monWriteLog')} tip={t('monWriteLogTip')} tour="monitor-write-log" on={v.writeLog} onChange={(writeLog) => set({ writeLog })} />
       <Switch label={t('enabled')} tour="monitor-enabled" on={v.enabled} onChange={(enabled) => set({ enabled })} />
     </Shell>
@@ -261,7 +261,7 @@ function SiteForm({ s, channels, onSaved, onClose }: { s: Site | null; channels:
       <div className="stack" style={{ gap: 8 }}><div><button type="button" className="btn" data-tour="monitor-test" disabled={test.busy || !v.url.trim()} onClick={() => test.run(async () => { const n = ++turn.current, r = await send<NonNullable<typeof seen>>('POST', '/uptime/test', { ...body(), id: s?.id, name: '-', channels: [], tags: [] }); if (n === turn.current) setSeen(r) })}>{t(test.busy ? 'monTesting' : 'monTest')}</button></div>{test.err && <Err e={test.err} />}{seen && <p className={'note' + (seen.up ? '' : ' bad')} role="status">{seen.up ? tf('monTestOk', { ms: dur(seen.ms) }) : checkError(seen.error)}{seen.code > 0 && ` HTTP ${seen.code}.`}{secure && seen.expires && ` ${tf('monCertUntil', { d: `${day(seen.expires)} ${new Date(seen.expires).getFullYear()}` })}`}</p>}</div>
       <TagsField value={v.tags} onChange={(tags) => set({ tags })} />
       <WhereFields v={v} set={set} tip={t('monWhereTip')} />
-      <Channels list={channels} value={v.channels} onChange={(x) => set({ channels: x })} />
+      <Channels list={channels} project={v.project} value={v.channels} onChange={(x) => set({ channels: x })} />
       <Switch label={t('monWriteLog')} tip={t('monWriteLogTip')} tour="monitor-write-log" on={v.writeLog} onChange={(writeLog) => set({ writeLog })} />
       <Switch label={t('enabled')} tour="monitor-enabled" on={v.enabled} onChange={(enabled) => set({ enabled })} />
     </Shell>
@@ -302,7 +302,7 @@ function GoalForm({ g, channels, onSaved, onClose }: { g: Goal | null; channels:
         <Field label={t('sloDays')}>{(id) => <Select id={id} label={t('sloDays')} tour="monitor-slo-days" width="100%" value={v.days} onChange={(days) => set({ days })} options={['7', '28', '30'].map((x) => ({ value: x, label: unit(Number(x), 'day') }))} />}</Field></div>
       {okay && <p className="soft">{tf('sloMeans', { n: num(Math.round((100 - p) * 1000)), d: unit(Number(v.days), 'day') })}</p>}
       <Switch label={t('sloAlert')} tip={t('sloAlertTip')} tour="monitor-slo-alert" on={v.alert} onChange={(alert) => set({ alert })} />
-      {v.alert && <Channels list={channels} value={v.channels} onChange={(x) => set({ channels: x })} />}
+      {v.alert && <Channels list={channels} project={v.project} value={v.channels} onChange={(x) => set({ channels: x })} />}
       <Switch label={t('enabled')} tour="monitor-enabled" on={v.enabled} onChange={(enabled) => set({ enabled })} />
     </Shell>
   )

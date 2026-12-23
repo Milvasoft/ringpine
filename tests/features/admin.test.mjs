@@ -40,6 +40,18 @@ export default async function (ok, { port, opened }) {
   const post = (b) => c.post('/settings/file', b)
   const same = (await post({ file })).d
   ok('an exported file changes nothing', same.errors === 0 && same.added + same.changed + same.removed === 0, same)
+  // Projeye ait kanal, kendi gövdesi ve başlıkları olan webhook: dosya gizlileri taşımaz ama aynen geri kurar
+  await c.post('/projects', { id: 'shop', name: 'Shop' })
+  const sms = (await c.post('/channels', { name: 'Shop SMS', kind: 'notifike', enabled: true, target: 'https://api.example.com', secret: 'nfk_hidden', via: 'sms', to: '+905551112233', project: 'shop' })).d.id
+  const own = (await c.post('/channels', { name: 'Own', kind: 'webhook', enabled: true, target: 'https://own.example.com/hidden', headers: 'X-Key: hidden', body: '{"a":"{{title}} hidden"}' })).d.id
+  const full = (await c.get('/settings/file')).d, twice = (await post({ file: full })).d
+  ok('the new channels are in the file without their secrets', !JSON.stringify(full).includes('hidden') && full.channels.find((x) => x.id === sms)?.project === 'shop' && full.channels.find((x) => x.id === sms).via === 'sms' && full.placeholders.length === 6, full)
+  ok('and it changes nothing', twice.errors === 0 && twice.added + twice.changed + twice.removed === 0, twice)
+  await c.del(`/channels/${sms}`); await c.del(`/channels/${own}`)
+  const again = { file: full, secrets: { [`channel.${sms}.secret`]: 'nfk_new', [`channel.${own}.target`]: 'https://own.example.com/new', [`channel.${own}.headers`]: 'X-Key: new', [`channel.${own}.body`]: '{{title}} new' } }
+  const back = await post({ ...again, apply: true, seen: (await post(again)).d.stamp }), rebuilt = (await c.get('/channels')).d
+  ok('and sets them up again', back.d.applied && rebuilt.find((x) => x.id === sms)?.to === '+905551112233' && rebuilt.find((x) => x.id === own)?.headers === 'X-Key:' && rebuilt.find((x) => x.id === own).body === '{{title}} new', { back, rebuilt })
+  await c.del(`/channels/${sms}`); await c.del(`/channels/${own}`); await c.del('/projects/shop')
   const next = structuredClone(file)
   next.roles.push({ id: 'readers', name: 'Readers', permissions: ['logs.read'] })
   next.dashboards = [{ id: 'main', name: 'Main', widgets: [] }]; next.rules = []

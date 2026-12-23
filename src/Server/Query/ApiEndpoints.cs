@@ -183,7 +183,7 @@ public static class ApiEndpoints
         {
             if (id == Project.DefaultName) throw new ArgumentException("project_default");
             var p = m.Projects.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException();
-            if (m.Keys.Any(k => k.Project == id) || m.Roles.Any(r => r.Limits?.Any(l => l.Project == id) == true) || m.Rules.Any(r => r.Project == id)) throw new ArgumentException("project_used");
+            if (m.Keys.Any(k => k.Project == id) || m.Roles.Any(r => r.Limits?.Any(l => l.Project == id) == true) || m.Rules.Any(r => r.Project == id) || m.Channels.Any(x => x.Project == id)) throw new ArgumentException("project_used");
             if (await LogServer.Monitors.Watches.Uses(m, id, ct)) throw new ArgumentException("project_used");
             if ((await ch.Query($"SELECT 1 AS x FROM {ch.Db}.logs WHERE project = {{p:String}} LIMIT 1", new Dictionary<string, object> { ["p"] = id }, ct)).Count > 0) throw new ArgumentException("project_has_logs");
             await m.Delete("project", id, ct);

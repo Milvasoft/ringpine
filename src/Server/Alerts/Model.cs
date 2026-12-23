@@ -1,9 +1,18 @@
 namespace LogServer.Alerts;
 
-/// <param name="Kind">email, slack, teams, gchat, telegram, webhook, pagerduty, discord, mattermost, ntfy</param>
+/// <param name="Kind">email, slack, teams, gchat, telegram, webhook, pagerduty, discord, mattermost, ntfy, crewhall, notifike</param>
 /// <param name="Target">Adres: webhook adresi (sır sayılır), Telegram sohbeti ya da e-posta alıcıları.</param>
-/// <param name="Secret">Webhook imza anahtarı, Telegram bot anahtarı ya da SMTP parolası.</param>
-public sealed record Channel(string Id, string Kind, string Name, bool Enabled, string Target, string Secret, string Host = "", int Port = 0, string UserName = "", string From = "", string Security = "starttls");
+/// <param name="Secret">Webhook imza anahtarı, Telegram bot anahtarı, Notifike API anahtarı ya da SMTP parolası.</param>
+/// <param name="Via">Notifike ile giden mesajın türü: email, sms, push, whatsapp. Alıcılar <paramref name="To"/> içindedir.</param>
+/// <param name="Headers">Webhook'a eklenen başlıklar, "Ad: değer" satırları (korunmuş).</param>
+/// <param name="Body">Webhook'un gövde şablonu; boşsa hazır JSON gider.</param>
+/// <param name="Project">Doluysa kanal yalnızca bu projede kullanılır ve projenin uyarılarını yönetenler onu değiştirebilir.</param>
+/// <param name="Inner">Yönetici kaydettiyse iç ağdaki adreslere de gidebilir.</param>
+public sealed record Channel(string Id, string Kind, string Name, bool Enabled, string Target, string Secret, string Host = "", int Port = 0, string UserName = "", string From = "", string Security = "starttls",
+    string Via = "", string To = "", string Template = "", string Headers = "", string Body = "", string? Project = null, bool Inner = true)
+{
+    public bool Serves(string? project) => Project is null || Project == project;
+}
 
 /// <summary>Süre içinde kimse üstlenmezse bildirimin gideceği ikinci kanallar.</summary>
 public sealed record Escalation(int Minutes, string[] Channels);

@@ -7,7 +7,7 @@ import { local, parse } from '../range'
 import { Bar, Checks, Confirm, Drawer, Empty, Err, Field, Head, Icon, Link, Segments, Select, Switch, Tabs, useToast } from '../ui'
 import { AlertTabs, ClockField, dayName, DayPicks, DAYS, daysText, hhmm, minutesOf, myZone, placeText, ServicesField, useAlertTab, via, ZoneField } from './AlertBits'
 import { Alerts } from './Alerts'
-import { kindName } from './Channels'
+import { kindName, useFits } from './Channels'
 import { EnvField, ProjectField, usePlaces } from './Places'
 
 export function AlertsPage() { const tab = useAlertTab(); return tab === 'maintenance' ? <Quiet /> : tab === 'reports' ? <ReportsTab /> : <Alerts /> }
@@ -71,7 +71,7 @@ function QuietForm({ s, rules, onSaved, onClose }: { s: S | null; rules: R[]; on
 
 // ---- düzenli özetler
 interface Rep { id: string; name: string; enabled: boolean; weekly: boolean; day: number; time: number; zone: string; project: string | null; services: string[]; env: string; channels: string[]; language: string; next: string | null; last: { time: string; error: string } | null }
-interface Ch { id: string; name: string; kind: 'email'; enabled: boolean }
+interface Ch { id: string; name: string; kind: 'email'; enabled: boolean; project?: string | null }
 
 function ReportsTab() {
   const r = useApi<Rep[]>('/reports', 60_000), ch = useApi<Ch[]>('/channels'), [edit, setEdit] = useState<Rep | 'new' | null>(null), [ask, setAsk] = useState<Rep | null>(null), [sent, setSent] = useState<{ sent: string[]; failed: { name: string; error: string }[] }>(), act = useAct(), pname = useProjectName(), toast = useToast()
@@ -97,11 +97,11 @@ function ReportsTab() {
   )
 }
 
-function ReportForm({ x, channels, onSaved, onClose }: { x: Rep | null; channels: Ch[]; onSaved: () => void; onClose: () => void }) {
+function ReportForm({ x, channels: every, onSaved, onClose }: { x: Rep | null; channels: Ch[]; onSaved: () => void; onClose: () => void }) {
   const [first] = useState(() => ({ name: x?.name ?? '', enabled: x?.enabled ?? true, weekly: x?.weekly ?? false, day: x?.weekly ? x.day : 1, time: hhmm(x?.time ?? 540), zone: x?.zone ?? myZone(), project: x?.project ?? '', services: x?.services ?? [], env: x?.env ?? '', channels: x?.channels ?? [], language: x?.language ?? '' }))
   const [v, setV] = useState(first), [tab, setTab] = useState('form'), [done, setDone] = useState(false), [del, setDel] = useState(false), act = useAct(), toast = useToast(), places = usePlaces(v.project), can = useCan(), { many, all } = useProjects()
   const set = (y: Partial<typeof v>) => setV({ ...v, ...y }), dirty = !done && JSON.stringify(v) !== JSON.stringify(first), at = minutesOf(v.time), ready = v.name.trim() && at !== null && v.channels.length > 0
-  const body = () => ({ ...v, time: at ?? 540, project: v.project || null })
+  const body = () => ({ ...v, time: at ?? 540, project: v.project || null }), channels = useFits()(every, v.project || null)
   const save = async (close: () => void) => { if (await act.run(() => (x ? send('PUT', `/reports/${x.id}`, body()) : send('POST', '/reports', body())))) { setDone(true); toast(t('saved')); onSaved(); close() } }
   let shut = () => {}
   return (
@@ -118,7 +118,7 @@ function ReportForm({ x, channels, onSaved, onClose }: { x: Rep | null; channels
         <ServicesField tour="report-services" known={places.services} value={v.services} onChange={(services) => set({ services })} />
         <EnvField tour="report-env" list={places.envs} value={v.env} onChange={(env) => set({ env })} />
         <Field label={t('language')}>{(id) => <Select id={id} label={t('language')} tour="report-language" width="100%" value={v.language} onChange={(language) => set({ language })} options={[{ value: '', label: t('notifyGeneralLanguage') }, ...LANGS.map((l) => ({ value: l.id, label: l.name }))]} />}</Field>
-        {channels.length ? <Checks label={t('notifySendTo')} tour="report-channels" value={v.channels} onChange={(y) => set({ channels: y })} items={channels.map((c) => ({ id: c.id, label: c.name, note: kindName(c.kind) + (c.enabled ? '' : `, ${low(t('switchedOff'))}`) }))} /> : <p className="note">{t('notifyNeedsChannel')} {can('settings.manage') && <Link className="link" to="/settings/channels">{t('addChannel')}</Link>}</p>}
+        {channels.length ? <Checks label={t('notifySendTo')} tour="report-channels" value={v.channels} onChange={(y) => set({ channels: y })} items={channels.map((c) => ({ id: c.id, label: c.name, note: kindName(c.kind) + (c.enabled ? '' : `, ${low(t('switchedOff'))}`) }))} /> : <p className="note">{t('notifyNeedsChannel')} {can('alerts.write') && <Link className="link" to="/settings/channels">{t('addChannel')}</Link>}</p>}
         <Switch label={t('enabled')} tour="report-enabled" on={v.enabled} onChange={(enabled) => set({ enabled })} /></div>}</div>
       {del && <Confirm text={tf('notifyDelReport', { name: x!.name })} yes={t('remove')} onYes={async () => { if (await act.run(() => send('DELETE', `/reports/${x!.id}`))) { setDone(true); onSaved(); shut() } }} onClose={() => setDel(false)} />}
     </Drawer>
