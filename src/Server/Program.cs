@@ -12,6 +12,7 @@ using ModelContextProtocol.Server;
 
 if (args is ["--health"]) { using var h = new HttpClient { Timeout = TimeSpan.FromSeconds(3) }; try { return (await h.GetAsync($"http://127.0.0.1:{Environment.GetEnvironmentVariable(Settings.Prefix + "PORT") ?? "8080"}/health")).IsSuccessStatusCode ? 0 : 1; } catch (HttpRequestException) { return 1; } }
 
+System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture; // PC'nin dili biçimleri değiştirmesin
 var builder = WebApplication.CreateBuilder(args);
 var s = Settings.Load(builder.Configuration);
 Directory.CreateDirectory(s.DataDir);
@@ -33,9 +34,22 @@ builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaSto
 // Okuma sorguları isteği yapanın kapsamıyla kurulur; kapsam belirlenmemişse sorgu nesnesi hiç oluşmaz
 builder.Services.AddHttpContextAccessor().AddScoped<IncidentPacketBuilder>().AddScoped(p => new LogQueries(p.GetRequiredService<ClickHouse>(), p.GetRequiredService<IHttpContextAccessor>().HttpContext?.Items["scope"] as Scope ?? throw new InvalidOperationException("log queries need a scope")));
 builder.Services.AddSingleton<Bootstrap>().AddHostedService(p => p.GetRequiredService<Bootstrap>());
-if (s.Ingests) builder.Services.AddHostedService<Shipper>().AddHostedService<GelfListener>().AddHostedService(p => p.GetRequiredService<Usage>());
+if (s.Ingests) builder.Services.AddHostedService<Shipper>().AddHostedService<GelfListener>().AddHostedService<SyslogListener>().AddHostedService<ForwardListener>().AddHostedService(p => p.GetRequiredService<Usage>());
+builder.Services.AddSingleton<LogServer.Hosts.HostStore>().AddSingleton<LogServer.Hosts.HostWatch>();
 builder.Services.AddSingleton<AlertWorker>().AddHostedService(p => p.GetRequiredService<AlertWorker>());
+ApiDoc.Add(builder.Services);
+builder.Services.AddSingleton<Passkeys>();
+if (s.Queries) builder.Services.AddHostedService<ActivityForward>();
 builder.Services.AddSingleton<Backups>().AddSingleton<Issues>();
+builder.Services.AddSingleton<LogServer.Sources.SourceMaps>().AddSingleton<LogServer.Sources.CodeLinks>().AddSingleton<LogServer.Sources.Stacks>().AddSingleton<LogServer.Sources.IssueLog>().AddSingleton<LogServer.Sources.Commits>();
+if (s.Queries) builder.Services.AddHostedService<LogServer.Sources.SourcesJanitor>();
+builder.Services.AddSingleton<Duty>().AddSingleton<Reports>().AddSingleton<LogServer.Trackers.TrackerDesk>().AddHostedService<NotifyWorker>();
+builder.Services.AddSingleton<AiService>().AddSingleton<AiAlerts>();
+builder.Services.AddSingleton<LogServer.Processing.Processor>();
+if (s.Ingests) builder.Services.AddHostedService(p => p.GetRequiredService<LogServer.Processing.Processor>());
+if (s.Queries) builder.Services.AddHostedService<LogServer.Apm.CallMap>();
+if (s.Queries) builder.Services.AddSingleton<LogServer.Monitors.Watches>().AddSingleton<LogServer.Monitors.CheckStore>().AddSingleton<LogServer.Monitors.SloMath>().AddHostedService<LogServer.Monitors.MonitorWorker>();
+if (s.Queries) builder.Services.AddSingleton<LogServer.Status.StatusStore>().AddSingleton<LogServer.Status.StatusMail>().AddHostedService<LogServer.Status.StatusWorker>();
 if (s.Queries) builder.Services.AddHostedService<Janitor>().AddHostedService(p => p.GetRequiredService<Backups>());
 if (s.TrustProxy) builder.Services.Configure<ForwardedHeadersOptions>(o => { o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost; o.KnownIPNetworks.Clear(); o.KnownProxies.Clear(); });
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
@@ -49,6 +63,7 @@ if (s.Queries) builder.Services.AddMcpServer(o =>
 var app = builder.Build();
 if (args.Length > 0 && args[0] is "--backup" or "--backups" or "--restore") return await app.Services.GetRequiredService<Backups>().Cli(args);
 if (s.TrustProxy) app.UseForwardedHeaders();
+if (s.Queries) app.UseMiddleware<LogServer.Status.StatusSite>();
 app.UseMiddleware<Guard>();
 app.UseResponseCompression();
 if (s.Ingests) IngestEndpoints.Map(app);
@@ -57,21 +72,43 @@ if (s.Queries)
     app.UseDefaultFiles();
     app.UseStaticFiles();
     ApiEndpoints.Map(app);
+    Inputs.MapApi(app);
     AccessEndpoints.Map(app);
+    PolicyEndpoints.Map(app);
+    Passkeys.Map(app);
+    Scim.Map(app);
+    ConfigFile.Map(app);
+    ApiDoc.Map(app);
     AlertEndpoints.Map(app);
+    Duty.Map(app);
+    Reports.Map(app);
+    LogServer.Trackers.TrackerDesk.Map(app);
     RetentionEndpoints.Map(app);
     Backups.Map(app);
     Issues.Map(app);
     Workspace.Map(app);
+    LogServer.Sources.SourceMaps.Map(app);
+    LogServer.Sources.CodeLinks.Map(app);
+    LogServer.Sources.Stacks.Map(app);
+    LogServer.Sources.IssueDetail.Map(app);
+    LogServer.Sources.DeployHooks.Map(app);
+    LogServer.Sources.Share.Map(app);
+    LogServer.Processing.ProcessingEndpoints.Map(app);
+    LogServer.Apm.ApmEndpoints.Map(app);
+    LogServer.Monitors.MonitorEndpoints.Map(app);
+    LogServer.Status.StatusEndpoints.Map(app);
+    LogServer.Hosts.HostEndpoints.Map(app);
     Explain.Map(app);
     app.MapMcp("/mcp").Need(Perm.Logs);
     app.MapFallback("/api/{**path}", () => Results.StatusCode(404)).Need(null);
     app.MapFallbackToFile("index.html");
+    app.MapFallbackToFile("/hosts/{**name}", "index.html"); // makine adında nokta olabilir; üstteki satır onu dosya sanır
 }
 
 // Yetkisi yazılmamış uç zaten kapalıdır; unutulduğu ilk açılışta görülsün
 foreach (var e in ((IEndpointRouteBuilder)app).DataSources.SelectMany(x => x.Endpoints).OfType<RouteEndpoint>())
     if (e.RoutePattern.RawText is { } route && route.TrimStart('/').StartsWith("api/", StringComparison.Ordinal) && !route.Contains("api/events") && !route.Contains("api/auth") && e.Metadata.GetMetadata<Need>() is null) throw new InvalidOperationException($"no permission is set for {route}");
+Metrics.Map(app, s);
 app.MapGet("/health", (IServiceProvider sp) => s.Ingests && (sp.GetRequiredService<DiskQueue>().Failed || sp.GetRequiredService<SpanQueue>().Queue.Failed) ? Results.Text("queue writer stopped", statusCode: 503) : Results.Text("ok"));
 app.MapGet("/ready", (Bootstrap b, DiskQueue q, MetaStore m) => b.DatabaseUp || (m.Ready && s.Ingests && q.Full(0) is null) ? Results.Text("ready") : Results.StatusCode(503));
 app.Logger.LogInformation("{Brand} is listening on port {Port} (role {Role})", Settings.Brand, port, s.Role);

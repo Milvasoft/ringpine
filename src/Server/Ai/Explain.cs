@@ -1,23 +1,16 @@
-using System.Text.Json;
-using Anthropic;
-using Anthropic.Exceptions;
-using Anthropic.Models.Beta.Messages;
 using LogServer.Access;
 using LogServer.Ingest;
 using LogServer.Query;
-using LogServer.Storage;
 
 namespace LogServer.Ai;
 
 /// <summary>
-/// Arayüzdeki "AI ile açıkla". Kullanıcının kendi anahtarıyla, yalnızca düğmeye basılınca çalışır.
+/// Arayüzdeki "AI ile açıkla". Kullanıcının seçtiği sağlayıcıyla, yalnızca düğmeye basılınca çalışır.
 /// Modele ham log değil, maskelenmiş olay paketi gider; paket kaç token ise istek de o kadardır.
 /// </summary>
 public static class Explain
 {
     public const string DefaultModel = "claude-opus-5-6";
-    public sealed record AiSettings(string Key, string Model);
-    public sealed record SettingsRequest(string? Key, string? Model);
     public sealed record ExplainRequest(string? From, string? To, string? Service, string? Env, string? Version, string? Language, string? Project = null);
 
     private const string System_ = """
@@ -31,75 +24,36 @@ public static class Explain
         If the packet shows no new or growing error, say that there is no sign of an incident; do not invent one. A deploy just before an error is a lead, not proof.
         """;
 
-    public static async Task<AiSettings> Load(MetaStore m, Settings s, Protector prot, CancellationToken ct)
-    {
-        var v = (await m.List("setting", ct)).FirstOrDefault(x => x.Key == "ai").Value;
-        string S(string n) => v.ValueKind == JsonValueKind.Object ? LogQueries.Str(v, n) : "";
-        return new(s.AiKey.Length > 0 ? s.AiKey : prot.Reveal(S("key")), S("model") is { Length: > 0 } x ? x : s.AiModel.Length > 0 ? s.AiModel : DefaultModel);
-    }
+    public static string In(string? language) => language switch { "tr" => "\nWrite the answer in Turkish.", "zh" => "\nWrite the answer in Simplified Chinese.", "fr" => "\nWrite the answer in French.", _ => "" };
+
+    /// <summary>Güvenilmeyen metni sınırları belli bir bloğa koyar; metin bloğu kendisi kapatamaz.</summary>
+    public static string Wrap(string tag, string text) => $"<{tag}>\n{text.Replace("</" + tag, "< /" + tag, StringComparison.OrdinalIgnoreCase)}\n</{tag}>";
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/ai/settings", async (MetaStore m, Settings s, Protector prot, CancellationToken ct) => { var a = await Load(m, s, prot, ct); return Results.Json(new { hasKey = a.Key.Length > 0, fromEnvironment = s.AiKey.Length > 0, model = a.Model, hint = a.Key.Length > 8 ? "…" + a.Key[^4..] : "" }); }).Need(Perm.Ai);
-        app.MapPut("/api/ai/settings", async (HttpContext c, MetaStore m, Settings s, Protector prot, Activity act, SettingsRequest r, CancellationToken ct) =>
-        {
-            var old = await Load(m, s, prot, ct);
-            var model = r.Model?.Trim() is { Length: > 0 and <= 100 } x ? x : DefaultModel;
-            // Anahtar gönderilmezse eskisi kalır, boş gönderilirse silinir
-            var key = r.Key is null ? (s.AiKey.Length > 0 ? "" : old.Key) : r.Key.Trim();
-            if (key.Length > 300) throw new ArgumentException("key is too long");
-            await m.Put("setting", "ai", JsonSerializer.Serialize(new { key = prot.Protect(key), model }, Json.Relaxed), ct);
-            await act.Add(c, "settings.ai", model, r.Key is null ? "" : key.Length > 0 ? "key" : "key removed");
-            return Results.NoContent();
-        }).Need(Perm.Settings);
+        AiService.Map(app);
+        AiChat.Map(app);
+        AiQuery.Map(app);
         app.MapPost("/api/ai/explain", Run).Need(Perm.Ai);
     }
 
-    private static async Task Run(HttpContext c, IncidentPacketBuilder b, Pipeline p, MetaStore m, Settings s, Protector prot, ILogger<IncidentPacketBuilder> log, ExplainRequest r)
+    private static async Task Run(HttpContext c, IncidentPacketBuilder b, Pipeline p, AiService ai, ExplainRequest r)
     {
         var ct = c.RequestAborted;
-        var cfg = await Load(m, s, prot, ct);
-        if (cfg.Key.Length == 0) throw new ArgumentException("ai_key_missing");
+        var cfg = await ai.Config(ct);
+        if (!cfg.Ready) throw new ArgumentException("ai_key_missing");
         var now = DateTime.UtcNow;
         var (text, _) = await b.Build(new(TimeArg.Parse(r.From, now), TimeArg.Parse(r.To, now), r.Service, r.Env, r.Version, 4000, r.Project), ct);
-        text = p.Masker.Output(text);
-
-        c.Response.ContentType = "text/event-stream";
-        c.Response.Headers.CacheControl = "no-cache";
-        c.Response.Headers["X-Accel-Buffering"] = "no";
-        c.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature>()?.DisableBuffering();
-        async Task Send(object o) { await c.Response.WriteAsync($"data: {JsonSerializer.Serialize(o, Json.Relaxed)}\n\n", ct); await c.Response.Body.FlushAsync(ct); }
+        await using var run = await ai.Begin(cfg, "explain", c.Actor().Id, c.Actor().Name, ct);
+        await using var o = new Sse(c);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromMinutes(5));
         try
         {
-            using var client = new AnthropicClient { ApiKey = cfg.Key };
-            var request = new MessageCreateParams
-            {
-                Model = cfg.Model,
-                MaxTokens = 16000,
-                System = System_ + (r.Language switch { "tr" => "\nWrite the answer in Turkish.", "zh" => "\nWrite the answer in Simplified Chinese.", "fr" => "\nWrite the answer in French.", _ => "" }),
-                OutputConfig = new BetaOutputConfig { Effort = Effort.Medium },
-                Betas = ["server-side-fallback-2026-07-01"],
-                Fallbacks = new Default(),
-                Messages = [new BetaUserMessageParam { Content = "<incident_packet>\n" + text + "\n</incident_packet>" }],
-            };
-            long input = 0, output = 0;
-            var stop = "";
-            await foreach (var e in client.Beta.Messages.CreateStreaming(request, ct))
-            {
-                if (e.TryPickStart(out var start)) input = start.Message.Usage.InputTokens;
-                else if (e.TryPickDelta(out var d)) { output = d.Usage.OutputTokens; stop = d.Delta.StopReason?.Raw() ?? stop; }
-                else if (e.TryPickContentBlockDelta(out var x) && x.Delta.TryPickText(out var t)) await Send(new { text = t.Text });
-            }
-
-            await Send(stop == "refusal" ? new { error = "ai_failed" } : new { done = true, input, output, model = cfg.Model });
+            var a = await run.Ask(new(System_ + In(r.Language), [new(true, Wrap("incident_packet", p.Masker.Output(text)))]), t => o.Send(new { text = t }), limit.Token);
+            await o.Send(a.Stop == Stop.Refused ? new { error = "ai_refused" } : new { done = true, input = a.Input, output = a.Output, model = cfg.Model, cut = a.Stop == Stop.Length });
         }
-        catch (AnthropicUnauthorizedException) { await Send(new { error = "ai_key_invalid" }); }
-        catch (AnthropicNotFoundException) { await Send(new { error = "ai_model_unknown" }); }
-        catch (AnthropicRateLimitException) { await Send(new { error = "ai_busy" }); }
-        catch (Exception e) when (e is AnthropicServiceException or AnthropicIOException || (e is TaskCanceledException && !ct.IsCancellationRequested))
-        {
-            log.LogWarning("AI request failed: {Error}", e.Message.Split('\n')[0]);
-            await Send(new { error = "ai_failed" });
-        }
+        catch (AiException e) { ai.Failed(e); await o.Send(new { error = e.Code }); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { await o.Send(new { error = "ai_slow" }); }
     }
 }

@@ -3,11 +3,14 @@ import { ago, LANGS, num, setLang, t, tf, useLang, when, type Lang } from './i18
 import { api, go, qs, useApi, type ApiError } from './lib'
 import { withUnit } from './units'
 import { roleName, send, useMe } from './me'
+import { NoticeAck, type Ack } from './pages/NoticeAck'
+import { hostNotice } from './pages/HostNotice'
+import { MONITOR } from './pages/MonitorNotice'
 import { Bar, Drawer, Empty, Err, Icon, Link, ProjectTag, Segments, useDismiss } from './ui'
 
 export interface Notice {
-  id: string; ts: string; rule: string; kind: 'alert' | 'system'; status: 'firing' | 'resolved' | 'event'
-  data: { project?: string; metric?: string; agg?: string; unit?: string; rule: string; kind: string; service: string; env: string; query: string; count: number; threshold: number; minutes: number; patterns?: { id: string; template: string; count: number; version: string; exceptionType: string }[]; sample: string; problem: string; host: string; detail: string; from?: string; to?: string; channels?: string[] }
+  id: string; ts: string; rule: string; kind: 'alert' | 'system'; status: 'firing' | 'resolved' | 'event'; waits?: boolean; ack?: Ack | null
+  data: { project?: string; metric?: string; agg?: string; unit?: string; rule: string; kind: string; service: string; env: string; query: string; count: number; threshold: number; minutes: number; patterns?: { id: string; template: string; count: number; version: string; exceptionType: string }[]; sample: string; problem: string; host: string; detail: string; from?: string; to?: string; channels?: string[]; silenced?: string; ackWithin?: number; ai?: string }
 }
 export const ruleName = (r: { id: string; name: string }) => (r.id === 'new-errors' && r.name === 'New errors' ? t('rule.newErrors') : r.id === 'server' && r.name === 'Log server trouble' ? t('rule.server') : r.name)
 
@@ -19,9 +22,12 @@ function describe(n: Notice): { title: string; text: string; code: string; to: s
     case 'new_error': return { title: p.length === 1 ? tf('n.newOne', { where }) : tf('n.newMany', { where, n: p.length }), code: line, text: '', to: p.length === 1 ? `/patterns/${p[0].id}` + qs(place) : '/incident' + qs({ ...place, service: d.service, env: d.env, from: d.from, to: d.to }) }
     case 'regressed': return { title: tf('n.regressed', { where }), code: line, text: '', to: p[0] ? `/patterns/${p[0].id}` + qs(place) : '/patterns' }
     case 'assigned': return { title: tf('n.assigned', { who: d.detail, where }), code: line, text: '', to: p.length === 1 ? `/patterns/${p[0].id}` + qs(place) : '/patterns' + qs({ ...place, state: 'mine' }) }
+    case 'mentioned': return { title: tf('n.mentioned', { who: d.detail, where }), code: d.sample, text: line, to: p[0] ? `/patterns/${p[0].id}` + qs(place) : '/patterns' }
     case 'above': case 'below': return { title: name, text: tf(d.kind === 'above' ? 'n.above' : 'n.below', { n: num(d.count), m: d.minutes, x: num(d.threshold) }), code: over ? '' : d.sample, to: '/logs' + qs({ ...place, q: d.service ? `service = ${JSON.stringify(d.service)}` + (d.query ? ` and (${d.query})` : '') : d.query, from: d.from, to: d.to }) }
     case 'metric_above': case 'metric_below': { const v = (x: number) => withUnit(x, { source: d.metric ? 'metric' : 'duration' }, d.unit ?? ''); return { title: name, text: tf('n.metric', { what: d.metric || `${t('duration')} ${d.agg}`, v: v(d.count), m: d.minutes, x: v(d.threshold) }), code: '', to: '/services' + qs({ ...place, from: d.from, to: d.to }) } }
   }
+  if (d.kind === 'host') return hostNotice(d, over, place)
+  if (d.kind in MONITOR) return MONITOR[d.kind](d, over, name, place)
   const host = d.host ? `${t('n.host')} ${d.host}` : ''
   switch (d.problem) {
     case 'database': return { title: t(over ? 'n.dbUp' : 'n.dbDown'), text: host, code: over ? '' : d.detail, to: '/system' }
@@ -35,14 +41,15 @@ function describe(n: Notice): { title: string; text: string; code: string; to: s
   }
 }
 export function NoticeLine({ n, fresh = false, onGo }: { n: Notice; fresh?: boolean; onGo?: () => void }) {
-  const x = describe(n), tone = n.status === 'resolved' ? '' : /above|below|assigned/.test(n.data.kind) || ['channel', 'disk', 'quota', 'replica'].includes(n.data.problem) ? 'warn' : 'error'
-  return (
+  const x = describe(n), tone = n.status === 'resolved' ? '' : /above|below|assigned|mentioned|cert|anomaly/.test(n.data.kind) || (n.data.kind === 'host' && n.data.metric !== 'down') || ['channel', 'disk', 'quota', 'replica', 'slow'].includes(n.data.problem) ? 'warn' : 'error'
+  return <>
     <Link to={x.to} className={'notice' + (fresh ? ' fresh' : '')} onClick={onGo}>
       <i className={'dot ' + tone} aria-hidden="true" />
-      <span className="grow stack" style={{ gap: 2 }}><b className="any">{x.title}{fresh && <span className="vh"> ({t('unread')})</span>}</b>{!!n.data.project && n.data.project !== '*' && <span><ProjectTag id={n.data.project} /></span>}{x.text && <span className="soft">{x.text}</span>}{x.code && <span className="tmpl soft clamp">{x.code}</span>}{!!n.data.channels?.length && <span className="faint">{t('sentTo')} {n.data.channels.join(', ')}</span>}</span>
+      <span className="grow stack" style={{ gap: 2 }}><b className="any">{x.title}{fresh && <span className="vh"> ({t('unread')})</span>}</b>{!!n.data.project && n.data.project !== '*' && <span><ProjectTag id={n.data.project} /></span>}{x.text && <span className="soft">{x.text}</span>}{x.code && <span className="tmpl soft clamp">{x.code}</span>}{n.data.ai && <span className="soft">AI: {n.data.ai}</span>}{!!n.data.channels?.length && <span className="faint">{t('sentTo')} {n.data.channels.join(', ')}</span>}</span>
       <time className="faint nowrap" dateTime={n.ts} title={when(n.ts)}>{ago(n.ts)}</time>
     </Link>
-  )
+    <NoticeAck n={n} />
+  </>
 }
 
 /** Sayfa sayfa yüklenen bildirim listesi. */

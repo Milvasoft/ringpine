@@ -1,0 +1,113 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using LogServer.Access;
+using LogServer.Storage;
+
+namespace LogServer.Sources;
+
+/// <param name="From">Stack'teki yolun başı, ör. "/app/".</param>
+/// <param name="To">Depoda onun yerine geçen, ör. "services/checkout/".</param>
+public sealed record PathRule(string From, string To);
+
+/// <param name="Service">Boşsa projenin kendi kaydı olmayan bütün servisleri.</param>
+/// <param name="Kind">github, gitlab, bitbucket, azure ya da custom</param>
+/// <param name="Branch">Commit bilinmiyorsa kullanılır.</param>
+/// <param name="Template">Yalnızca custom: {path} {line} {commit} içeren adres.</param>
+public sealed record Repo(string Project, string Service, string Kind, string Url, string Branch, string Template, PathRule[] Paths)
+{
+    public string Key => $"{Project}|{Service}";
+}
+
+/// <summary>Stack satırlarından kaynak koda bağlantı.</summary>
+public sealed partial class CodeLinks(MetaStore meta)
+{
+    private readonly MetaStore _meta = meta;
+
+    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_./+-]{0,199}$")] private static partial Regex Ref();
+    [GeneratedRegex(@"^https?://[^/{}\s@]+/")] private static partial Regex Start();
+    [GeneratedRegex(@"^[A-Za-z]:")] private static partial Regex Drive();
+
+    public async Task<List<Repo>> All(CancellationToken ct) => [.. (await _meta.List("repo", ct)).Select(x => x.Value.Deserialize<Repo>()!)];
+    public static Repo? For(List<Repo> all, string project, string service) => all.FirstOrDefault(r => r.Project == project && r.Service == service) ?? all.FirstOrDefault(r => r.Project == project && r.Service.Length == 0);
+
+    /// <summary>Yolun depodaki karşılığı. Sunucudaki tam yol hiçbir kurala uymuyorsa null: yanlış bağlantı, bağlantı olmamasından kötüdür.</summary>
+    internal static string? InRepo(Repo r, string file)
+    {
+        var path = file.Replace('\\', '/');
+        if (path.StartsWith("file://", StringComparison.Ordinal)) path = path[7..];
+        if (path.Contains("://", StringComparison.Ordinal)) return null;
+        // Kural klasör sınırında uyar: "/app", "/application/a.cs" yoluna uygulanmaz
+        var rule = r.Paths.Where(p => p.From.Replace('\\', '/') is var f && path.StartsWith(f, StringComparison.Ordinal) && (f.EndsWith('/') || path.Length > f.Length && path[f.Length] == '/')).MaxBy(p => p.From.Length);
+        if (rule is not null) path = rule.To.Replace('\\', '/').TrimEnd('/') + "/" + path[rule.From.Length..].TrimStart('/');
+        else if (path.StartsWith('/') || Drive().IsMatch(path)) return null;
+        path = path.TrimStart('/');
+        while (path.StartsWith("./", StringComparison.Ordinal)) path = path[2..];
+        return path.Length is 0 or > 500 || path.Split('/').Any(x => x is ".." or "") || path.Any(char.IsControl) ? null : path;
+    }
+
+    public static string Link(Repo r, string file, int line, string commit)
+    {
+        if (InRepo(r, file) is not { } path || line < 1) return "";
+        // Commit logdan gelir, güvenilmez: yalnızca bir git adına benziyorsa kullanılır
+        var known = Ref().IsMatch(commit) && !commit.Contains("..", StringComparison.Ordinal);
+        var at = known ? commit : r.Branch.Length > 0 ? r.Branch : "main";
+        static string E(string s) => string.Join('/', s.Split('/').Select(Uri.EscapeDataString));
+        return r.Kind switch
+        {
+            "github" => $"{r.Url}/blob/{E(at)}/{E(path)}#L{line}",
+            "gitlab" => $"{r.Url}/-/blob/{E(at)}/{E(path)}#L{line}",
+            "bitbucket" => $"{r.Url}/src/{E(at)}/{E(path)}#lines-{line}",
+            "azure" => $"{r.Url}?path=/{E(path)}&version={(known ? "GC" : "GB")}{Uri.EscapeDataString(at)}&line={line}&lineEnd={line + 1}&lineStartColumn=1&lineEndColumn=1&_a=contents",
+            _ => r.Template.Replace("{path}", E(path)).Replace("{line}", $"{line}").Replace("{commit}", E(at)),
+        };
+    }
+
+    /// <summary>Bir commit'in sayfası; kendi şablonunda bilinmez.</summary>
+    public static string Commit(Repo? r, string commit) => r is null || !Ref().IsMatch(commit) || commit.Contains("..", StringComparison.Ordinal) ? "" : r.Kind switch { "github" or "azure" => $"{r.Url}/commit/{commit}", "gitlab" => $"{r.Url}/-/commit/{commit}", "bitbucket" => $"{r.Url}/commits/{commit}", _ => "" };
+
+    public sealed record RepoRequest(string? Project, string? Service, string? Kind, string? Url, string? Branch, string? Template, PathRule[]? Paths);
+    internal static Repo Read(RepoRequest r, string project)
+    {
+        if (r.Kind is not ("github" or "gitlab" or "bitbucket" or "azure" or "custom")) throw new ArgumentException("repo_kind");
+        string url = "", template = "";
+        if (r.Kind == "custom")
+        {
+            template = AccessEndpoints.Text(r.Template, 1000);
+            if (!Start().IsMatch(template) || !template.Contains("{path}", StringComparison.Ordinal) || !Uri.TryCreate(template.Replace("{path}", "a").Replace("{line}", "1").Replace("{commit}", "a"), UriKind.Absolute, out _)) throw new ArgumentException("repo_template");
+        }
+        else
+        {
+            url = Outbound.Url(r.Url, "repo");
+            if (url.EndsWith(".git", StringComparison.Ordinal)) url = url[..^4];
+            if (url.Contains('?') || url.Contains('#')) throw new ArgumentException("repo_url_invalid");
+        }
+
+        var branch = AccessEndpoints.Text(r.Branch, 200);
+        if (branch.Length > 0 && (!Ref().IsMatch(branch) || branch.Contains("..", StringComparison.Ordinal))) throw new ArgumentException("repo_branch");
+        var paths = (r.Paths ?? []).Select(p => new PathRule(AccessEndpoints.Text(p.From, 300), AccessEndpoints.Text(p.To, 300))).Where(p => p.From.Length > 0).ToArray();
+        if (paths.Length > 20) throw new ArgumentException("repo_paths");
+        return new(project, AccessEndpoints.Text(r.Service, 200), r.Kind, url, branch, template, paths);
+    }
+
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/api/settings/repos", async (CodeLinks x, CancellationToken ct) => Results.Json((await x.All(ct)).OrderBy(r => r.Project).ThenBy(r => r.Service).Select(r => new { project = Project.Shown(r.Project), r.Service, r.Kind, r.Url, r.Branch, r.Template, r.Paths }))).Need(Perm.Settings);
+        app.MapPut("/api/settings/repos", async (HttpContext c, MetaStore m, Activity log, RepoRequest r, CancellationToken ct) =>
+        {
+            var x = Read(r, Known(m, r.Project));
+            await m.Put("repo", x.Key, JsonSerializer.Serialize(x), ct);
+            await log.Add(c, "repo.update", x.Service.Length > 0 ? x.Service : Project.Shown(x.Project), x.Kind == "custom" ? x.Template : x.Url);
+            return Results.NoContent();
+        }).Need(Perm.Settings);
+        app.MapDelete("/api/settings/repos", async (HttpContext c, MetaStore m, Activity log, string? inProject, string? service, CancellationToken ct) =>
+        {
+            var key = $"{Project.Stored(inProject ?? "")}|{service}";
+            if (await m.Get("repo", key, ct) is null) return Results.NotFound();
+            await m.Put("repo", key, "{}", ct, deleted: true);
+            await log.Add(c, "repo.delete", string.IsNullOrEmpty(service) ? Project.Shown(Project.Stored(inProject ?? "")) : service);
+            return Results.NoContent();
+        }).Need(Perm.Settings);
+    }
+
+    internal static string Known(MetaStore m, string? project) => Project.Stored(project ?? "") is var p && m.Projects.Any(x => x.Id == p) ? p : throw new ArgumentException("project_unknown");
+}

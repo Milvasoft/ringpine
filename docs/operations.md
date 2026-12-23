@@ -1,6 +1,6 @@
 # Running Ringpine
 
-[Retention](#retention) · [Backups](#backups) · [Cold storage](#cold-storage) · [More than one server](#more-than-one-server) · [Database cluster](#database-cluster) · [Kubernetes](#kubernetes) · [Upgrade](#upgrade)
+[Retention](#retention) · [Processing](#processing) · [Alerts](#alerts-maintenance-and-reports) · [Monitors](#monitors) · [Status pages](#status-pages) · [Backups](#backups) · [Cold storage](#cold-storage) · [Other inputs](#other-inputs) · [More than one server](#more-than-one-server) · [Database cluster](#database-cluster) · [Kubernetes](#kubernetes) · [Settings as code](#settings-as-code) · [Command line](#command-line) · [Monitoring the server](#monitoring-the-server) · [Sign-in rules](#sign-in-rules) · [User directory](#user-directory-scim) · [Upgrade](#upgrade)
 
 ## Retention
 
@@ -9,6 +9,128 @@
 Two more limits delete the oldest days first: a total size, and how full the database disk may get. Patterns and their first-seen time stay longer than the lines (`RINGPINE_PATTERN_RETENTION_DAYS`, 400), so an old error is not reported as new.
 
 An administrator can also delete the lines that match a search. The page shows how many there are first, and the deletion is recorded.
+
+## Processing
+
+**Settings → Processing** holds rules that change lines while they arrive, whatever format they come in. A rule has a condition (project, service, environment, level, search) and one action:
+
+- **Extract fields** from the text: named patterns (`%{IP:client} %{INT:status}`), a regular expression with named groups, `key=value`, or JSON inside the text.
+- **Drop lines**, or keep a share of them. Lines of one trace are kept or dropped together.
+- **Change a field**: set, rename, copy, remove. Writing to `level`, `service` or `env` changes the line's own level, service or environment.
+- **Hide values** by field name or pattern, on top of the built-in masking.
+- **Count into a metric**, so a later rule can drop the lines and the count stays.
+
+Rules run from top to bottom, and each one sees the result of the one before. The editor tries the unsaved rule on lines of the last 24 hours. Good to know:
+
+- Only new lines are affected. Other servers pick up a change within a few seconds.
+- The built-in masking runs after the rules, so extracted fields are masked too.
+- A key that is bound to a service keeps that service, whatever a rule says.
+- Dropped lines do not count towards the daily limit of a key.
+- A pattern may take 50 ms per text. If it takes longer, the line is stored unchanged and counted as failed; after 5 such lines in 10 seconds the rule pauses for 30 seconds. A masking pattern that fails this way leaves its values visible, so keep those patterns simple; fields hidden by name stay hidden. Lookarounds and backreferences are the slow kind.
+- Counts and metric points are written every 10 seconds. A server that is killed loses the last ones, but no lines.
+- Trace steps only go through the rules that hide values.
+
+## Alerts, maintenance and reports
+
+Channels are set under Settings, Notification channels: e-mail, Slack, Teams, Google Chat, Telegram, PagerDuty, Discord, Mattermost, ntfy and webhook. PagerDuty gets a trigger and, when the alert is over, a resolve with the same key.
+
+**Acknowledge and pass on.** A rule can send an alert to a second channel when nobody acknowledges it in time. Acknowledge it in the alert history or with the link in the message. The link works for 7 days without signing in, and it needs the public address in Settings, General. Anyone who has the message can use it. When the alert is over, the second channel is told too.
+
+**Maintenance** (Alerts, Maintenance) silences rules or services once or every week. Alerts in that time are in the history as silenced. If a problem is still there at the end, it is sent then. New errors that appeared during a maintenance are only recorded. Trouble with the log server itself is silenced only by a maintenance for all projects and services.
+
+**Reports** (Alerts, Reports) send a daily or weekly summary at the time you choose. A report that was missed because the server was down is sent up to 12 hours late.
+
+**Issue trackers** (Settings, Issue trackers) connect GitHub, GitLab, Jira and Azure DevOps, in the cloud or on your own server. Give the token only the right to read and write issues. The text of a new issue comes from the stored logs, so masked values stay masked, and you can change it before it is created. Open issues are checked every 5 minutes, at most 50 for each tracker in a round. When one is closed there, the error is resolved here. After a refused token or a rate limit the server waits 30 minutes.
+
+With several servers, one of them does each of these jobs at a time.
+
+## Monitors
+
+**Jobs.** Each scheduled job gets a secret address. The job calls it when it is done, and the page has the lines to paste for cron, PowerShell and GitHub Actions:
+
+- `/ping/TOKEN` or `/ping/TOKEN/success`: it went well. `/start` before the job is optional and measures how long it runs.
+- `/fail`, or the exit code from 0 to 255: anything but 0 opens an alert. Up to 1,000 characters of text sent with POST are kept, masked like log lines.
+
+An alert opens when a job fails, runs too long, or has not reported by the expected time plus the grace period, and closes at the next good run. Deleting or pausing a job, a check or a target, or switching off its alert, closes an open alert as "No longer watched". Watching starts with the first call. The schedule is an interval or a cron expression with five fields and a time zone. The address is shown once; anyone who has it can report for the job. One job can report 60 times a minute.
+
+**Uptime.** The log server itself makes the check, every 30 seconds to 1 hour. A failure is tried again after 3 seconds before it counts. Kinds of check:
+
+- **HTTP(S)**: status code, a text in the answer, or a value in a JSON answer (`checks[0].status`), with headers, a body and basic authentication if needed. **WebSocket**: the server accepts the connection.
+- **TCP** port, **Ping**, and **DNS** with the record type, an expected value and the DNS server to ask.
+- **PostgreSQL, MySQL, SQL Server, Redis, MongoDB, RabbitMQ**: the server answers in its own protocol and is not still starting. No sign-in, so no password is needed. For a port that accepts only TLS, use TCP. MySQL counts such calls as aborted connections: if it answers "host is blocked", raise `max_connect_errors` there.
+
+Ping works in Docker without a setting. In Kubernetes, "This server may not send pings" means that the pod needs the safe sysctl `net.ipv4.ping_group_range`; the chart sets it with `server.ping: true`.
+
+Good to know:
+
+- Only roles that manage settings can add checks, because a check can reach what the server can reach. Private addresses are allowed on purpose, so that you can check your own services. If that is too much, limit the server's outgoing traffic in your network.
+- Cloud metadata addresses (169.254.169.254 and the like) are refused, also behind a name or a redirect. At most 5 redirects are followed, never from https to http, and at most 1 MB of an answer is read. The outgoing proxy is not used.
+- People without that role see the address without the part after `?`.
+- Passwords and header values are stored encrypted, are never shown again and are not sent on when another server is redirected to. They have to be entered again when the address moves to another server.
+- "Also write a log line" is off by default. A server with `RINGPINE_ROLE=query` cannot write these lines.
+
+**Moving from Uptime Kuma.** Uptime, Import reads its JSON backup and first shows what will be added. Groups become tags. Push monitors become jobs with a new address, which you have to put into the job. Passwords for basic authentication are taken over; database passwords are not. Notification channels, history, reversed checks and kinds such as Docker, MQTT, gRPC, SNMP and game servers are not. An entry that is already there is left alone, so the file can be read twice.
+
+**Targets** say which share of a service's requests must go well over 7, 28 or 30 days. Requests are server and consumer spans, or log lines that carry a duration. An alert opens when 2% of the error budget is used up within an hour, or 5% within six hours, and closes when it slows down. After a target is created, the past is counted in the background.
+
+**Unusual values** is a kind of alert rule: it compares the count or duration with the same hours of earlier days and needs at least three such days. Working days and weekends are compared separately. The search of such a rule can use only level, service, environment, project, version and pattern.
+
+Check results are kept 90 days (`RINGPINE_MONITOR_RETENTION_DAYS`), calls from jobs 400 days. With several servers, one of them runs all checks; if it stops, another takes over within a minute.
+
+## Status pages
+
+**Monitors, Status pages** makes pages that people can read without signing in, at `/status/NAME`. They are off until an administrator switches them on, and each page is a draft until you publish it. `RINGPINE_STATUS_PAGES=false` removes the feature: it can then not be switched on in the interface either.
+
+**What visitors see:** the name, text and logo of the page, the names you give to groups and components, their state, one bar per day, and the incidents and maintenance you announce. They never see the name of a monitor, its address, its errors, a project or who wrote an update. The number of people reading a page does not matter to the database: all of them get the same prepared answer, which is renewed every 30 seconds.
+
+**Incidents and maintenance** are written on the page of the status page. During maintenance a failing check counts neither as an outage nor in the availability. A page can also open an incident by itself when a monitor raises an alert, and resolve it when the monitor recovers. Alerts that are silenced are not announced. People who may only see some projects can write on a page when all of its monitors belong to those projects.
+
+**Password.** One shared password for all visitors, remembered for 7 days. Changing it signs everyone out. The badge, the data and the feed then need it too.
+
+**Subscribing.** Every page has an Atom feed at `/status/NAME/feed.xml`. For e-mail, choose an e-mail channel in the page and enter the public address in Settings, General. A new subscriber first gets a message with a link and is stored only after confirming it. Every message has a link to leave. Addresses are stored encrypted if `SECRET_KEY` is set. Limits: 20 subscription attempts a day from one address on the network, 2 confirmation messages in 6 hours to one mailbox (6 if it is entered on several pages; spellings such as `name+x@` count as the same mailbox), 60 an hour for one page, and 2,000 subscribers per page.
+
+**Elsewhere.** `/status/NAME/badge.svg` and `/status/NAME/status.json` are for the whole page, `/status/NAME/c/COMPONENT/badge.svg` and `.../status.json` for one component. The page lists the addresses to copy.
+
+**Own domain.** Enter a name such as `status.example.com` in the page, point it at the server and let your reverse proxy pass the `Host` header on. Only this page answers there; the sign-in and the API do not. To publish only status pages to the internet, let the proxy pass nothing but this name, or nothing but `/status/`.
+
+Set `TRUST_PROXY=on` behind a reverse proxy. Without it all visitors look like one, so the limits for passwords and subscriptions are shared by everybody.
+
+## Servers
+
+The Servers page shows the machines that report their measurements: up or down, CPU, load, memory, disks, network, temperature, GPU and containers. **Add a server** creates an ingest key and shows the command for Docker, Docker Compose, a Linux service or a Windows service. The agent only opens connections to this server; the machine needs no open port. It can also send the logs of containers, the systemd journal and files; all settings are in [agent/README.md](../agent/README.md). All its settings, and a setup without direct access to the Docker socket, are in [agent/README.md](../agent/README.md).
+
+- **Down** means that nothing arrived for 90 seconds. The time of arrival counts, so a machine with a wrong clock is not shown as down.
+- **OpenTelemetry Collector** works too, with the `hostmetrics` and `docker_stats` receivers; the same window shows its settings. It must send the resource attribute `host.name`.
+- **From a chart to the logs.** Click a point for the log lines of that server in that minute. A log line, an incident and the text for an AI agent name the state of the server in one line when it was unusual then: a disk, the memory or the processor above 90%, or a container that stopped or restarted.
+- **Who sees what.** Measurements belong to the project of the key. A role that is limited to some services sees the servers only when the service `host` is one of them.
+- **Alerts** are a kind of rule, for all servers or chosen ones: down, disk, memory, CPU, or a container that stops or restarts. Each server gets its own alert, which closes by itself. A disk, memory or CPU alert closes two points below the limit. Containers that ran less than five minutes in the last day are ignored, so one-time jobs do not warn. While a server is down, nothing is said about its containers. After this server starts, it waits about two minutes before it reports others as down.
+- **Remove** a server that no longer exists from the menu on its page. It comes back if it reports again.
+
+Values per minute are kept 14 days (`RINGPINE_HOST_MINUTE_DAYS`), averages of ten minutes 180 days (`RINGPINE_HOST_DAYS`). The full measurements follow the retention of metrics.
+
+**Moving from Beszel.** Install the agent next to the Beszel agent, compare the numbers for a while, then remove the other one. History is not taken over.
+
+## AI
+
+AI is off until an administrator sets it up under Settings > AI. There are two kinds of provider:
+
+- **Anthropic**, with your own key.
+- **OpenAI-compatible**: any server with the OpenAI chat API, such as OpenAI, Azure OpenAI, Ollama, vLLM or LM Studio. Give the base address, the model and, if the server needs one, a key. "Test connection" checks the address, the model and whether it can call tools.
+
+The log server makes the connection. In a container, `localhost` is the container itself: for a model on the same machine use `http://host.docker.internal:11434/v1` (on Linux add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service).
+
+What is sent, after masking:
+
+- **Explain with AI**: the incident packet.
+- **Ask AI**: the question and what each step finds, including log lines and traces. The model has only tools that read, and sees only what the person asking may see.
+- **Describe the search**: the sentence, and the names of services, environments and fields. The search is checked and shown first; it runs only when the person presses the button.
+- **Explain new errors in alerts** (off by default): the incident packet of the service in the alert. The alert waits at most five seconds and is sent without the explanation if AI is slow or fails.
+
+With a model that runs on your own server nothing leaves your network. The interface judges this by the address only: a gateway in your network that passes requests on, or a cloud model used through Ollama, does send them out. Masking finds known patterns only, so do not rely on it for everything that may be in a log line.
+
+Limits are counted per day in UTC: requests per person (50), requests for everyone (500) and explained alerts (20). One question can take up to eight steps, so it can make several model calls; Settings > AI shows calls and tokens per day.
+
+Chats belong to the person who asked. They are deleted 90 days after the last question, or when the person deletes them. An answer can quote log lines, so a chat can keep such a quote after the line itself has been deleted.
 
 ## Backups
 
@@ -55,6 +177,31 @@ docker compose -f docker-compose.yml -f deploy/compose.cold.yml up -d
 
 Then choose after how many days under **Settings → Retention**. Once tables use the cold store, the database cannot start without this file, so keep it in every later `docker compose` command.
 
+## Other inputs
+
+**Connect → Send logs** has settings to paste for each of these. Every input masks, checks limits and writes to the disk queue in the same way.
+
+These use the normal address and an ingest key: Splunk HEC (`/services/collector`, `/event`, `/raw`), AWS Data Firehose (`/firehose`) and JSON with any field names (`/ingest/json`). HEC senders treat most 4xx answers as final, so a full queue or a reached limit is answered with 503 there. The Splunk universal forwarder uses Splunk's own protocol and is not supported; a heavy forwarder can send syslog.
+
+Syslog and Fluent forward have their own ports and are off until you set one:
+
+| Variable | |
+|---|---|
+| `RINGPINE_SYSLOG_PORT` | Syslog over UDP and TCP (RFC 5424 and RFC 3164), e.g. 5514 |
+| `RINGPINE_SYSLOG_TLS_PORT` | Syslog over TLS, e.g. 6514 |
+| `RINGPINE_SYSLOG_PROJECT` | The project the lines go to |
+| `RINGPINE_SYSLOG_KEY` | Instead of a project: an ingest key. Its project, service and limits apply; deleting the key closes the input |
+| `RINGPINE_SYSLOG_TIMEZONE` | Zone of RFC 3164 times, which carry none, e.g. `Europe/Berlin`. Default `UTC` |
+| `RINGPINE_FORWARD_PORT`, `RINGPINE_FORWARD_TLS_PORT` | Fluentd and Fluent Bit `forward`, e.g. 24224 |
+| `RINGPINE_FORWARD_PROJECT` | The project the lines go to |
+| `RINGPINE_FORWARD_KEY` | An ingest key that senders must also have as their shared key |
+| `RINGPINE_LISTEN_TLS_CERT`, `RINGPINE_LISTEN_TLS_KEY` | PEM files for the TLS ports. A renewed file is read without a restart |
+| `RINGPINE_LISTEN_TLS_CLIENT_CA` | PEM file of an authority: only senders with a certificate from it may connect |
+
+- Syslog has no key and no confirmation. Open its port only inside your network, or use TLS with client certificates. TCP senders are slowed down while the queue is full; UDP lines are dropped and counted.
+- Forward confirms a chunk after it is on disk when the sender asks for it (`Require_ack_response`, `require_ack_response`). A chunk that arrives twice is stored once. Metrics and traces on this port are refused; send them over OpenTelemetry.
+- In `docker-compose.yml` remove the `#` before the port and set `SYSLOG_PORT` or `FORWARD_PORT`. In the Helm chart set `service.syslogPort` or `service.forwardPort`.
+
 ## More than one server
 
 Servers share one database. Each keeps its own disk queue, so give each its own volume and the same `RINGPINE_SECRET_KEY`. Put a load balancer in front; no sticky sessions are needed.
@@ -98,6 +245,153 @@ The chart generates the admin password, the database password and the secret key
 `helm uninstall` leaves the volumes. Delete them yourself when you no longer need the logs.
 
 Going from one database server to several needs a backup and a restore, as described above.
+
+## Service map and metrics
+
+The service map is worked out from traces. Once a minute, one of the servers matches the calls of the finished minutes and writes a small summary (table `call_minutes`); the page reads only that summary, so it stays quick with many traces. A minute is counted a second time ten minutes later, to include steps that arrived late. After an upgrade the last 24 hours are worked out in the background.
+
+- A call to a service that sends traces itself is drawn as an arrow between the two. Otherwise the name comes from the span: `db.namespace` or `db.name`, `messaging.destination.name`, `peer.service`, `server.address`, or the host in `url.full`.
+- For each service and minute the 100 busiest calls are kept.
+- People see only the services they may read. Calls to other services appear as one box without a name.
+- The summary is kept as long as the other summaries.
+
+**Compare** on the Logs and Traces pages reads up to about 20,000 records on each side, spread over the whole time range. On a very long range, add a service first.
+
+A dashboard opened with `?full=1` in the address starts in full-screen form; `&every=30` sets the refresh to 30 seconds (30, 60, 300 or 900).
+
+## Readable JavaScript errors
+
+Minified JavaScript reports lines like `a.js:2:4512`. With the source maps of that version, Ringpine shows the original file, line, function and code. Upload them from CI after the build, with the same service and version as in the log lines:
+
+```bash
+export RINGPINE_URL=https://logs.example.com RINGPINE_KEY=…     # a sending key is enough
+node tools/upload-sourcemaps.mjs dist --service web --version 1.4.2 --delete
+```
+
+[tools/upload-sourcemaps.mjs](../tools/upload-sourcemaps.mjs) is one file without dependencies. `--delete` removes the `.map` files from the folder afterwards, so they are not published with the site.
+
+- Maps are read when someone opens an error, so lines that arrived before the upload become readable too. The stored line does not change.
+- One map can have 64 MB, one version 3000 files. A version that nobody needed for 90 days is deleted (`RINGPINE_SOURCEMAP_DAYS`). All maps together may take 5 GB (`RINGPINE_SOURCEMAP_MAX_MB`).
+- They are in the database, so every server and every backup has them. Uploaded versions are listed under **Settings → Code and deploys → Source maps**.
+- Maps usually contain your source code. Everyone who may read the logs of the service sees the lines around an error.
+- Any key that can send logs can upload maps, also one that is used in a browser.
+
+## Links to code
+
+Add the repository of a service under **Settings → Code and deploys → Repositories**. Lines of a stack trace then open in GitHub, GitLab, Bitbucket, Azure DevOps or an address of your own with `{path}`, `{line}` and `{commit}`.
+
+- The link uses the commit of the recorded deploy of that version, otherwise the branch you enter.
+- Stack traces often have the path of the build machine. Replace its start: `/app/` with `src/Shop/`, for example. A full path that no rule matches gets no link.
+
+## Deploys from GitHub and GitLab
+
+Instead of a step in CI, a webhook can record deploys. Create it under **Settings → Code and deploys → Deploy webhooks**; the page gives the address, the secret (shown once) and the events to choose. `/hooks/deploy/…` must be reachable from GitHub or GitLab. Requests without the right signature or token are refused.
+
+- **What counts as a deploy:** a published release, a deployment that succeeded, or a GitHub workflow or GitLab pipeline that succeeded, if you enter its name.
+- **Version:** the tag, or the first seven characters of the commit when there is no tag. It must be the version that your services write in their logs.
+- **Pushes** are kept as a list of commits with their changed files, no code. When an error is new after a deploy, the commits of that deploy that changed the files in its stack trace are shown first. This is a hint, not a proof.
+
+## Working on an error
+
+An error under **Patterns** has comments, a timeline and the affected versions, services, hosts, users and sessions. A person you mention in a comment gets a notice under the bell. Users and sessions are counted from the usual fields, such as `UserId` and `SessionId`.
+
+Errors with the same cause can be merged: select them in the list. They become one line with one state and one person, and can be split again.
+
+## Shared links
+
+**Share** on a log line or an incident creates a link that opens without signing in. It shows a copy of that moment, not the live data, and works for the chosen number of days.
+
+- The copy has what the person who shares it can see, with masked values still masked. A shared incident has no source code and no repository addresses; a shared log line has its stack trace as shown.
+- Links can be deleted under **Settings → Shared links**. An administrator sees all of them there, sets the longest time, and can switch sharing off; existing links then stop working.
+- Sharing is off until an administrator switches it on under Settings → Shared links. Creating links needs the permission "Share by link". The role Member has it; remove it there if only some people should share.
+- Search engines are told not to list the pages. If nobody outside should reach them, block `/s/` in your reverse proxy.
+
+## Settings as code
+
+**Settings → Settings file** exports projects, notification channels, roles, processing rules, alert rules, uptime checks, objectives, reports, dashboards, shared searches and retention as one JSON file. Keep it in version control and apply it to the same server or another one.
+
+- **No secrets.** Passwords, tokens and webhook addresses are replaced by placeholders such as `${channel.ops.secret}`; the list is under `placeholders`. A placeholder of an existing entry keeps the stored value. For a new entry you give the value when you import.
+- **Compare first.** Choosing a file shows what would be added, changed and removed. Nothing is written until you apply it, and one wrong entry stops the whole file.
+- **Removing is a switch.** Without it, entries that are missing from the file stay. With it, they are removed, but only in the sections the file contains.
+- An entry is recognised by its `id`. Choose your own for new ones: letters, digits, `-` and `_`, at most 40.
+- Users, sign-on providers, API keys, private searches, trackers, jobs that report by themselves (heartbeats) and uptime checks that send a password, headers or a body are not part of the file.
+
+For CI, create a **settings key** on the same page. It opens only this file, but it can change roles: keep it like an administrator password.
+
+```bash
+export RINGPINE_URL=https://logs.example.com RINGPINE_SETTINGS_KEY=…
+node tools/ringpine.mjs settings export --out settings.json
+node tools/ringpine.mjs settings diff --file settings.json      # exit code 3 when something would change
+RINGPINE_SECRET_CHANNEL_OPS_SECRET=… node tools/ringpine.mjs settings import --file settings.json
+```
+
+Without the tool, send `POST /api/settings/file` with `{ "file": …, "secrets": { "channel.ops.secret": "…" }, "remove": false, "apply": false }`. The answer has a `stamp`; send it back as `seen` together with `"apply": true`, and the file is applied only if nothing changed in between.
+
+## Command line
+
+[tools/ringpine.mjs](../tools/ringpine.mjs) is one file without dependencies and needs Node 20 or newer. Copy it where you need it.
+
+```bash
+export RINGPINE_URL=https://logs.example.com RINGPINE_KEY=…     # an API key with the scope "read"
+node ringpine.mjs search 'level = error' --from 1h
+node ringpine.mjs tail 'service = "checkout"'
+node ringpine.mjs incident --service checkout --from 30m
+node ringpine.mjs deploy --service checkout --version 1.4.2     # an ingest key is enough
+node ringpine.mjs export 'level = error' --from 7d --format csv --out errors.csv
+```
+
+`--json` prints the raw answer, `--help` lists everything. The API behind it is described in [api.md](api.md).
+
+## Monitoring the server
+
+Set `METRICS_TOKEN` (outside Compose `RINGPINE_METRICS_TOKEN`) to a long random text and `/metrics` answers in the Prometheus text format to requests with that token. `RINGPINE_METRICS=true` without a token opens it to everyone who can reach the port; do that only in a closed network. It is off otherwise.
+
+```yaml
+scrape_configs:
+  - job_name: ringpine
+    metrics_path: /metrics
+    authorization:
+      credentials_file: /etc/prometheus/ringpine-token
+    static_configs:
+      - targets: ["logs-1:8080", "logs-2:8080"]
+```
+
+The counters belong to one copy of the server and start at zero when it starts, so list every copy, not the load balancer. Useful ones to watch:
+
+| Metric | Watch for |
+|---|---|
+| `ringpine_rejected_total` | rises: lines are refused; `reason` says why |
+| `ringpine_queue_bytes` | keeps growing: the database cannot keep up. The limit is `ringpine_queue_limit_bytes` |
+| `ringpine_queue_accepting` | 0: new lines are refused |
+| `ringpine_database_up` | 0: the database does not answer; lines wait on disk |
+| `ringpine_queue_flush_seconds`, `ringpine_insert_seconds`, `ringpine_query_seconds` | slow disk, slow inserts, slow queries |
+
+## Sign-in rules
+
+**Settings → Security policy** applies to people, not to API keys. Changing these rules also needs the permission to manage users; sending the activity log to a new address needs the permission to read it.
+
+- **Second step:** optional, required for everyone, or for chosen roles. A code from an authenticator app and a passkey both count. Whoever has none can only set one up at the next visit. Accounts that sign in only through a provider are not affected; ask for the second step there.
+- **Passwords and sessions:** shortest password (10 to 128 characters) for new passwords, and how long a sign-in lasts (up to 14 days). A shorter time also ends older sessions.
+- **Allowed networks:** only people from these networks can sign in and use the interface. You cannot save a list without your own address. Behind a reverse proxy set `TRUST_PROXY=on` first, otherwise the server sees the address of the proxy.
+- **Locked out anyway?** Start the server with `POLICY_OFF=true` (outside Compose `RINGPINE_POLICY_OFF`). The second step and the networks are then not checked. Fix the policy and remove the variable.
+
+**Passkeys** are added under **Profile**. A passkey replaces the password and the second step, and the device always asks for a fingerprint, face or PIN. They need https and a host name (or `localhost`); an IP address does not work. The server address under **Settings → General** decides for which name they are made: if you change it, people have to add their passkeys again. An administrator can remove the passkeys of someone who lost a device under **Users**.
+
+**Activity log:** download it under **Settings → Activity**, or send new entries to a webhook, for example of a SIEM, under **Security policy**. The body is `{ "type": "activity", "entries": [ … ] }`. With a signing key it carries `X-Ringpine-Timestamp` and `X-Ringpine-Signature` like the alert webhook. Entries are sent again until the receiver answers with 2xx, so one can arrive twice.
+
+## User directory (SCIM)
+
+With SCIM 2.0 a directory creates, changes and switches off accounts here. Connect it under **Settings → User directory**; the page gives the address (`https://logs.example.com/scim/v2`) and a token that is shown once. The address must be reachable from the directory.
+
+- **Entra ID:** Enterprise application → Provisioning → Automatic. Tenant URL is the address, Secret Token the token. Map `externalId` to `objectId`.
+- **Okta:** App integration → Provisioning → SCIM. Unique identifier field `userName`, authentication HTTP Header with the token. Turn on creating, updating and deactivating users, and Push Groups.
+
+What to know:
+
+- Groups give roles through the lines in **Settings → User directory**. Someone in no matching group gets the default role, or none.
+- An account that is switched off in the directory loses its open sessions at once. A deleted one is removed.
+- The directory sees and changes only accounts it created. If you choose the sign-on provider of the same directory, accounts that came through it are taken over as well. The first account is never touched.
+- When a directory is disconnected, its accounts stay and are managed by hand.
 
 ## Upgrade
 

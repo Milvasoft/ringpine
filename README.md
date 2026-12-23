@@ -12,12 +12,14 @@ It is open source and runs on your own server. No AI is needed to produce this p
 - **Does not lose lines.** A request is confirmed after its lines are on disk. If the database is down, lines wait in a disk queue. If the queue is full, senders get 503 and try again.
 - **Masks** e-mail addresses, card numbers, tokens and passwords before they are stored, and again before anything goes to an AI.
 - **Works with your agent.** A built-in MCP server with ten tools.
-- **Tells you.** A new error, too many lines, silence or trouble in the log server itself reaches the bell, e-mail, Slack, Teams, Google Chat, Telegram or a webhook.
+- **Tells you.** A new error, too many lines, silence or trouble in the log server itself reaches the bell, e-mail, Slack, Teams, Google Chat, Telegram, PagerDuty, Discord, Mattermost, ntfy or a webhook.
 - **Tracks an error to its end.** Give it to someone, mute it, mark it resolved. If it comes back in a later version, it opens again and you are told.
 - **Fits a team.** Projects with their own members, limits per key, roles, single sign-on (OpenID Connect, SAML, LDAP), two-step sign-in and a record of who changed what.
-- **Shows more than lines.** Traces, metrics and dashboards from the same data.
+- **Shows more than lines.** Traces, a map of who calls whom, metrics and dashboards from the same data.
+- **Watches your servers.** A small agent sends CPU, memory, disks and containers. A click on the chart opens the logs of that server in that minute.
+- **Checks from outside.** Websites, APIs, ports, databases, certificates and scheduled jobs, with a status page for your users. A backup of Uptime Kuma can be imported.
 - **Keeps what you choose.** Retention by project, service or level, backups, cold storage on S3, and a replicated database when one server is not enough.
-- **Collects** from .NET (Serilog, ILogger, NLog), Node, browser, Python, Java, Go, PHP, Ruby, Rust, OpenTelemetry and plain HTTP. Tools that already send to Elasticsearch, Loki, Graylog (GELF) or Seq only need a new address.
+- **Collects** from .NET (Serilog, ILogger, NLog), Node, browser, Python, Java, Go, PHP, Ruby, Rust, OpenTelemetry and plain HTTP. Tools that already send to Elasticsearch, Loki, Splunk (HEC), Fluentd, Graylog (GELF), Seq or a syslog server only need a new address.
 - **Speaks** English, Turkish, Chinese and French.
 
 ![The log page: search, filters by level and service, a chart of errors and warnings, and the lines](docs/images/logs.png)
@@ -26,7 +28,11 @@ It is open source and runs on your own server. No AI is needed to produce this p
 
 ![A trace: the steps of one failed request in three services, and its log lines below](docs/images/trace.png)
 
-Status: 0.3, not yet used in production.
+![The service map: which service calls which, with requests per minute, p95 and the share of errors](docs/images/map.png)
+
+![A server: CPU, load, memory, disks and network over six hours, with the moment of a deploy](docs/images/server.png)
+
+Status: 0.4, not yet used in production.
 
 ## Start
 
@@ -75,6 +81,11 @@ Already have a log shipper? Point it here and use an ingest key:
 | Loki (Promtail, Alloy, Fluent Bit) | `http://localhost:8080/loki/api/v1/push` | bearer token or basic sign-in |
 | Graylog (GELF over HTTP) | `http://localhost:8080/gelf` | `X-Api-Key` |
 | Graylog (GELF over UDP and TCP) | the port in `RINGPINE_GELF_PORT` | none: open this port only to your own network |
+| Splunk HTTP Event Collector | `http://localhost:8080` | `Authorization: Splunk YOUR_KEY` |
+| Fluentd, Fluent Bit (forward) | the port in `RINGPINE_FORWARD_PORT` | shared key, when `RINGPINE_FORWARD_KEY` is set |
+| Syslog (rsyslog, syslog-ng, Docker, network devices) | the port in `RINGPINE_SYSLOG_PORT` | none: open this port only to your own network |
+| AWS Data Firehose, CloudWatch Logs | `https://logs.example.com/firehose` | access key |
+| JSON with any field names | `http://localhost:8080/ingest/json` | `X-Api-Key` |
 | Seq (CLEF) | `http://localhost:8080` | as before |
 
 Send the `version` of your application with its logs. A new version is recorded as a deploy. Your pipeline can also report it with the commit and the changed files (**Deploys → Report from your pipeline**), which lets the packet point at the suspect file.
@@ -87,7 +98,7 @@ Create a read key under **Connect → AI agents**, then:
 claude mcp add --transport http ringpine http://localhost:8080/mcp --header "Authorization: Bearer YOUR_READ_KEY"
 ```
 
-Ask "what broke since the last deploy?". Grouping and comparison are ordinary code; no AI runs on your server. The optional **Explain with AI** button sends the masked packet to Anthropic with your own key, only when you press it.
+Ask "what broke since the last deploy?". Grouping and comparison are ordinary code; no AI runs on your server. The optional **Explain with AI** button sends the masked packet to the AI provider you set up, only when you press it. That can be Anthropic, any OpenAI-compatible service, or a model on your own server; see [AI](docs/operations.md#ai).
 
 ## Users and single sign-on
 
@@ -111,6 +122,8 @@ Two rules are on from the start: a new error, and trouble in the log server. Add
 
 Channels are under **Settings → Notification channels**. A webhook with a signing key carries `X-Ringpine-Timestamp` and `X-Ringpine-Signature: sha256=…`, the HMAC-SHA256 of `timestamp.body`.
 
+Everything the interface does is also in the [API](docs/api.md). Dashboards, rules, roles and more can be kept as [one file](docs/operations.md#settings-as-code), and there is a small [command line tool](docs/operations.md#command-line).
+
 ## Settings
 
 Set these in the shell or in a `.env` file next to `docker-compose.yml`.
@@ -121,11 +134,14 @@ Set these in the shell or in a `.env` file next to `docker-compose.yml`.
 | `ADMIN_PASSWORD` | asked on first visit | Fixed password of the first account (user name `admin` unless you chose another) |
 | `SECRET_KEY` | none | Encrypts stored secrets (sign-on, SMTP, tokens, AI key). Any long random text; if you lose it, enter those secrets again |
 | `TRUST_PROXY` | off | Set to `on` when the server is reached only through a reverse proxy: visitor address and HTTPS are then read from `X-Forwarded-*` |
+| `METRICS_TOKEN` | none | Opens `/metrics` for Prometheus with this token. [Details](docs/operations.md#monitoring-the-server) |
+| `POLICY_OFF` | off | `true` is the way back in when a [sign-in rule](docs/operations.md#sign-in-rules) locks everyone out |
 | `DB_PASSWORD` | `logs` | Database password; the database has no published port |
 | `INGEST_KEY` | none | A fixed ingest key, for automated setups |
 | `RETENTION_DAYS` | 30 | Days that logs are kept until you change it under **Settings → Retention** |
 | `BACKUP_S3_URL`, `BACKUP_S3_KEY`, `BACKUP_S3_SECRET` | none | Where backups go |
-| `AI_KEY` | none | Anthropic key for "Explain with AI" |
+| `AI_KEY` | none | Key of the AI provider: Anthropic, or the server in `AI_URL` |
+| `AI_URL` | none | Address of an OpenAI-compatible AI server; the provider and address can then not be changed under Settings |
 
 The server reads more settings as `RINGPINE_*` variables; the list is in [Settings.cs](src/Server/Settings.cs). The ones you may need:
 
@@ -137,7 +153,13 @@ The server reads more settings as `RINGPINE_*` variables; the list is in [Settin
 | `RINGPINE_MASK_PERSONAL` | on | Masking of e-mail addresses, phone, card, IBAN and Turkish ID numbers. Passwords and tokens are always masked |
 | `RINGPINE_ALERT_SECONDS` | 30 | How often alert rules are checked |
 | `RINGPINE_PATTERN_RETENTION_DAYS` | 400 | How long "first seen" is remembered |
+| `RINGPINE_MONITOR_RETENTION_DAYS` | 90 | How long results of [uptime checks](docs/operations.md#monitors) are kept |
+| `RINGPINE_HOST_MINUTE_DAYS` | 14 | How long values per minute of [servers](docs/operations.md#servers) are kept |
+| `RINGPINE_HOST_DAYS` | 180 | How long their ten-minute averages are kept |
+| `RINGPINE_STATUS_PAGES` | on | `false` removes [status pages](docs/operations.md#status-pages); otherwise an administrator can switch them on |
+| `RINGPINE_SOURCEMAP_DAYS`, `RINGPINE_SOURCEMAP_MAX_MB` | 90, 5120 | How long [source maps](docs/operations.md#readable-javascript-errors) that nobody needs are kept, and how much space all of them may take |
 | `RINGPINE_GELF_PORT`, `RINGPINE_GELF_PROJECT` | off | Accept GELF over UDP and TCP on this port, into this project |
+| `RINGPINE_SYSLOG_PORT`, `RINGPINE_FORWARD_PORT` | off | Accept syslog, or Fluentd's forward protocol. [More settings](docs/operations.md#other-inputs) |
 | `RINGPINE_CLICKHOUSE_URL` | `http://localhost:8123` | One database, or a [cluster](docs/operations.md#database-cluster) |
 
 **High volume:** keep the queue on a local SSD, add `ingest` servers behind a load balancer, give each its own disk, and give the database most of the memory. Measured speeds are in [docs/olcumler.md](docs/olcumler.md).

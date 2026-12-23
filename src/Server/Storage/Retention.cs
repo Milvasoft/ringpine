@@ -218,6 +218,13 @@ public static class RetentionEndpoints
     public sealed record RuleRequest(string? Project, string? Service, string? Env, string[]? Levels, int Days);
     public sealed record PolicyRequest(int Days, int MetricDays, int TraceDays, double MaxGb, int DiskPercent, int ColdDays, RuleRequest[]? Rules);
 
+    internal static Retention Build(MetaStore m, PolicyRequest r)
+    {
+        var rules = (r.Rules ?? []).Select(x => new RetentionRule(string.IsNullOrEmpty(x.Project) ? null : m.Projects.FirstOrDefault(p => p.Id == Project.Stored(x.Project))?.Id ?? throw new ArgumentException("project_unknown"), AccessEndpoints.Text(x.Service, 200), AccessEndpoints.Text(x.Env, 100), [.. (x.Levels ?? []).Distinct()], x.Days)).ToArray();
+        var next = new Retention(r.Days, r.MetricDays, r.TraceDays, r.MaxGb, r.DiskPercent, rules, r.ColdDays);
+        return next.Problem() is { } e ? throw new ArgumentException(e) : next;
+    }
+
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/settings/retention", async (MetaStore m, ClickHouse ch, CancellationToken ct) =>
@@ -236,11 +243,9 @@ public static class RetentionEndpoints
         }).Need(Perm.Settings);
         app.MapPut("/api/settings/retention", async (HttpContext c, MetaStore m, Activity log, PolicyRequest r, CancellationToken ct) =>
         {
-            var rules = (r.Rules ?? []).Select(x => new RetentionRule(string.IsNullOrEmpty(x.Project) ? null : m.Projects.FirstOrDefault(p => p.Id == Project.Stored(x.Project))?.Id ?? throw new ArgumentException("project_unknown"), AccessEndpoints.Text(x.Service, 200), AccessEndpoints.Text(x.Env, 100), [.. (x.Levels ?? []).Distinct()], x.Days)).ToArray();
-            var next = new Retention(r.Days, r.MetricDays, r.TraceDays, r.MaxGb, r.DiskPercent, rules, r.ColdDays);
-            if (next.Problem() is { } e) throw new ArgumentException(e);
+            var next = Build(m, r);
             await m.Save("setting", "retention", next, ct);
-            await log.Add(c, "settings.retention", $"{next.Days} days", $"{rules.Length} rules, {next.MaxGb} GB");
+            await log.Add(c, "settings.retention", $"{next.Days} days", $"{next.Rules.Length} rules, {next.MaxGb} GB");
             return Results.NoContent();
         }).Need(Perm.Settings);
 

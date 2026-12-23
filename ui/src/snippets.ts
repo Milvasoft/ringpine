@@ -1,10 +1,14 @@
 import { brand } from './lib'
 
 /** Bağlan sayfasındaki örnekler. Paket adları brand.json'dan gelir; SDK testleri aynı çağrıları kullanır. */
-export const GROUPS = ['libraries', 'shippers', 'traces'] as const
+export const GROUPS = ['libraries', 'shippers', 'systems', 'traces'] as const
 type Group = (typeof GROUPS)[number]
-interface Snippet { id: string; label: string; install: string; code: string; group: Group }
-export function snippets(url: string, key: string, service: string): Snippet[] {
+/** Sunucunun HTTP dışındaki kapıları; 0 kapalı demektir. */
+export interface Inputs { here: boolean; syslog: number; syslogTls: number; forward: number; forwardTls: number; forwardKey: boolean }
+interface Snippet { id: string; label: string; install: string; code: string; group: Group; port?: 'syslog' | 'forward' }
+export const PORTS = { syslog: 5514, forward: 24224 }
+export function snippets(url: string, key: string, service: string, inputs?: Inputs): Snippet[] {
+  const syslog = inputs?.syslog || PORTS.syslog, forward = inputs?.forward || PORTS.forward
   const B = brand.name, s = brand.slug, E = brand.envPrefix
   const host = new URL(url).hostname, otlp = `OTEL_EXPORTER_OTLP_ENDPOINT=${url}\nOTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf\nOTEL_EXPORTER_OTLP_HEADERS=x-api-key=${key}\nOTEL_SERVICE_NAME=${service}`
   const libraries: Omit<Snippet, 'group'>[] = [
@@ -33,6 +37,20 @@ export function snippets(url: string, key: string, service: string): Snippet[] {
     { id: 'alloy', label: 'Grafana Alloy', install: '', code: `loki.write "${s}" {\n  endpoint {\n    url          = "${url}/loki/api/v1/push"\n    bearer_token = "${key}"\n  }\n}` },
     { id: 'gelf', label: 'GELF', install: '', code: `curl ${url}/gelf -H "X-Api-Key: ${key}" \\\n  -d '{"version":"1.1","host":"web-1","short_message":"Payment refused","level":3,"_service":"${service}"}'\n\n# UDP and TCP: set GELF_PORT=12201 on the server. Those lines carry no key, so open the port only inside your network.\n# docker run --log-driver gelf --log-opt gelf-address=udp://${host}:12201 --log-opt tag=${service} …` },
   ]
+  shippers.push(
+    { id: 'forward', label: 'Fluent forward', install: '', port: 'forward', code: `# Fluent Bit\n[OUTPUT]\n    Name                  forward\n    Match                 *\n    Host                  ${host}\n    Port                  ${forward}\n    Require_ack_response  On\n    # Only when ${E}_FORWARD_KEY is set on the server; both must be the same sending key:\n    ${inputs?.forwardKey ? '' : '# '}Shared_Key            ${key}\n\n# Fluentd\n<match **>\n  @type forward\n  require_ack_response true\n  <server>\n    host ${host}\n    port ${forward}\n  </server>\n  # <security>\n  #   self_hostname my-host\n  #   shared_key ${key}\n  # </security>\n</match>` },
+    { id: 'splunk', label: 'Splunk HEC', install: '', code: `curl ${url}/services/collector/event -H "Authorization: Splunk ${key}" \\\n  -d '{"time":${Math.floor(Date.now() / 1000)},"host":"web-1","event":{"level":"error","message":"Payment refused"},"fields":{"service":"${service}"}}'\n\n# Plain lines: ${url}/services/collector/raw?source=${service}\n# Docker: docker run --log-driver splunk --log-opt splunk-url=${url} --log-opt splunk-token=${key} --log-opt tag=${service} …` },
+    { id: 'json', label: 'JSON', install: '', code: `# One object, an array, or one object per line, with any field names.\n# Time, level, message, service, exception and trace id are recognised.\ncurl ${url}/ingest/json -H "X-Api-Key: ${key}" \\\n  -d '[{"timestamp":"${new Date().toISOString()}","severity":"ERROR","msg":"Payment refused","service":"${service}","order":4412}]'\n\n# Fluent Bit\n[OUTPUT]\n    Name    http\n    Match   *\n    Host    ${host}\n    Port    ${new URL(url).port || (url.startsWith('https') ? 443 : 80)}\n    URI     /ingest/json\n    Format  json\n    Header  X-Api-Key ${key}\n    tls     ${url.startsWith('https') ? 'On' : 'Off'}` },
+  )
+  // Uygulamaya dokunmadan log gönderen sistemler
+  const systems: Omit<Snippet, 'group'>[] = [
+    { id: 'rsyslog', label: 'rsyslog', install: '', port: 'syslog', code: `# /etc/rsyslog.d/60-${s}.conf\naction(type="omfwd" target="${host}" port="${syslog}" protocol="tcp"\n       TCP_Framing="octet-counted" template="RSYSLOG_SyslogProtocol23Format"\n       action.resumeRetryCount="-1" queue.type="LinkedList" queue.filename="${s}"\n       queue.maxDiskSpace="1g" queue.saveOnShutdown="on")` },
+    { id: 'syslog-ng', label: 'syslog-ng', install: '', port: 'syslog', code: `# /etc/syslog-ng/conf.d/${s}.conf\ndestination d_${s} {\n  syslog("${host}" port(${syslog}) transport("tcp"));\n};\n# s_src is the source on Debian and Ubuntu, s_sys on Red Hat.\nlog { source(s_src); destination(d_${s}); };` },
+    { id: 'docker', label: 'Docker', install: '', port: 'syslog', code: `docker run --log-driver syslog \\\n  --log-opt syslog-address=tcp://${host}:${syslog} \\\n  --log-opt syslog-format=rfc5424micro \\\n  --log-opt tag=${service} …\n\n# docker-compose.yml\nlogging:\n  driver: syslog\n  options:\n    syslog-address: tcp://${host}:${syslog}\n    syslog-format: rfc5424micro\n    tag: ${service}` },
+    { id: 'device', label: 'Syslog', install: '', port: 'syslog', code: `# Routers, firewalls, storage: enter this as the syslog server.\nServer    ${host}\nPort      ${syslog}\nProtocol  TCP if offered, otherwise UDP\nFormat    RFC 5424 if offered, otherwise RFC 3164 (BSD)\n\n# Try it\nlogger --server ${host} --port ${syslog} --tcp --rfc5424 --tag ${service} "Payment refused"` },
+    { id: 'splunk-forwarder', label: 'Splunk forwarder', install: '', port: 'syslog', code: `# outputs.conf of a heavy forwarder\n[syslog]\ndefaultGroup = ${s}\n\n[syslog:${s}]\nserver = ${host}:${syslog}\ntype = tcp\n\n# A universal forwarder speaks only Splunk's own protocol: send it through a heavy forwarder.` },
+    { id: 'firehose', label: 'AWS CloudWatch', install: '', code: `# Amazon Data Firehose: source "Direct PUT", destination "HTTP endpoint"\nHTTP endpoint URL   ${url.replace(/^http:/, 'https:')}/firehose\nAccess key          ${key}\nContent encoding    GZIP\nBuffer size         4 MiB\nParameter           service = ${service}    (optional; otherwise the name of the log group)\n\n# AWS reaches only public HTTPS addresses. Then send a log group to the stream:\naws logs put-subscription-filter --log-group-name /aws/lambda/${service} \\\n  --filter-name ${s} --filter-pattern "" \\\n  --destination-arn arn:aws:firehose:REGION:ACCOUNT:deliverystream/${s} \\\n  --role-arn arn:aws:iam::ACCOUNT:role/ROLE_THAT_MAY_WRITE_TO_THE_STREAM` },
+  ]
   const traces: Omit<Snippet, 'group'>[] = [
     { id: 't-env', label: 'OpenTelemetry', install: '', code: `${otlp}\nOTEL_TRACES_EXPORTER=otlp` },
     { id: 't-node', label: 'Node.js', install: 'npm install @opentelemetry/api @opentelemetry/auto-instrumentations-node', code: `${otlp}\nNODE_OPTIONS="--require @opentelemetry/auto-instrumentations-node/register" node server.js` },
@@ -41,8 +59,8 @@ export function snippets(url: string, key: string, service: string): Snippet[] {
     { id: 't-dotnet', label: '.NET', install: 'dotnet add package OpenTelemetry.Extensions.Hosting\ndotnet add package OpenTelemetry.Instrumentation.AspNetCore\ndotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol', code: `builder.Services.AddOpenTelemetry()\n    .ConfigureResource(r => r.AddService("${service}"))\n    .WithTracing(t => t.AddAspNetCoreInstrumentation().AddOtlpExporter(o =>\n    {\n        o.Endpoint = new Uri("${url}/v1/traces");\n        o.Protocol = OtlpExportProtocol.HttpProtobuf;\n        o.Headers = "x-api-key=${key}";\n    }));` },
     { id: 't-collector', label: 'Collector', install: '', code: `exporters:\n  otlphttp/${s}:\n    endpoint: ${url}\n    headers:\n      x-api-key: ${key}\nservice:\n  pipelines:\n    traces: { receivers: [otlp], exporters: [otlphttp/${s}] }\n    logs: { receivers: [otlp], exporters: [otlphttp/${s}] }\n    metrics: { receivers: [otlp], exporters: [otlphttp/${s}] }` },
   ]
-  const tag = (l: Omit<Snippet, 'group'>[], group: Group) => l.map((x): Snippet => ({ ...x, group }))
-  return [...tag(libraries, 'libraries'), ...tag(shippers, 'shippers'), ...tag(traces, 'traces')]
+  const tag = (l: Omit<Snippet, 'group'>[], group: Group) => l.map((x): Snippet => ({ ...x, group, code: x.port && inputs?.[`${x.port}Tls`] ? `${x.code}\n\n# Also open, over TLS: port ${inputs[`${x.port}Tls`]}` : x.code }))
+  return [...tag(libraries, 'libraries'), ...tag(shippers, 'shippers'), ...tag(systems, 'systems'), ...tag(traces, 'traces')]
 }
 export const mcpSnippets = (url: string, key: string) => [
   { id: 'claude', label: 'Claude Code', code: `claude mcp add --transport http ${brand.slug} ${url}/mcp --header "Authorization: Bearer ${key}"` },

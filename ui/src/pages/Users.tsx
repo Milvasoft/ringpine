@@ -9,10 +9,10 @@ import { Sessions } from './Sessions'
 export interface Limit { project: string; services: string[] }
 export interface RoleRow { id: string; name: string; description: string; permissions: string[]; limits: Limit[] | null; builtIn: boolean; fixedRole: boolean; users: number }
 export const useRoles = () => useApi<{ permissions: string[]; whole: string[]; roles: RoleRow[] }>('/roles')
-interface U { id: string; userName: string; name: string; email: string; roles: string[]; active: boolean; created: string; mustChange: boolean; hasPassword: boolean; twoStep: boolean; first: boolean; fixedPassword: boolean; sso: string[]; lastLogin?: string }
+interface U { id: string; userName: string; name: string; email: string; roles: string[]; active: boolean; created: string; mustChange: boolean; hasPassword: boolean; twoStep: boolean; first: boolean; fixedPassword: boolean; sso: string[]; lastLogin?: string; passkeys: number; directory: string | null }
 
 /** Okunurken karışan harfler (0 O, 1 l I) kullanılmaz. */
-const makePassword = () => { const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return [...crypto.getRandomValues(new Uint32Array(16))].map((n) => abc[n % abc.length]).join('') }
+const makePassword = (min: number) => { const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return [...crypto.getRandomValues(new Uint32Array(Math.max(16, min)))].map((n) => abc[n % abc.length]).join('') }
 
 export function Users() {
   const r = useApi<U[]>('/users'), roles = useRoles(), [edit, setEdit] = useState<U | 'new' | null>(null), [q, setQ] = useState('')
@@ -26,9 +26,9 @@ export function Users() {
   </>
 }
 function UserForm({ u, roles, onSaved, onClose }: { u: U | null; roles: RoleRow[]; onSaved: () => void; onClose: () => void }) {
-  const can = useCan(), { me, reload } = useMe(), toast = useToast(), act = useAct()
+  const can = useCan(), { me, reload, minPassword: min } = useMe(), toast = useToast(), act = useAct()
   const first = { userName: u?.userName ?? '', name: u?.name ?? '', email: u?.email ?? '', roles: u?.roles ?? ['member'], active: u?.active ?? true }
-  const [v, setV] = useState(first), [pw, setPw] = useState(''), [done, setDone] = useState(false), [ask, setAsk] = useState<'delete' | 'code' | null>(null)
+  const [v, setV] = useState(first), [pw, setPw] = useState(''), [done, setDone] = useState(false), [ask, setAsk] = useState<'delete' | 'code' | 'keys' | null>(null)
   const self = u?.id === me.id, dirty = !done && (JSON.stringify(v) !== JSON.stringify(first) || !!pw), set = (x: Partial<typeof v>) => setV({ ...v, ...x })
   const after = () => { setDone(true); onSaved(); if (self) reload() }
   const save = async (close: () => void) => {
@@ -38,18 +38,21 @@ function UserForm({ u, roles, onSaved, onClose }: { u: U | null; roles: RoleRow[
   let shut = () => {}
   return (
     <Drawer title={u ? u.name : t('newUser')} dirty={dirty} onClose={onClose} actions={u && !u.first && !self && <button className="btn ghost icon" data-tour-act="never" aria-label={t('remove')} onClick={() => setAsk('delete')}><Icon n="trash" /></button>}
-      footer={(close) => { shut = close; return <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="user-save" disabled={act.busy || !v.userName.trim() || !v.roles.length || (pw.length > 0 && pw.length < 10) || (!!u && !dirty)} onClick={() => save(close)}>{u ? t('save') : t('create')}</button></> }}>
+      footer={(close) => { shut = close; return <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="user-save" disabled={act.busy || !v.userName.trim() || !v.roles.length || (pw.length > 0 && pw.length < min) || (!!u && !dirty)} onClick={() => save(close)}>{u ? t('save') : t('create')}</button></> }}>
       <div className="stack" data-tour-scope="user-form" style={{ gap: 16 }}>{act.err && <Err e={act.err} />}
         <Field label={t('userName')} tip={t('userNameHelp')}>{(id) => <input id={id} className="input" data-autofocus data-tour="user-name" autoComplete="off" spellCheck={false} maxLength={100} value={v.userName} onChange={(e) => set({ userName: e.target.value })} />}</Field>
         <Field label={t('fullName')}>{(id) => <input id={id} className="input" data-tour="user-full-name" autoComplete="off" maxLength={80} value={v.name} onChange={(e) => set({ name: e.target.value })} />}</Field>
         <Field label={t('email')} tip={t('emailTip')}>{(id) => <input id={id} className="input" type="email" data-tour="user-email" autoComplete="off" spellCheck={false} maxLength={200} value={v.email} onChange={(e) => set({ email: e.target.value })} />}</Field>
         <Checks label={t('roles')} tip={t('rolesTip')} tour="user-roles" value={v.roles} onChange={(x) => set({ roles: x })} items={roles.map((r) => ({ id: r.id, label: roleName(r), note: r.description || (r.builtIn ? t(`roleText.${r.id}` as Key) : ''), disabled: !r.permissions.every(can) || (u?.first && r.id === 'admin') }))} />
-        {!(u?.fixedPassword || (self && u)) && <Field label={t(u ? 'newTempPassword' : 'tempPassword')} tip={t(u ? 'newTempPasswordTip' : 'tempPasswordTip')} error={pw && pw.length < 10 ? t('passwordShort') : undefined}>{(id) => <div className="row"><input id={id} className="input mono" data-tour="user-password" autoComplete="off" spellCheck={false} maxLength={200} value={pw} onChange={(e) => setPw(e.target.value)} /><button className="btn" data-tour="user-password-make" onClick={() => { const x = makePassword(); setPw(x); copy(x).then(() => toast(t('passwordCopied')), () => {}) }}>{t('generate')}</button></div>}</Field>}
+        {!(u?.fixedPassword || (self && u)) && <Field label={t(u ? 'newTempPassword' : 'tempPassword')} tip={t(u ? 'newTempPasswordTip' : 'tempPasswordTip')} error={pw && pw.length < min ? tf('adminPasswordShort', { n: min }) : undefined}>{(id) => <div className="row"><input id={id} className="input mono" data-tour="user-password" autoComplete="off" spellCheck={false} maxLength={200} value={pw} onChange={(e) => setPw(e.target.value)} /><button className="btn" data-tour="user-password-make" onClick={() => { const x = makePassword(min); setPw(x); copy(x).then(() => toast(t('passwordCopied')), () => {}) }}>{t('generate')}</button></div>}</Field>}
         {u && !u.first && !self && <Switch label={t('active')} tip={t('activeTip')} tour="user-active" on={v.active} onChange={(active) => set({ active })} />}
         {u?.twoStep && !self && <div className="row"><span className="grow">{t('twoStepIsOn')}</span><button className="btn small" data-tour-act="never" onClick={() => setAsk('code')}>{t('turnOff')}</button></div>}
+        {!!u?.passkeys && !self && <div className="row"><span className="grow">{tf('adminUserPasskeys', { n: u.passkeys })}</span><button className="btn small" data-tour-act="never" onClick={() => setAsk('keys')}>{t('remove')}</button></div>}
+        {u?.directory && <p className="note">{tf('adminDirectory', { name: u.directory })}</p>}
         {u && <Sessions path={`/users/${u.id}/sessions`} title />}
         {u && <p className="faint">{t('created')}: {when(u.created)}</p>}</div>
       {ask === 'delete' && <Confirm text={tf('deleteUser', { name: u!.name })} yes={t('remove')} onYes={async () => { if (await act.run(() => send('DELETE', `/users/${u!.id}`))) { after(); shut() } }} onClose={() => setAsk(null)} />}
+      {ask === 'keys' && <Confirm text={tf('adminResetPasskeys', { name: u!.name })} yes={t('remove')} onYes={async () => { if (await act.run(() => send('DELETE', `/users/${u!.id}/passkeys`))) { after(); shut() } }} onClose={() => setAsk(null)} />}
       {ask === 'code' && <Confirm text={tf('resetTwoStep', { name: u!.name })} yes={t('turnOff')} onYes={async () => { if (await act.run(() => send('DELETE', `/users/${u!.id}/two-step`))) { after(); shut() } }} onClose={() => setAsk(null)} />}
     </Drawer>
   )

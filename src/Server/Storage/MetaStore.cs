@@ -27,9 +27,9 @@ public sealed record General(string PublicUrl = "", bool PasswordLogin = true, s
 /// Anahtar, kullanıcı ve ayar kayıtları. Giriş yolu veritabanına sormaz: bellekteki kopyayı kullanır, kopya diskte de durur.
 /// Böylece veritabanı kapalıyken sunucu yeniden başlasa bile log kabul etmeyi sürdürür.
 /// </summary>
-public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStore> log)
+public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStore> log)
 {
-    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null, Retention? Retention = null, List<Session>? Sessions = null);
+    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null, Retention? Retention = null, List<Session>? Sessions = null, SecurityPolicy? Security = null, List<ScimProvider>? Scim = null, List<LogServer.Processing.ProcessingRule>? Processing = null);
     /// <summary>Kurulumdaki ilk hesap. Parolası ortam değişkeninden verilebilir ve silinemez; böylece SSO bozulsa da içeri girilir.</summary>
     public const string FirstUser = "admin";
 
@@ -60,6 +60,8 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     public Retention Retention => _snap?.Retention ?? Retention.Default(_s);
     public IReadOnlyList<Channel> Channels => _snap?.Channels ?? [];
     public IReadOnlyList<Rule> Rules => _snap?.Rules ?? [];
+    /// <summary>Gelen satırlara uygulanan kurallar. Liste ancak ayarlar değişince yeni bir nesne olur; giriş yolu buna bakarak yenilenir.</summary>
+    public IReadOnlyList<LogServer.Processing.ProcessingRule> Processing => _snap?.Processing ?? [];
     /// <summary>İlk sırada hazır proje durur; adı değiştirilebilir, silinemez.</summary>
     public IReadOnlyList<Project> Projects => [_snap?.Projects?.FirstOrDefault(p => p.Id == "") ?? new("", "Default", "", default), .. (_snap?.Projects ?? []).Where(p => p.Id != "").OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)];
 
@@ -83,13 +85,13 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     private async Task Read(CancellationToken ct)
     {
         await SaveSessions(ct);
-        var rows = (await _ch.Query($"SELECT kind, key, value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind IN ('key', 'secret', 'user', 'role', 'sso', 'setting', 'channel', 'rule', 'project', 'session') ORDER BY kind, key", null, ct))
+        var rows = (await _ch.Query($"SELECT kind, key, value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind IN ('key', 'secret', 'user', 'role', 'sso', 'setting', 'channel', 'rule', 'project', 'session', 'processing', 'scim') ORDER BY kind, key", null, ct))
             .Select(r => (Kind: r.GetProperty("kind").GetString()!, Key: r.GetProperty("key").GetString()!, Value: r.GetProperty("value").GetString()!)).ToList();
         _pause = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "pause").Value is { } p ? JsonSerializer.Deserialize<DateTime>(p).ToUniversalTime() : default;
         string Secret(string name) => rows.FirstOrDefault(r => r.Kind == "secret" && r.Key == name).Value ?? "";
         List<T> All<T>(string kind) => rows.Where(r => r.Kind == kind).Select(r => JsonSerializer.Deserialize<T>(r.Value)!).ToList();
         var general = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "general").Value;
-        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"), rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "retention").Value is { } ret ? JsonSerializer.Deserialize<Retention>(ret) : null, Sessions: All<Session>("session"));
+        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"), rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "retention").Value is { } ret ? JsonSerializer.Deserialize<Retention>(ret) : null, Sessions: All<Session>("session"), Security: rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "security").Value is { } sec ? JsonSerializer.Deserialize<SecurityPolicy>(sec) : null, Scim: All<ScimProvider>("scim"), Processing: All<LogServer.Processing.ProcessingRule>("processing"));
         if (snap.SigningKey.Length == 0 || snap.MaskKey.Length == 0)
         {
             if (snap.SigningKey.Length == 0) await Put("secret", "signing", Schema.NewSecret(), ct);
@@ -158,7 +160,7 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
 
     public async Task<(ApiKey Key, string Secret)> CreateKey(ApiKey k, CancellationToken ct)
     {
-        var secret = $"{Settings.Brand.ToLowerInvariant()[..2]}_{(k.Scope == "ingest" ? "in" : "rd")}_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(20));
+        var secret = $"{Settings.Brand.ToLowerInvariant()[..2]}_{(k.Scope == "ingest" ? "in" : k.Scope == "config" ? "cf" : "rd")}_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(20));
         k = k with { Id = Guid.NewGuid().ToString("N")[..12], Hash = Hash(secret), Hint = secret[..9] + "…" + secret[^4..], Created = DateTime.UtcNow };
         await Put("key", k.Id, JsonSerializer.Serialize(k), ct);
         await Refresh(ct);
@@ -203,6 +205,25 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     public async Task Save<T>(string kind, string key, T value, CancellationToken ct) { await Put(kind, key, JsonSerializer.Serialize(value), ct); await Refresh(ct); }
     public async Task Delete(string kind, string key, CancellationToken ct) { await Put(kind, key, "{}", ct, deleted: true); await Refresh(ct); }
 
+    /// <summary>Birden çok kaydı tek yazmada saklar: ya hepsi yazılır ya hiçbiri.</summary>
+    public async Task PutAll(IEnumerable<(string Kind, string Key, string Value, bool Deleted)> all, CancellationToken ct)
+    {
+        var rows = all.Select(x => JsonSerializer.Serialize(new { kind = x.Kind, key = x.Key, value = x.Value, deleted = x.Deleted ? 1 : 0 }, Json.Relaxed)).ToList();
+        if (rows.Count > 0) await _ch.Execute($"INSERT INTO {_ch.Db}.meta (kind, key, value, deleted) FORMAT JSONEachRow\n{string.Join('\n', rows)}", ct);
+    }
+
+    /// <summary>
+    /// Kişinin kendi hesabında yaptığı değişiklik. Hesap yeniden okunur ve yalnızca istenen alan değişir: başka bir sunucuda az önce kapatılan,
+    /// silinen ya da her yerden çıkılan hesap, buradaki eski kopyasıyla geri yazılmaz.
+    /// </summary>
+    public async Task<User> Change(User me, Func<User, User> change, CancellationToken ct)
+    {
+        await Refresh(ct);
+        var next = change(Users.FirstOrDefault(u => u.Id == me.Id && u.Active && u.Stamp == me.Stamp) ?? throw new KeyNotFoundException());
+        await Save("user", next.Id, next, ct);
+        return next;
+    }
+
     public static string HashPassword(string password)
     {
         var salt = RandomNumberGenerator.GetBytes(16);
@@ -238,7 +259,7 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     }
 
     /// <summary>Kullanıcının açık oturumları, son kullanılan önce.</summary>
-    public IReadOnlyList<Session> Sessions(User u) => [.. (_snap?.Sessions ?? []).Where(s => !_sessions.ContainsKey(s.Id)).Concat(_sessions.Values).Where(s => s.UserId == u.Id && s.Stamp == u.Stamp && s.Until > DateTime.UtcNow && !_closed.ContainsKey(s.Id)).OrderByDescending(s => s.Used)];
+    public IReadOnlyList<Session> Sessions(User u) => [.. (_snap?.Sessions ?? []).Where(s => !_sessions.ContainsKey(s.Id)).Concat(_sessions.Values).Where(s => s.UserId == u.Id && s.Stamp == u.Stamp && s.Until > DateTime.UtcNow && s.Created + SessionLife > DateTime.UtcNow && !_closed.ContainsKey(s.Id)).OrderByDescending(s => s.Used)];
     public async Task CloseSession(string id, CancellationToken ct)
     {
         _closed[id] = DateTime.UtcNow;
@@ -250,7 +271,7 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     public string NewSession(User u, string ip, string agent, string how)
     {
         var now = DateTimeOffset.UtcNow;
-        var s = new Session(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12)), u.Id, u.Stamp, now.UtcDateTime, now.AddDays(SessionDays).UtcDateTime, now.UtcDateTime, ip, agent.Length > 300 ? agent[..300] : agent, how);
+        var s = new Session(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12)), u.Id, u.Stamp, now.UtcDateTime, now.Add(SessionLife).UtcDateTime, now.UtcDateTime, ip, agent.Length > 300 ? agent[..300] : agent, how);
         _sessions[s.Id] = s;
         var v = u.Id + "." + now.AddDays(SessionDays).ToUnixTimeSeconds() + "." + s.Id;
         return v + "." + Sign(v, u);
@@ -262,10 +283,14 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     public User? SessionUser(string? cookie)
     {
         if (_snap is null || cookie?.Split('.') is not [var id, var exp, var sid, var sig] || !long.TryParse(exp, out var t) || t <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return null;
+        // Çerezdeki bitiş her zaman açılıştan 14 gün sonradır; daha kısa ömür kuralı açık oturumlara da hemen uygulansın diye açılışa bakılır
+        if (t - SessionDays * 86400L + (long)SessionLife.TotalSeconds <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return null;
         if (Users.FirstOrDefault(x => x.Id == id) is not { Active: true } u || !Same(sig, Sign(id + "." + exp + "." + sid, u)) || _closed.ContainsKey(sid)) return null;
-        if (_sessions.ContainsKey(sid)) return u;
+        // Açılırken yazılan bitiş de geçerlidir: süre sonradan uzatılınca bitmiş oturum yeniden açılmaz
+        if (_sessions.TryGetValue(sid, out var open)) return open.Until > DateTime.UtcNow ? u : null;
         // Başka sunucuda az önce açılan oturumun kaydı buraya birkaç saniyede ulaşır; o arada imza yeter
         if (_snap.Sessions?.FirstOrDefault(s => s.Id == sid) is not { } known) return DateTimeOffset.FromUnixTimeSeconds(t).AddDays(-SessionDays) > DateTimeOffset.UtcNow.AddSeconds(-15) ? u : null;
+        if (known.Until <= DateTime.UtcNow) return null;
         if (known.Used < DateTime.UtcNow.AddHours(-1)) _sessions.TryAdd(sid, known with { Used = DateTime.UtcNow });
         return u;
     }

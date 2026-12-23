@@ -8,8 +8,9 @@ namespace LogServer.Ingest;
 /// Türler: gauge (anlık), counter ve histogram (süreç başından beri birikimli), delta ve histogram_delta (son gönderimden beri).</summary>
 public static class OtlpMetrics
 {
-    private sealed record Res(string Service, string Env, string Host, string Project);
-    private static Res Of(LogEvent e, IngestKey k) => new(k.Service.Length > 0 ? k.Service : e.Service, e.Env, e.Host, k.Project);
+    /// <param name="Tags">Yalnızca sunucu ve kapsayıcı kaynaklarında dolu: satırda da bulunması gereken kaynak bilgileri.</param>
+    private sealed record Res(string Service, string Env, string Host, string Project, Dictionary<string, string>? Tags);
+    private static Res Of(LogEvent e, IngestKey k) => new(k.Service.Length > 0 ? k.Service : e.Service, e.Env, e.Host, k.Project, LogServer.Hosts.HostSql.Tags(e.Attributes));
 
     public static (string Rows, int Count) Parse(ReadOnlySpan<byte> body, IngestKey key)
     {
@@ -151,6 +152,7 @@ public static class OtlpMetrics
     private static bool Write(StringBuilder sb, Res res, string kind, string name, string unit, ulong time, double value, ulong count, Dictionary<string, string> attrs)
     {
         if (!double.IsFinite(value)) return false;
+        if (res.Tags is not null) LogServer.Hosts.HostSql.Tag(name, res.Tags, attrs);
         var ts = time == 0 ? DateTime.UtcNow : DateTime.UnixEpoch.AddTicks((long)(time / 100));
         sb.Append(JsonSerializer.Serialize(new { ts = ts.ToString("yyyy-MM-dd HH:mm:ss.fff"), name, service = res.Service, env = res.Env, host = res.Host, kind, unit, value, count, attrs, project = res.Project }, Json.Relaxed)).Append('\n');
         return true;

@@ -10,7 +10,7 @@ const run = (f, a, input) => execFileSync(f, a, { encoding: 'utf8', input, stdio
 const kube = (...a) => run('kubectl', ['--context', ctx, ...a])
 // Helm kurulu olmayabilir; kapsayıcıdan çalışır ve kümeye kind ağı üzerinden bağlanır
 const helm = (...a) => run('docker', ['run', '--rm', '-i', '--network', 'kind', '-v', `${chart}:/chart:ro`, '--entrypoint', 'sh', 'alpine/helm:3.19.0', '-c', 'cat > /tmp/k && chmod 600 /tmp/k && exec helm --kubeconfig /tmp/k "$@"', 'helm', ...a], run('kind', ['get', 'kubeconfig', '--name', K, '--internal']))
-const small = ['--set', 'server.resources=null,database.resources=null,keeper.resources=null', '--set', 'server.persistence.size=1Gi,database.persistence.size=1Gi,keeper.persistence.size=1Gi', '--set', 'server.queueMaxMb=200', '--set', 'secrets.ingestKey=test-ingest']
+const small = ['--set', 'server.resources=null,database.resources=null,keeper.resources=null', '--set', 'server.persistence.size=1Gi,database.persistence.size=1Gi,keeper.persistence.size=1Gi', '--set', 'server.queueMaxMb=200', '--set', 'secrets.ingestKey=test-ingest', '--set', 'service.syslogPort=5514,service.forwardPort=24224,secrets.forwardKey=test-ingest']
 const r = report('chart'), { ok } = r
 let forward
 const secret = (ns, key) => Buffer.from(kube('-n', ns, 'get', 'secret', 'ringpine', '-o', `jsonpath={.data.${key}}`), 'base64').toString()

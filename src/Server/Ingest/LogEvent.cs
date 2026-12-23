@@ -63,6 +63,8 @@ public sealed class LogEvent
             case "vcs.ref.head.revision" or "vcs.revision" or "commit" or "Commit" or "git.commit.sha": Commit = value; return;
             case "log.level": Level = NormalizeLevel(value); LevelKnown = true; return;
             case "exception.type" or "error.type": ExceptionType = value; return;
+            // Binlerce kez yinelenen alan her seferinde bütün metni yeniden kopyalatmasın
+            case "exception.stacktrace" or "error.stack_trace" or "exception.message" or "error.message" when Exception.Length > 100_000: return;
             case "exception.stacktrace" or "error.stack_trace": Exception = Exception.Length == 0 || value.Contains(Exception, StringComparison.Ordinal) ? value : Exception + "\n" + value; return;
             case "exception.message" or "error.message": if (Exception.Length == 0) Exception = value; else if (!Exception.Contains(value, StringComparison.Ordinal)) Exception = value + "\n" + Exception; return;
             case "code.file.path" or "code.filepath" or "SourceFile" or "log.origin.file.name": SourceFile = value; return;

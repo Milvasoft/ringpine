@@ -6,8 +6,10 @@ import { useCan, useMe } from '../me'
 import { RangePicker } from '../range'
 import { Bar, Drawer, Empty, Err, Field, Head, Icon, InfoTip, Link, Lv, Select, Tabs, levelOptions, useToast } from '../ui'
 import { IssueActions, IssueTags } from './Issue'
+import { IssueDetail, MergeButton } from './IssueDetail'
 import { LogRows, WithLog, codeOf } from './LogDrawer'
 import { Saved } from './Saved'
+import { PatternIssues } from './Trackers'
 
 export const grew = (p: Pattern) => !Number(p.is_new) && !Number(p.no_history) && Number(p.count) >= 5 && Number(p.count) > 2 * p.expected + 3
 export const State = ({ p }: { p: Pattern }) => Number(p.is_new) ? <span className="tag new">{t('isNew')}</span> : grew(p) ? <span className="tag grew">{t('grew')}</span> : Number(p.no_history) ? <span className="tag" title={t('noHistoryTip')}>{t('noHistory')}</span> : null
@@ -36,7 +38,7 @@ export function Patterns() {
     <div className="page">
       <Head title={t('patterns')} tip={t('patternsText')}><ServiceFilter /><Select label={t('minLevel')} tour="patterns-level" value={level} onChange={(v) => setParams({ level: v === 'warn' ? null : v })} options={levelOptions()} /><RangePicker fallback="24h" tour="patterns-range" /><Saved page="patterns" /></Head>
       <div className="row wrap statebar"><div className="grow"><Tabs value={state} onChange={(v) => setParams({ state: v === 'open' ? null : v })} items={STATES.filter((x) => x !== 'mine' || me.id).map((x) => ({ id: x, label: t(`state.${x}`), tour: `patterns-state-${x}` }))} /></div>
-        {rows.length > 0 && <div className="row wrap" role="group" aria-label={t('selected')}><span className="soft">{tf('selectedN', { n: num(new Set(rows.map(keyOf)).size) })}</span><IssueActions small rows={[...new Map(rows.map((p) => [keyOf(p), p])).values()]} onDone={after} /><button className="btn ghost small icon" aria-label={t('clearSelection')} title={t('clearSelection')} onClick={() => setSel([])}><Icon n="close" s={14} /></button></div>}</div>
+        {rows.length > 0 && <div className="row wrap" role="group" aria-label={t('selected')}><span className="soft">{tf('selectedN', { n: num(new Set(rows.map(keyOf)).size) })}</span><IssueActions small rows={[...new Map(rows.map((p) => [keyOf(p), p])).values()]} onDone={after} /><MergeButton rows={[...new Map(rows.map((p) => [keyOf(p), p])).values()]} onDone={after} /><button className="btn ghost small icon" aria-label={t('clearSelection')} title={t('clearSelection')} onClick={() => setSel([])}><Icon n="close" s={14} /></button></div>}</div>
       {r.error && <Err e={r.error} retry={r.reload} />}
       <div className="card"><Bar on={r.loading} />{r.data && (r.data.length ? <PatternTable rows={r.data} range={range} grouped sel={can('fixes.write') ? sel : undefined} onSel={setSel} /> : <Empty title={t(state === 'open' || state === 'all' ? 'noPatterns' : 'noPatternsHere')} text={t(state === 'mine' ? 'noMineText' : state === 'resolved' || state === 'ignored' ? 'noClosedText' : 'noLogsText')} />)}</div>
     </div>
@@ -52,7 +54,7 @@ export function PatternTable({ rows, range, grouped = false, sel, onSel }: { row
   const flip = (k: string) => onSel?.(sel!.includes(k) ? sel!.filter((x) => x !== k) : [...sel!, k])
   const row = (p: Pattern) => { const hot = !!Number(p.is_new) || grew(p), code = short(p), k = keyOf(p), on = !!sel?.includes(k); return <tr key={k + p.env} className={(hot ? 'big' : '') + (on ? ' on' : '')}>
     {sel && <td className="c-x"><button type="button" role="checkbox" aria-checked={on} className="tickbtn" aria-label={`${t('selectRow')}: ${p.template.slice(0, 80)}`} onClick={() => flip(k)}><span className="tick">{on && <Icon n="check" s={12} />}</span></button></td>}
-    <td><Lv l={p.level} /></td><td><Link to={`/patterns/${p.pattern_id}` + (cross ? qs({ in: p.project || 'default' }) : '')}><span className="tmpl cut" title={p.template}>{p.template}</span></Link>{(p.issue || (hot && code)) && <div className="row sub"><IssueTags p={p} />{hot && code && <span className="mono faint cut" title={codeOf(p)}>{code}</span>}</div>}</td>
+    <td><Lv l={p.level} /></td><td><Link to={`/patterns/${p.pattern_id}` + (cross ? qs({ in: p.project || 'default' }) : '')}><span className="tmpl cut" title={p.template}>{p.template}</span></Link>{(p.issue || p.merged || (hot && code)) && <div className="row sub"><IssueTags p={p} />{hot && code && <span className="mono faint cut" title={codeOf(p)}>{code}</span>}</div>}</td>
     <td className="x-tr"><Trend p={p} hot={hot} /></td><td className="num"><span className={hot ? 'n' : ''}>{num(p.count)}</span></td><td className="num faint x-b">{num(p.before)}</td>{!one && <td className="x-s cut" title={p.env}>{p.service}{cross && <div className="faint cut"><ProjectName id={p.project} /></div>}</td>}<td className="soft nowrap x-f" title={when(p.first_seen)}>{seen(p.first_seen)}</td><td className="mono faint cut x-v">{p.first_version}</td></tr> }
   return <div className="pats"><table><thead><tr>{sel && <th className="c-x"><span className="vh">{t('selected')}</span></th>}<th className="c-lv">{t('level')}</th><th>{t('message')}</th><th className="c-tr"><span className="row" style={{ gap: 0 }}><span className="cut" style={{ flex: 1 }}>{a}</span><span className="cut" style={{ flex: 1 }}>{b}</span></span></th><th className="c-n num">{t('count')}</th><th className="c-b num"><span className="row" style={{ justifyContent: 'flex-end', gap: 5 }}><InfoTip text={t('beforeTip')} />{t('before')}</span></th>{!one && <th className="c-s">{t('service')}</th>}<th className="c-f">{t('firstSeen')}</th><th className="c-v">{t('version')}</th></tr></thead>
     <tbody>{groups.filter((g) => g[1].length).map(([name, list]) => [name && <tr key={name} className="group"><td>{name}<small>{list.length}</small></td></tr>, ...list.map(row)])}</tbody></table></div>
@@ -74,6 +76,8 @@ export function PatternPage({ id }: { id: string }) {
       {p && r.data && <WithLog log={sel} onPick={setSel}><div className="col">
         <div className="grid4">{([['total', num(r.data.patterns.reduce((s, x) => s + Number(x.total), 0)), ''], ['firstSeen', ago(p.first_seen), when(p.first_seen)], ['lastSeen', ago(p.last_seen), when(p.last_seen)], ['version', p.first_version || '–', p.first_commit.slice(0, 12)]] as const).map(([k, v, s]) => <div className="card stat" key={k}><span className="soft">{t(k as Key)}</span><b>{v}</b><span className="faint">{s}</span></div>)}</div>
         <div className="card body"><LogHistogram h={{ from: r.data.from, to: r.data.to, step: r.data.step, rows: r.data.histogram }} /></div>
+        <IssueDetail id={id} rows={r.data.patterns} range={range} onDone={r.reload} />
+        <PatternIssues id={id} rows={r.data.patterns} onDone={r.reload} />
         <div className="card"><header><h2>{t('earlierFixes')}</h2></header><div className="body stack">{r.data.resolutions.length ? r.data.resolutions.map((x) => <Fix key={x.resolution.id} r={x.resolution} why={x.why} />) : <p className="soft">{t('noFix')}</p>}</div></div>
         <div className="card"><header><h2>{t('samples')}</h2></header><div className="logs" style={{ paddingInline: 6 }}>{r.data.samples.length ? <LogRows rows={r.data.samples} sel={sel} onPick={setSel} /> : <Empty title={t('noLogs')} text={t('noLogsText')} />}</div></div>
       </div></WithLog>}

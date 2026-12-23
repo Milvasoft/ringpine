@@ -109,7 +109,9 @@ public sealed class McpTools(LogQueries logs, IncidentPacketBuilder packets, Met
             if (await _logs.Get(n, ct) is not { } x) return "No log with this id (it may be past the retention period).";
             var sb = new StringBuilder(Untrusted).Append('\n');
             foreach (var k in new[] { "id", "ts", "level", "project", "service", "env", "host", "version", "commit", "pattern_id", "trace_id", "span_id" }) if (Str(x, k).Length > 0) sb.Append(k).Append(": ").Append(Str(x, k)).Append('\n');
+            if (Str(x, "exception").Length > 0) { var l = new List<System.Text.Json.JsonElement>[] { [x] }; await _http.RequestServices.GetRequiredService<LogServer.Sources.Stacks>().Improve([x], l, ct); x = l[0][0]; }
             if (Code(x).Length > 0) sb.Append("code: ").Append(Code(x)).Append('\n');
+            if (Str(x, "code_lines").Length > 0) sb.Append(Str(x, "code_lines")).Append('\n');
             sb.Append("message: ").Append(Limit(Str(x, "message"), 4000)).Append('\n');
             if (Str(x, "exception").Length > 0) sb.Append("exception: ").Append(Limit(Str(x, "exception"), 6000)).Append('\n');
             foreach (var a in x.GetProperty("attrs").EnumerateObject().Take(60)) sb.Append("  ").Append(a.Name).Append(" = ").Append(One(a.Value.GetString()!, 300)).Append('\n');

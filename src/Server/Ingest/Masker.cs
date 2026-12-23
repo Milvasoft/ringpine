@@ -39,7 +39,7 @@ public sealed partial class Masker(byte[] key, bool maskPersonal = true)
         for (var i = 0; i < e.Attributes.Count; i++)
         {
             var a = e.Attributes[i];
-            if (IsSecretKey(a.Key)) { e.Attributes[i] = new(a.Key, Alias("secret", a.Value)); continue; }
+            if (IsSecretKey(a.Key)) { e.Attributes[i] = new(a.Key, Custom("secret", a.Value)); continue; }
             var v = Text(a.Value);
             if (!ReferenceEquals(v, a.Value)) e.Attributes[i] = new(a.Key, v);
         }
@@ -76,6 +76,10 @@ public sealed partial class Masker(byte[] key, bool maskPersonal = true)
         if (s.Contains('+')) s = Phone().Replace(s, m => Alias("phone", m.Value));
         return s;
     }
+
+    /// <summary>Alan adıyla ya da yöneticinin yazdığı kuralla gizleme. Yalnızca gerçek bir takma ad ("&lt;email:1a2b3c4d&gt;") yeniden gizlenmez; "&lt;" ile başlayan başka değer gizlenir.</summary>
+    public string Custom(string kind, string value) => value.Length == 0 || Aliased().IsMatch(value) ? value : value[0] == '<' ? Alias(kind, " " + value) : Alias(kind, value);
+    [GeneratedRegex(@"^<[a-z0-9-]{1,20}:[0-9a-f]{8}>\z")] private static partial Regex Aliased();
 
     private string Alias(string kind, string value)
     {

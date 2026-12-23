@@ -12,7 +12,9 @@ using MimeKit;
 namespace LogServer.Alerts;
 
 /// <summary>Bildirimin dışarı giden hali.</summary>
-public sealed record Outgoing(string Title, string[] Lines, string Url, string UrlText, Notice Source);
+/// <param name="Ack">Doluysa "üstlendim" bağlantısı.</param>
+/// <param name="Html">Doluysa e-postanın gövdesi; boşsa satırlardan üretilir.</param>
+public sealed record Outgoing(string Title, string[] Lines, string Url, string UrlText, Notice Source, string Ack = "", string AckText = "", string? Html = null);
 
 /// <summary>Bildirimleri kanallara yollar. Arka planda üç kez dener; başaramazsa zile düşer.</summary>
 public sealed class Sender(MetaStore meta, Protector protector, Notices notices, ILogger<Sender> log)
@@ -22,11 +24,32 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
     private readonly Notices _notices = notices;
     private readonly ILogger<Sender> _log = log;
     private readonly ConcurrentDictionary<string, bool> _broken = new();
+    private readonly Dictionary<string, Task> _line = [];
 
     public void Send(Notice n, IEnumerable<string> channels)
     {
-        var g = _meta.General;
-        foreach (var c in _meta.Channels.Where(x => x.Enabled && channels.Contains(x.Id))) _ = Task.Run(() => Deliver(c, Render(n, g)));
+        Send(Render(n, _meta.General), channels);
+    }
+
+    public void Send(Outgoing o, IEnumerable<string> channels)
+    {
+        foreach (var c in _meta.Channels.Where(x => x.Enabled && channels.Contains(x.Id))) InLine(c.Id + "|" + MoreChannels.Dedup(o.Source), () => Deliver(c, o));
+    }
+
+    /// <summary>Aynı sorunun mesajları sırayla gider: yeniden denenen açılış kapanıştan sonra ulaşırsa karşı tarafta sonsuza dek açık kalırdı.</summary>
+    internal Task InLine(string key, Func<Task> work)
+    {
+        lock (_line)
+        {
+            var before = _line.GetValueOrDefault(key);
+            Task mine = null!;
+            return _line[key] = mine = Task.Run(async () =>
+            {
+                if (before is not null) await before.ContinueWith(_ => { }, TaskScheduler.Default);
+                try { await work(); }
+                finally { lock (_line) if (_line.GetValueOrDefault(key) == mine) _line.Remove(key); }
+            });
+        }
     }
 
     private async Task Deliver(Channel c, Outgoing o)
@@ -61,7 +84,12 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
             if (c.Kind == "email") { await Mail(c, o); return ""; }
             using var q = Request(c, o, _protector.Reveal(c.Target), _protector.Reveal(c.Secret));
             using var r = await Outbound.Http.SendAsync(q);
-            if (r.IsSuccessStatusCode) return "";
+            if (r.IsSuccessStatusCode)
+            {
+                if (MoreChannels.AfterTest(c, o, _protector.Reveal(c.Target), _protector.Reveal(c.Secret)) is { } end) using (end) using (await Outbound.Http.SendAsync(end)) { }
+                return "";
+            }
+
             var body = await r.Content.ReadAsStringAsync();
             return $"HTTP {(int)r.StatusCode} {(body.Length > 200 ? body[..200] : body)}".Trim();
         }
@@ -73,15 +101,19 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
 
     internal static HttpRequestMessage Request(Channel c, Outgoing o, string target, string secret)
     {
+        if (MoreChannels.Kinds.Contains(c.Kind)) return MoreChannels.Request(c, o, target, secret);
         static string Slack(string v) => v.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
-        var text = o.Title + "\n" + string.Join('\n', o.Lines) + (o.Url.Length > 0 ? "\n" + o.Url : "");
+        var links = (o.Url.Length > 0 ? "\n" + o.Url : "") + (o.Ack.Length > 0 ? $"\n{o.AckText}: {o.Ack}" : "");
+        // İki uygulama da 4096 karakterden uzun mesajı reddeder; metin kısalır, bağlantılar kalır
+        string Text(Func<string, string> clean) => MoreChannels.Cut(clean(o.Title + "\n" + string.Join('\n', o.Lines)), Math.Max(200, 4000 - links.Length)) + links;
         object body = c.Kind switch
         {
-            "slack" => new { text = $"*{Slack(o.Title)}*\n{Slack(string.Join('\n', o.Lines))}" + (o.Url.Length > 0 ? $"\n<{o.Url}|{Slack(o.UrlText)}>" : ""), unfurl_links = false },
-            "gchat" => new { text },
-            "telegram" => new { chat_id = target, text, link_preview_options = new { is_disabled = true } },
+            "slack" => new { text = $"*{Slack(o.Title)}*\n{Slack(string.Join('\n', o.Lines))}" + (o.Url.Length > 0 ? $"\n<{o.Url}|{Slack(o.UrlText)}>" : "") + (o.Ack.Length > 0 ? $"\n<{o.Ack}|{Slack(o.AckText)}>" : ""), unfurl_links = false, unfurl_media = false },
+            // Logdaki "<users/all>" herkesi çağırmasın
+            "gchat" => new { text = Text(v => v.Replace("<", "<\u200b")) },
+            "telegram" => new { chat_id = target, text = Text(v => v), link_preview_options = new { is_disabled = true } },
             "teams" => new { type = "message", attachments = new[] { new { contentType = "application/vnd.microsoft.card.adaptive", content = Card(o) } } },
-            _ => new { id = o.Source.Id, time = o.Source.Ts, status = o.Source.Status, title = o.Title, text = string.Join('\n', o.Lines), url = o.Url, data = o.Source.Data },
+            _ => new { id = o.Source.Id, time = o.Source.Ts, status = o.Source.Status, title = o.Title, text = string.Join('\n', o.Lines), url = o.Url, ack = o.Ack, data = o.Source.Data },
         };
         var json = JsonSerializer.Serialize(body, new JsonSerializerOptions(JsonSerializerDefaults.Web) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         var q = new HttpRequestMessage(HttpMethod.Post, c.Kind == "telegram" ? $"https://api.telegram.org/bot{secret}/sendMessage" : target) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
@@ -101,7 +133,7 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
         var body = new List<object> { new { type = "TextBlock", text = o.Title, weight = "Bolder", size = "Medium", wrap = true } };
         body.AddRange(o.Lines.Where(l => l.Length > 0).Select(l => new { type = "TextBlock", text = l, wrap = true, spacing = "Small" }));
         var card = new Dictionary<string, object> { ["type"] = "AdaptiveCard", ["$schema"] = "http://adaptivecards.io/schemas/adaptive-card.json", ["version"] = "1.4", ["body"] = body };
-        if (o.Url.Length > 0) card["actions"] = new[] { new { type = "Action.OpenUrl", title = o.UrlText, url = o.Url } };
+        if (o.Url.Length > 0) card["actions"] = new[] { (o.UrlText, o.Url), (o.AckText, o.Ack) }.Where(x => x.Item2.Length > 0).Select(x => new { type = "Action.OpenUrl", title = x.Item1, url = x.Item2 }).ToArray();
         return card;
     }
 
@@ -114,8 +146,8 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
         static string H(string v) => System.Net.WebUtility.HtmlEncode(v);
         m.Body = new BodyBuilder
         {
-            TextBody = string.Join('\n', o.Lines) + (o.Url.Length > 0 ? "\n\n" + o.Url : ""),
-            HtmlBody = $"<div style=\"font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#171717;max-width:640px\"><h2 style=\"font-size:18px;margin:0 0 12px\">{H(o.Title)}</h2>{string.Concat(o.Lines.Where(l => l.Length > 0).Select(l => $"<p style=\"margin:0 0 8px\">{H(l)}</p>"))}{(o.Url.Length > 0 ? $"<p style=\"margin:16px 0 0\"><a href=\"{H(o.Url)}\" style=\"color:#0e6a4c\">{H(o.UrlText)}</a></p>" : "")}</div>",
+            TextBody = string.Join('\n', o.Lines) + (o.Url.Length > 0 ? "\n\n" + o.Url : "") + (o.Ack.Length > 0 ? $"\n\n{o.AckText}: {o.Ack}" : ""),
+            HtmlBody = o.Html ?? $"<div style=\"font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#171717;max-width:640px\"><h2 style=\"font-size:18px;margin:0 0 12px\">{H(o.Title)}</h2>{string.Concat(o.Lines.Where(l => l.Length > 0).Select(l => $"<p style=\"margin:0 0 8px\">{H(l)}</p>"))}{(o.Url.Length > 0 ? $"<p style=\"margin:16px 0 0\"><a href=\"{H(o.Url)}\" style=\"color:#0e6a4c\">{H(o.UrlText)}</a></p>" : "")}{(o.Ack.Length > 0 ? $"<p style=\"margin:8px 0 0\"><a href=\"{H(o.Ack)}\" style=\"color:#0e6a4c\">{H(o.AckText)}</a></p>" : "")}</div>",
         }.ToMessageBody();
         await Outbound.Resolve(c.Host, cts.Token);
         using var s = new SmtpClient { Timeout = 15_000 };
@@ -157,6 +189,7 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                 title = ps.Length == 1 ? L($"New error in {where}", $"Yeni hata: {where}", $"{where} 出现新错误", $"Nouvelle erreur dans {where}") : L($"{ps.Length} new errors in {where}", $"{ps.Length} yeni hata: {where}", $"{where} 出现 {ps.Length} 个新错误", $"{ps.Length} nouvelles erreurs dans {where}");
                 foreach (var p in ps.Take(5)) lines.Add($"{(p.ExceptionType.Length > 0 ? p.ExceptionType + ": " : "")}{(p.Template.Length > 300 ? p.Template[..300] + "…" : p.Template)} (×{p.Count}{(p.Version.Length > 0 ? ", " + p.Version : "")})");
                 if (ps.Length > 5) lines.Add(L($"and {ps.Length - 5} more", $"ve {ps.Length - 5} tane daha", $"还有 {ps.Length - 5} 个", $"et {ps.Length - 5} de plus"));
+                if (d.Ai.Length > 0) lines.Add(L("AI: ", "AI: ", "AI：", "IA : ") + d.Ai);
                 path = ps.Length == 1 ? "/patterns/" + ps[0].Id + (d.Project.Length > 0 ? "?project=" + d.Project : "") : "/incident?" + Q(("project", d.Project == "*" ? "" : Project.Shown(d.Project)), ("service", d.Service), ("env", d.Env), ("from", At(d.From)), ("to", At(d.To)));
                 break;
             case "regressed" or "assigned":
@@ -179,6 +212,14 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                 if (d.Query.Length > 0) lines.Add(L("Search: ", "Arama: ", "搜索：", "Recherche : ") + d.Query);
                 if (d.Sample.Length > 0 && n.Status != "resolved") lines.Add(L("Last line: ", "Son satır: ", "最后一行：", "Dernière ligne : ") + d.Sample);
                 path = "/logs?" + Q(("project", d.Project == "*" ? "" : Project.Shown(d.Project)), ("q", d.Service.Length > 0 ? $"service = \"{d.Service}\"" + (d.Query.Length > 0 ? $" and ({d.Query})" : "") : d.Query), ("from", At(d.From)), ("to", At(d.To)));
+                break;
+            case "heartbeat" or "uptime" or "cert" or "slo" or "anomaly":
+                (title, var said, path) = LogServer.Monitors.MonitorText.Of(n, g.Language);
+                lines.AddRange(said);
+                break;
+            case "host":
+                (title, var told, path) = LogServer.Hosts.HostText.Of(n, g.Language);
+                lines.AddRange(told);
                 break;
             case "test":
                 title = L($"Test message from {Settings.Brand}", $"{Settings.Brand} deneme mesajı", $"来自 {Settings.Brand} 的测试消息", $"Message de test de {Settings.Brand}");
@@ -209,6 +250,8 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                 break;
         }
 
+        // Çok uzun bir arama adresi mesajı kanalın sınırının üstüne çıkarır ve uyarı hiç gitmezdi
+        if (path.Length > 1500 && path.Split('?', 2) is [var page, var query]) path = page + "?" + string.Join('&', query.Split('&').Where(x => x.Length < 1000));
         return new($"[{Settings.Brand}] {title}", [.. lines], g.PublicUrl.Length > 0 ? g.PublicUrl + path : "", L($"Open in {Settings.Brand}", $"{Settings.Brand}'da aç", $"在 {Settings.Brand} 中打开", $"Ouvrir dans {Settings.Brand}"), n);
     }
 }

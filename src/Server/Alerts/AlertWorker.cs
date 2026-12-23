@@ -10,20 +10,25 @@ namespace LogServer.Alerts;
 /// Kuralları düzenli çalıştırır. Sunucu birden fazlaysa log kurallarına yalnızca kirayı alan bakar;
 /// kendi kuyruğuna ve veritabanı bağlantısına ise her sunucu bakar.
 /// </summary>
-public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Notices notices, Issues issues, Sender sender, Bootstrap boot, IngestStats stats, DiskQueue queue, Settings settings, ILogger<AlertWorker> log) : BackgroundService
+public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Notices notices, Issues issues, Duty duty, Ai.AiAlerts ai, Hosts.HostWatch hosts, Bootstrap boot, IngestStats stats, DiskQueue queue, Settings settings, ILogger<AlertWorker> log) : BackgroundService
 {
     private readonly MetaStore _meta = meta;
     private readonly ClickHouse _ch = ch;
     private readonly Usage _usage = usage;
     private readonly Notices _notices = notices;
     private readonly Issues _issues = issues;
-    private readonly Sender _sender = sender;
+    private readonly Duty _duty = duty;
+    private readonly Ai.AiAlerts _ai = ai;
+    private readonly Hosts.HostWatch _hosts = hosts;
     private readonly Bootstrap _boot = boot;
     private readonly IngestStats _stats = stats;
     private readonly DiskQueue _queue = queue;
     private readonly Settings _s = settings;
     private readonly ILogger<AlertWorker> _log = log;
     private readonly HashSet<string> _trouble = [];
+    /// <summary>Bakımda başladığı için gönderilmemiş sorunlar; bakım bitince sürüyorsa söylenir.</summary>
+    private readonly HashSet<string> _quiet = [];
+    private bool _recalled;
     private DateTime? _downSince, _awaySince;
     private long _rejected;
 
@@ -64,6 +69,8 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
             try
             {
                 if (r.Kind == "new_error") await NewErrors(r, ct);
+                else if (r.Kind == "anomaly") { if (await Monitors.Anomalies.Check(_ch, r, states.GetValueOrDefault(r.Id).Status == "firing", ct) is { } odd) await Tell(r, odd.Bad ? "firing" : "resolved", odd.Data); }
+                else if (r.Kind == "host") foreach (var (status, data) in await _hosts.Check(r, ct)) await Tell(r, status, data);
                 else await Threshold(r, states.GetValueOrDefault(r.Id).Status == "firing", ct);
             }
             // Bozuk ya da ağır tek kural diğerlerini durdurmaz
@@ -105,7 +112,14 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
 
     private async Task Server()
     {
-        if (_meta.Rules.FirstOrDefault(r => r.Kind == "system" && r.Enabled && !r.Muted) is not { } rule) { _trouble.Clear(); return; }
+        if (_meta.Rules.FirstOrDefault(r => r.Kind == "system" && r.Enabled && !r.Muted) is not { } rule) { _trouble.Clear(); _quiet.Clear(); _recalled = false; return; }
+        if (!_recalled && _boot.Works)
+        {
+            // Yeniden başlatmadan ya da kural kapatılmadan önce açılmış sorun unutulursa kapanışı hiç gitmezdi
+            foreach (var (problem, silenced) in await _notices.Open(rule.Id, Environment.MachineName, default)) { _trouble.Add(problem); if (silenced) _quiet.Add(problem); }
+            _recalled = true;
+        }
+
         var now = DateTime.UtcNow;
         _downSince = _boot.DatabaseUp ? null : _downSince ?? now;
         await Switch("database", _downSince is { } d && now - d > TimeSpan.FromMinutes(1), _stats.LastShipError.Split('\n')[0]);
@@ -131,9 +145,10 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
 
         async Task Switch(string problem, bool bad, string detail)
         {
-            if (bad == _trouble.Contains(problem)) return;
+            var data = new NoticeData(rule.Name, "system", Problem: problem, Host: Environment.MachineName, Detail: detail.Length > 300 ? detail[..300] : detail);
+            if (bad == _trouble.Contains(problem) && !(bad && _quiet.Contains(problem) && await _duty.Silent(rule, data) is null)) return;
             if (bad) _trouble.Add(problem); else _trouble.Remove(problem);
-            await Tell(rule, bad ? "firing" : "resolved", new(rule.Name, "system", Problem: problem, Host: Environment.MachineName, Detail: detail.Length > 300 ? detail[..300] : detail));
+            if (await Tell(rule, bad ? "firing" : "resolved", data) && bad) _quiet.Add(problem); else _quiet.Remove(problem);
         }
     }
 
@@ -143,11 +158,12 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
         if (_meta.Rules.FirstOrDefault(r => r.Kind == "system" && r.Enabled && !r.Muted) is { } rule) await Tell(rule, "event", new(rule.Name, "system", Problem: problem, Host: Environment.MachineName, Detail: detail));
     }
 
-    private async Task Tell(Rule r, string status, NoticeData data)
+    /// <returns>Bakım zamanında kaldığı için gönderilmediyse true.</returns>
+    private async Task<bool> Tell(Rule r, string status, NoticeData data)
     {
         var n = new Notice(Guid.NewGuid().ToString("N"), DateTime.UtcNow, r.Id, r.Kind == "system" ? "system" : "alert", status, data with { Channels = [.. _meta.Channels.Where(c => c.Enabled && r.Channels.Contains(c.Id)).Select(c => c.Name)] });
-        await _notices.Add(n);
-        _sender.Send(n, r.Channels);
-        _log.LogInformation("Alert {Rule}: {Status}", r.Name, status);
+        var silent = await _duty.Tell(r, await _ai.Explain(n));
+        _log.LogInformation("Alert {Rule}: {Status}{Note}", r.Name, status, silent ? " (maintenance, not sent)" : "");
+        return silent;
     }
 }

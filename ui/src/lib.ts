@@ -12,6 +12,8 @@ export interface Issue { status: 'open' | 'resolved' | 'ignored'; until: string 
 export interface Pattern {
   project: string; issue?: Issue; env: string; service: string; pattern_id: string; template: string; level: Level; exception_type: string; source_file: string; source_line: number; source_function: string
   first_seen: string; last_seen: string; first_version: string; first_commit: string; total: string; count: string; before: string; expected: number; is_new: number; no_history: number; /** Önceki ve şimdiki pencere, eşit parçalar halinde; ilk split tanesi öncesi */ trend?: number[]; split?: number
+  /** Kaynak koddaki satırın adresi ve ilk deploy'daki şüpheli commit'ler; yalnızca olay paketinde */ code_url?: string; suspects?: { sha: string; author: string; message: string; url: string; at: string; files: string[] }[]
+  /** Tek hata sayılan kalıpların sayısı */ merged?: number
 }
 export interface Deploy { project: string; service: string; env: string; version: string; commit: string; previousVersion: string; previousCommit: string; time: string; source: string; url: string; message: string; files: string[] }
 export interface Resolution { id: string; patternId: string; service: string; template: string; cause: string; fix: string; commit: string; by: string; time: string }
@@ -27,7 +29,7 @@ export class ApiError extends Error {
 /** Bakılan proje; boşsa hepsi. `in` yalnızca açık sayfaya aittir (bildirimden ya da başka projedeki kayıttan gelinmiştir), `project` sayfadan sayfaya taşınır. */
 export const scope = () => { const p = new URLSearchParams(location.search), v = p.get('in') ?? p.get('project') ?? ''; return v === '*' ? '' : v }
 // Bu uçlarda proje isteğin içinde açıkça yazılır; seçili proje sessizce karışmaz
-const OWN = /^\/(auth|me|users|roles|sso|settings|backups|channels|keys|projects|rules|logs\/purge)\b/
+const OWN = /^\/(auth|me|users|roles|sso|scim|settings|backups|channels|keys|projects|rules|heartbeats|uptime|slos|silences|reports|trackers|processing|logs\/purge)\b/
 
 export async function api<T>(path: string, init?: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
   let r: Response

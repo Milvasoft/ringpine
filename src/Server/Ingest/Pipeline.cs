@@ -14,8 +14,9 @@ public sealed class IngestStats
 }
 
 /// <summary>Ayrıştırılmış kayıtları maskeler, kalıba bağlar ve diske yazar. Dönüş, kaydın kalıcı olduğu anlamına gelir.</summary>
-public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings, MetaStore meta, IngestStats stats, Usage usage)
+public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings, MetaStore meta, IngestStats stats, Usage usage, LogServer.Processing.Processor processor)
 {
+    private readonly LogServer.Processing.Processor _processor = processor;
     private readonly DiskQueue _queue = queue, _spans = spans.Queue;
     private readonly Settings _s = settings;
     private readonly MetaStore _meta = meta;
@@ -55,11 +56,19 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
         // Parti veritabanı bloğunu aşmasın diye büyük istekler bölünmez ama satır sınırı uygulanır
         using var buf = new PooledWriter(events.Count * 512);
         var now = DateTime.UtcNow;
+        var run = _processor.Begin(); // kural yoksa null
+        var kept = events.Count;
         foreach (var e in events)
         {
             e.Project = key.Project;
             if (key.Service.Length > 0) e.Service = key.Service;
             Clean(e, now);
+            if (run is not null)
+            {
+                // Kurallar maskelemeden önce çalışır: metinden çıkardıkları alanlar da maskelenir. Bir servise bağlı anahtar kuralla da başka servis adına yazamaz
+                if (!run.Apply(e, Masker, key.Service)) { kept--; continue; }
+            }
+
             Masker.Mask(e);
             var template = PatternExtractor.Apply(e);
             if (!_limiter.Admit(e.Project, e.Service, e.PatternId)) { e.PatternId = PatternLimiter.OtherId; template = "(other: pattern limit reached)"; }
@@ -67,10 +76,12 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
             RowWriter.Write(buf, e, template);
         }
 
-        if (!await _queue.AppendAsync(buf.WrittenMemory, events.Count, batch, ct)) { Interlocked.Add(ref _stats.Repeated, events.Count); return; }
-        Interlocked.Add(ref _stats.Accepted, events.Count);
+        if (kept == 0) { run!.Commit(); return; } // bütün satırları kurallar attı
+        if (!await _queue.AppendAsync(buf.WrittenMemory, kept, batch, ct)) { Interlocked.Add(ref _stats.Repeated, kept); return; }
+        run?.Commit();
+        Interlocked.Add(ref _stats.Accepted, kept);
         Interlocked.Add(ref _stats.AcceptedBytes, buf.WrittenMemory.Length);
-        _usage.Add(key, events.Count, buf.WrittenMemory.Length);
+        _usage.Add(key, kept, buf.WrittenMemory.Length);
     }
 
     /// <summary>İz adımlarını aynı kurallarla (anahtarın yeri, sınırlar, maskeleme) kendi kuyruğuna yazar.</summary>
@@ -80,11 +91,13 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
         if (_spans.Full(0) is { } why) throw new QueueFullException(why);
         using var buf = new PooledWriter(spans.Count * 512);
         var now = DateTime.UtcNow;
+        var run = _processor.Begin();
         foreach (var s in spans)
         {
             s.E.Project = key.Project;
             if (key.Service.Length > 0) s.E.Service = key.Service;
             Clean(s.E, now);
+            run?.Apply(s, Masker);
             Masker.Mask(s.E);
             s.E.Message = Short(s.E.Message);
             if (s.Events.Length > 0) s.Events = Masker.Text(Cut(s.Events));
@@ -92,6 +105,7 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
         }
 
         if (!await _spans.AppendAsync(buf.WrittenMemory, spans.Count, batch, ct)) { Interlocked.Add(ref _stats.Repeated, spans.Count); return; }
+        run?.Commit();
         Interlocked.Add(ref _stats.Spans, spans.Count);
         _usage.Add(key, spans.Count, buf.WrittenMemory.Length);
     }

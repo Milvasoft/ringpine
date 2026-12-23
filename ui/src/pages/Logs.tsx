@@ -5,8 +5,12 @@ import { addFilter, api, qs, quote, scope, setParams, useApi, useLocation, useRa
 import { RangePicker } from '../range'
 import { useCan } from '../me'
 import { Bar, Empty, Err, Icon, Link, Menu, useDismiss } from '../ui'
+import { CompareButton } from './Compare'
 import { LogRows, WithLog } from './LogDrawer'
+import { JumpButton, useLogView, ViewButton } from './LogView'
 import { Saved } from './Saved'
+import { useAi } from '../ai'
+import { AskButton, Words } from './Ask'
 
 interface Page { rows: Log[]; cursor: string | null; partial: boolean; searchedFrom: string }
 const KNOWN = ['level', 'service', 'env', 'host', 'version', 'message', 'exception', 'exception_type', 'trace_id', 'pattern', 'file', 'duration']
@@ -14,7 +18,7 @@ const KNOWN = ['level', 'service', 'env', 'host', 'version', 'message', 'excepti
 export function Logs() {
   const { params } = useLocation()
   const q = params.get('q') ?? '', live = params.get('live') === '1', range = useRange()
-  const [tick, setTick] = useState(0), project = useScope(), can = useCan()
+  const [tick, setTick] = useState(0), project = useScope(), can = useCan(), look = useLogView()
   const [rows, setRows] = useState<Log[]>([]), [page, setPage] = useState<Page | null>(null), [error, setError] = useState<ApiError>(), [busy, setBusy] = useState(false)
   const [skipped, setSkipped] = useState(0), [showFacets, setShowFacets] = useState(false)
   const [sel, setSel] = useState<Log | null>(null)
@@ -53,7 +57,10 @@ export function Logs() {
         {!live && <RangePicker tour="logs-range" />}
         <button className="btn" data-tour="logs-live" aria-pressed={live} onClick={() => setParams({ live: live ? null : '1' })}><Icon n={live ? 'stop' : 'live'} />{live ? t('stopLive') : t('live')}</button>
         {!live && <button className="btn icon" data-tour="logs-refresh" aria-label={t('refresh')} onClick={() => setTick(tick + 1)}><Icon n="refresh" /></button>}
+        <JumpButton /><ViewButton range={range} />
+        {!live && <CompareButton tour="logs-compare" source="logs" range={range} query={q} onFilter={(k, v) => (k === 'project' ? null : () => filter(v ? `${k === 'source_file' ? 'file' : k} = ${quote(v)}` : `not has(${k})`))} />}
         <Saved page="logs" />
+        <AskButton tour="logs-ask" place={{ page: 'logs', from: range.from, to: range.to, query: q }} />
         {can('logs.export') && !live && <Menu className="btn icon" label={t('download')} icon="download" tour="logs-download" hide disabled={!!error || !rows.length} items={[{ label: 'CSV', note: t('csvNote'), href: file('csv'), tour: 'logs-download-csv' }, { label: 'NDJSON', note: t('ndjsonNote'), href: file('ndjson'), tour: 'logs-download-ndjson' }]}><p className="faint savednone">{t('downloadLimit')}</p></Menu>}
         <button className="btn only-s" aria-expanded={showFacets} onClick={() => setShowFacets(!showFacets)}><Icon n="filter" />{t('filters')}</button>
       </div>
@@ -65,7 +72,7 @@ export function Logs() {
           {live && skipped > 0 && <div className="note warn" role="status">{num(skipped)} {t('skipped')}</div>}
           <div className="card logs">
             <Bar on={busy} />
-            <LogRows rows={rows} sel={sel} onPick={setSel} />
+            <LogRows rows={rows} sel={sel} onPick={setSel} cols={look.cols} view={look.view} />
             {!rows.length && !busy && !error && (live ? <Empty title={t('waiting')} /> : fresh ? <Empty title={t('noLogs')} text={t('firstLogsText')}><Link className="btn primary" to="/connect">{t('connectApp')}</Link></Empty> : page && !page.partial && <Empty title={t('noLogs')} text={t('noLogsText')} />)}
             {page?.partial && !live && <div className="note warn row wrap" style={{ margin: 12 }}><span className="grow">{t('partial')} {when(page.searchedFrom)}</span><button className="btn small" disabled={busy} onClick={() => load(undefined, page.searchedFrom)}>{t('keepSearching')}</button></div>}
             {page?.cursor && !live && <div style={{ padding: 12, textAlign: 'center' }}><button className="btn" data-tour="logs-older" disabled={busy} onClick={() => load(page.cursor!)}>{t('more')}</button></div>}
@@ -84,7 +91,7 @@ function SearchBox({ value, range, error }: { value: string; range: { from: stri
   useEffect(follow)
   const close = useCallback(() => setOpen(false), [])
   const ref = useDismiss(open, close)
-  const fields = useApi<{ k: string }[]>('/fields' + qs(range))
+  const fields = useApi<{ k: string }[]>('/fields' + qs(range)), ai = useAi().data?.ready
   useEffect(() => setText(value), [value])
   const pos = input.current?.selectionStart ?? text.length
   const head = text.slice(0, pos)
@@ -101,7 +108,7 @@ function SearchBox({ value, range, error }: { value: string; range: { from: stri
   const pick = (o: string) => { const ins = field ? quote(o) + ' ' : o + ' = '; const start = head.length - word.length - (field && head[head.length - word.length - 1] === '"' ? 1 : 0); const next = text.slice(0, start) + ins + text.slice(pos); setText(next); setOn(-1); setOpen(true); requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(start + ins.length, start + ins.length) }) }
   const submit = () => { setParams({ q: text.trim() || null }); close() }
   return (
-    <div className="search" ref={ref}>
+    <div className={'search' + (ai ? ' withai' : '')} ref={ref}>
       <div className={'box' + (error ? ' bad' : '')}><Icon n="search" />
       <div className="paint" ref={paint} aria-hidden="true"><Painted q={text} /></div>
       <input ref={input} onScroll={follow} data-tour="logs-search" role="combobox" aria-expanded={open && options.length > 0} aria-label={t('search')} aria-invalid={!!error} placeholder={t('searchHint')} spellCheck={false} autoComplete="off" value={text}
@@ -113,6 +120,7 @@ function SearchBox({ value, range, error }: { value: string; range: { from: stri
           else if (e.key === 'ArrowUp' && options.length) { e.preventDefault(); setOn(Math.max(-1, on - 1)) }
         }} /></div>
       {open && options.length > 0 && <div className="pop" role="listbox" aria-label={t('search')}>{options.map((o, i) => <button key={o} role="option" aria-selected={i === on} tabIndex={-1} className={'opt mono' + (i === on ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); pick(o) }}>{o}</button>)}<div className="faint" style={{ padding: '6px 10px', fontSize: 12.5 }}>{t('fieldHelp')}</div></div>}
+      {ai && <Words onOpen={close} />}
       {error && <div className="err" role="alert" style={{ marginTop: 5 }}>{tErr(error)} <span className="mono">{value.slice(Math.max(0, error.position! - 12), error.position!)}▸{value.slice(error.position!, error.position! + 12)}</span></div>}
     </div>
   )

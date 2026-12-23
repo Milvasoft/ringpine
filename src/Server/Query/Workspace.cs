@@ -11,10 +11,10 @@ namespace LogServer.Query;
 /// <param name="Params">Sayfanın adres çubuğundaki süzgeçleri.</param>
 public sealed record SavedSearch(string Id, string Name, string Page, string Params, bool Shared, string Owner, string OwnerName, DateTime Updated);
 
-/// <param name="Kind">lines, bars, number ya da top</param>
+/// <param name="Kind">lines, bars, number, top ya da text</param>
 /// <param name="W">12 sütunda genişlik.</param>
 /// <param name="H">Satır yüksekliği: 1 küçük, 2 orta, 3 büyük.</param>
-public sealed record Widget(string Id, string Title, string Kind, Measure Measure, int W, int H, int Limit = 8, string Unit = "");
+public sealed record Widget(string Id, string Title, string Kind, Measure Measure, int W, int H, int Limit = 8, string Unit = "", string Text = "");
 
 /// <summary>Pano. Herkes görür; içindeki sayılar bakan kişinin okuyabildiği loglardan hesaplanır.</summary>
 public sealed record Dashboard(string Id, string Name, string Description, Widget[] Widgets, string By, DateTime Updated);
@@ -50,12 +50,6 @@ public static class Workspace
         });
         api.MapPut("/{id}", async (HttpContext c, MetaStore m, string id, SearchRequest r, CancellationToken ct) => { await m.Put("search", id, JsonSerializer.Serialize(Build(await Mine(c, m, id, ct), r)), ct); return Results.NoContent(); });
         api.MapDelete("/{id}", async (HttpContext c, MetaStore m, string id, CancellationToken ct) => { await Mine(c, m, id, ct); await m.Put("search", id, "{}", ct, deleted: true); return Results.NoContent(); });
-
-        static SavedSearch Build(SavedSearch old, SearchRequest r)
-        {
-            if (r.Page is not ("logs" or "patterns")) throw new ArgumentException("page_invalid");
-            return old with { Name = AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), Page = r.Page, Params = AccessEndpoints.Text(r.Params, 4000).TrimStart('?'), Shared = r.Shared, Updated = DateTime.UtcNow };
-        }
     }
 
     private static void Dashboards(WebApplication app)
@@ -85,18 +79,27 @@ public static class Workspace
             return Results.Json(new { d.Updated });
         });
         write.MapDelete("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { var d = await One(m, id, ct); await m.Put("dashboard", id, "{}", ct, deleted: true); await log.Add(c, "dashboard.delete", d.Name); return Results.NoContent(); });
+    }
 
-        static Dashboard Build(string id, string by, DashboardRequest r)
+    internal static SavedSearch Build(SavedSearch old, SearchRequest r)
+    {
+        if (r.Page is not ("logs" or "patterns")) throw new ArgumentException("page_invalid");
+        return old with { Name = AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), Page = r.Page, Params = AccessEndpoints.Text(r.Params, 4000).TrimStart('?'), Shared = r.Shared, Updated = DateTime.UtcNow };
+    }
+
+    private static string Lines(string? v, int max) { v = v?.Trim() ?? ""; return v.Length <= max && !v.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t')) ? v : throw new ArgumentException("text_invalid"); }
+    internal static Dashboard Build(string id, string by, DashboardRequest r)
+    {
+        var w = r.Widgets ?? [];
+        if (w.Length > 40) throw new ArgumentException("too_many");
+        return new(id, AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), AccessEndpoints.Text(r.Description, 300), [.. w.Select(x =>
         {
-            var w = r.Widgets ?? [];
-            if (w.Length > 40) throw new ArgumentException("too_many");
-            return new(id, AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), AccessEndpoints.Text(r.Description, 300), [.. w.Select(x =>
-            {
-                if (x.Kind is not ("lines" or "bars" or "number" or "top")) throw new ArgumentException("widget_kind");
-                if (x.Kind == "top" && string.IsNullOrWhiteSpace(x.Measure?.Group)) throw new ArgumentException("widget_group");
-                return new Widget(string.IsNullOrWhiteSpace(x.Id) || x.Id.Length > 40 ? Guid.NewGuid().ToString("N")[..12] : x.Id, AccessEndpoints.Text(x.Title, 120), x.Kind, (x.Measure ?? throw new ArgumentException("measure_source")).Checked(), Math.Clamp(x.W, 2, 12), Math.Clamp(x.H, 1, 3), Math.Clamp(x.Limit, 1, 50), AccessEndpoints.Text(x.Unit, 20));
-            })], by, DateTime.UtcNow);
-        }
+            var id = string.IsNullOrWhiteSpace(x.Id) || x.Id.Length > 40 ? Guid.NewGuid().ToString("N")[..12] : x.Id;
+            if (x.Kind == "text") return new Widget(id, AccessEndpoints.Text(x.Title, 120), x.Kind, new(), Math.Clamp(x.W, 2, 12), Math.Clamp(x.H, 1, 3), 1, "", Lines(x.Text, 4000));
+            if (x.Kind is not ("lines" or "bars" or "number" or "top")) throw new ArgumentException("widget_kind");
+            if (x.Kind == "top" && string.IsNullOrWhiteSpace(x.Measure?.Group)) throw new ArgumentException("widget_group");
+            return new Widget(id, AccessEndpoints.Text(x.Title, 120), x.Kind, (x.Measure ?? throw new ArgumentException("measure_source")).Checked(), Math.Clamp(x.W, 2, 12), Math.Clamp(x.H, 1, 3), Math.Clamp(x.Limit, 1, 50), AccessEndpoints.Text(x.Unit, 20));
+        })], by, DateTime.UtcNow);
     }
 
     private static async Task<IResult> Data(HttpContext c, ClickHouse ch, DataRequest r, CancellationToken ct)

@@ -7,14 +7,17 @@ using static LogServer.Query.LogQueries;
 
 namespace LogServer.Ai;
 
-public sealed record PacketRequest(DateTime? From, DateTime? To, string? Service, string? Env, string? DeployVersion, int? MaxTokens, string? Project = null);
+public sealed record PacketRequest(DateTime? From, DateTime? To, string? Service, string? Env, string? DeployVersion, int? MaxTokens, string? Project = null, bool Code = true);
 
 /// <summary>
 /// Olay paketi: bir hatayı anlamak için gereken en küçük kanıt kümesi. AI kullanmadan, sabit kurallarla üretilir.
 /// Neden iddia etmez; her satır neden seçildiğini söyler ve ham kayda geri dönmek için kimlik taşır.
 /// </summary>
-public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issues issues)
+public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issues issues, LogServer.Sources.Stacks stacks, LogServer.Sources.Commits commits, LogServer.Hosts.HostStore hosts)
 {
+    private readonly LogServer.Hosts.HostStore _hosts = hosts;
+    private readonly LogServer.Sources.Commits _commits = commits;
+    private readonly LogServer.Sources.Stacks _stacks = stacks;
     private readonly LogQueries _all = logs;
     private readonly MetaStore _meta = meta;
     private readonly Issues _issues = issues;
@@ -68,6 +71,8 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issue
         var chain = traceId is null ? [] : await _logs.Trace(traceId, 200, ct);
         var resolutions = await resolutionsTask;
         var similar = Similar(top, [.. resolutions.Where(x => _logs.Sees(x.Value))]);
+        await _stacks.Improve(suspicious, samples, ct, r.Code, (p, v) => _logs.Samples(ulong.Parse(Str(p, "pattern_id")), Str(p, "service"), from, to, 1, ct, Str(p, "project"), v)); // küçültülmüş JavaScript yerleri özgün dosyaya çevrilir
+        if (r.Code) await _commits.Improve(suspicious, samples, windowDeploys, ct);
         // Satır pencerenin ortasında da kesilebilir: son görülmesinden bu yana, kendi hızına göre kaç kez daha gelmeliydi?
         double Missing(JsonElement p)
         {
@@ -78,6 +83,8 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issue
         }
 
         var spreads = await _logs.Spreads(suspicious.Take(10).Select(p => ulong.Parse(Str(p, "pattern_id"))).ToHashSet(), from, to, Parts, ct);
+        // Disk doldu, sonra hatalar başladı: hataların geldiği makineler pencerede olağan dışıysa tek satırla söylenir
+        var machines = await _hosts.Unusual(_logs.Scope, [.. spreads.Values.SelectMany(s => s.Hosts.Select(h => h.Host))], from.AddMinutes(-10), to, ct);
 
         // Hata olmayan ama yeni başlayan veya kesilen satırlar: elle başlatılan iş, duran görev. Neden çoğu kez buradadır.
         var troubled = suspicious.Select(Svc).ToHashSet();
@@ -108,8 +115,14 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issue
         if (windowDeploys.Count == 0) b.Line("(none seen)");
         foreach (var d in windowDeploys)
         {
-            b.Line($"- {T(d.Time)} {(d.Project.Length > 0 ? d.Project + "/" : "")}{d.Service} {d.Env} {d.PreviousVersion} -> {d.Version}{(d.Commit.Length > 0 ? $" commit {Short(d.Commit)}" : "")}{(d.PreviousCommit.Length > 0 && d.Commit.Length > 0 ? $" (range {Short(d.PreviousCommit)}..{Short(d.Commit)})" : "")}{(d.Message.Length > 0 ? $" \"{One(d.Message, 120)}\"" : "")}{(d.Url.Length > 0 ? " " + d.Url : "")}");
+            b.Line($"- {T(d.Time)} {(d.Project.Length > 0 ? d.Project + "/" : "")}{d.Service} {d.Env} {d.PreviousVersion} -> {d.Version}{(d.Commit.Length > 0 ? $" commit {Short(d.Commit)}" : "")}{(d.PreviousCommit.Length > 0 && d.Commit.Length > 0 ? $" (range {Short(d.PreviousCommit)}..{Short(d.Commit)})" : "")}{(d.Message.Length > 0 ? $" \"{One(d.Message, 120)}\"" : "")}{Address(d, r.Code)}");
             if (d.Files.Length > 0) b.Line($"  changed: {string.Join(", ", d.Files.Take(12))}{(d.Files.Length > 12 ? $" (+{d.Files.Length - 12})" : "")}");
+        }
+
+        if (machines.Count > 0)
+        {
+            b.Section("Servers these errors came from, where something was unusual (times show what came first)");
+            foreach (var m in machines.Take(5)) b.Try("- " + LogServer.Hosts.HostText.Line(m));
         }
 
         b.Section("Suspicious patterns: new (never seen before the window) or grown (more than 2x the earlier rate, corrected for traffic)");
@@ -122,7 +135,9 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issue
             var id = Str(p, "pattern_id");
             var head = $"{i + 1}. [{Str(p, "level")}] {Svc(p)}: {One(Str(p, "template"), 220)}\n   {(IsNew(p) ? $"NEW, first seen {T(Time(p, "first_seen"))}{(Str(p, "first_version").Length > 0 ? " in " + Str(p, "first_version") : "")}" : NoHistory(p) ? "NO HISTORY: this service sent its first logs in this window, so nothing can be compared" : $"GREW, expected {Str(p, "expected")}{(Traffic(p) > 1.2 ? $" (service traffic x{F(Traffic(p))})" : "")}")}, count {Str(p, "count")}, pattern_id {id}";
             var code = Code(p);
-            if (code.Length > 0) head += "\n   code: " + code + Suspect(p, windowDeploys);
+            if (code.Length > 0) head += "\n   code: " + code + (Str(p, "code_version") is { Length: > 0 } cv ? $" (in version {cv}, the newest sample has no source map)" : "") + Suspect(p, windowDeploys);
+            if (Str(p, "code_lines") is { Length: > 0 } lines) head += "\n     " + lines.Replace("\n", "\n     ");
+            if (p.TryGetProperty("suspects", out var who)) foreach (var x in who.EnumerateArray().Take(3)) head += $"\n   suspect commit {Short(Str(x, "sha"))} \"{One(Str(x, "message"), 120)}\" changed {string.Join(", ", x.GetProperty("files").EnumerateArray().Take(3).Select(f => f.GetString()))}";
             if (spreads.TryGetValue(SpreadKey(p), out var sp)) head += Where(sp, Num(p, "count"));
             if (i < samples.Length && samples[i].Count > 0) head += Sample(samples[i][0]);
             if (!b.Try(head)) break;
@@ -168,13 +183,16 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issue
         var trends = await _logs.WithTrend(listed, baseFrom, from, to, ct);
         var data = JsonSerializer.SerializeToElement(new
         {
-            from, to, baseFrom, tokens = b.Tokens, deploys = windowDeploys, traceId,
+            from, to, baseFrom, tokens = b.Tokens, hosts = machines.Select(m => new { project = LogServer.Access.Project.Shown(m.Project), m.Host, m.Items }), deploys = windowDeploys, traceId,
             services = services.Take(10), patterns = listed.Select((p, i) => new { pattern = trends[i], isNew = IsNew(p), noHistory = NoHistory(p), spread = spreads.GetValueOrDefault(SpreadKey(p)) is { } sp ? new { parts = sp.Parts, hosts = sp.Hosts.Select(h => new { host = h.Host, count = h.Count }), sp.ServiceHosts, values = sp.Values.Select(v => new { name = v.Name, value = v.Value, percent = v.Percent }) } : null, sample = i < samples.Length && samples[i].Count > 0 ? samples[i][0] : (JsonElement?)null }),
             started = started.Select((p, i) => new { pattern = p, message = startedSamples[i].Count > 0 ? Str(startedSamples[i][0], "message") : "" }), stopped = stopped.Select(x => x.Line),
             similar = similar.Select(s => new { resolution = s.Item1, why = s.Item2 }), quiet = quiet.Take(5),
         }, Json.Relaxed);
         return (b.ToString(), data);
     }
+
+    /// <summary>Deploy'un sayfası depo ya da CI adresidir; paylaşılan pakette yazmaz.</summary>
+    internal static string Address(Deploy d, bool code) => code && d.Url.Length > 0 ? " " + d.Url : "";
 
     /// <summary>Hatanın ilk görüldüğü sürüm penceredeki bir deploy ise ve değişen dosyalar arasında hata satırının dosyası varsa bunu söyler.</summary>
     private static string Suspect(JsonElement p, List<Deploy> deploys)

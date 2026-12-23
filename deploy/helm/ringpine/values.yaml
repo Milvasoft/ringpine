@@ -14,6 +14,7 @@ server:
   queueMaxMb: 16384
   retentionDays: 30       # only the first value; later it is changed under Settings → Retention
   trustProxy: true        # an ingress is in front: take the client's address from X-Forwarded-For
+  ping: false             # true lets uptime checks send pings (safe sysctl net.ipv4.ping_group_range); most clusters need it
   env: {}                 # any other RINGPINE_… setting, e.g. RINGPINE_FLUSH_MS: "500"
   resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { memory: 2Gi } }
   nodeSelector: {}
@@ -24,6 +25,12 @@ service:
   port: 80
   grpcPort: 4317          # OpenTelemetry over gRPC
   gelfPort: 0             # e.g. 12201: GELF over UDP and TCP
+  syslogPort: 0           # e.g. 5514: syslog over UDP and TCP, without a key
+  syslogTlsPort: 0        # e.g. 6514: syslog over TLS
+  forwardPort: 0          # e.g. 24224: Fluentd and Fluent Bit "forward"; set secrets.forwardKey to ask for a shared key
+  forwardTlsPort: 0       # e.g. 24225: the same over TLS
+  listenTlsSecret: ""     # a kubernetes.io/tls secret for the two TLS ports; with ca.crt and listenTlsClients, senders need a certificate
+  listenTlsClients: false
 
 ingress:
   enabled: false
@@ -37,7 +44,9 @@ ingress:
 # name it here. Keys: db-password, secret-key, admin-password, and if used ingest-key, ai-key, backup-s3-key,
 # backup-s3-secret, cold-s3-key, cold-s3-secret.
 existingSecret: ""
-secrets: { adminPassword: "", dbPassword: "", secretKey: "", ingestKey: "", aiKey: "" }
+# forwardKey and syslogKey are sending keys made under Connect: their project and limits then apply to those ports.
+# In your own secret they are forward-key and syslog-key.
+secrets: { adminPassword: "", dbPassword: "", secretKey: "", ingestKey: "", aiKey: "", forwardKey: "", syslogKey: "" }
 
 backup:
   s3: { url: "", region: us-east-1, key: "", secret: "" }   # url: https://s3.example.com/bucket/folder

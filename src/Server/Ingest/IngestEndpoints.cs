@@ -10,7 +10,10 @@ namespace LogServer.Ingest;
 /// </summary>
 public static class IngestEndpoints
 {
-    private enum Format { Otlp, Clef, Metrics, Traces, Elastic, Loki, Gelf }
+    private enum Format { Otlp, Clef, Metrics, Traces, Elastic, Loki, Gelf, Own }
+
+    /// <summary>Kendi yetki başlığı ve cevabı olan girişler (<see cref="Inputs"/>). Weight, gövdenin açılınca kaç kat büyüyebileceğidir.</summary>
+    internal sealed record Own(string? Key, string Batch, int Weight, Func<ReadOnlyMemory<byte>, Room, List<LogEvent>> Parse);
 
     public static void Map(WebApplication app)
     {
@@ -21,6 +24,7 @@ public static class IngestEndpoints
         app.MapPost("/loki/api/v1/push", c => Handle(c, Format.Loki));
         app.MapPost("/gelf", c => Handle(c, Format.Gelf));
         Elastic(app);
+        Inputs.Map(app);
         foreach (var p in new[] { "/ingest", "/ingest/clef", "/api/events/raw", "/api/events/raw/" }.Distinct()) if (!p.EndsWith('/')) app.MapPost(p, c => Handle(c, Format.Clef));
         app.MapPost("/opentelemetry.proto.collector.logs.v1.LogsService/Export", c => Grpc(c, Format.Otlp));
         app.MapPost("/opentelemetry.proto.collector.metrics.v1.MetricsService/Export", c => Grpc(c, Format.Metrics));
@@ -52,7 +56,7 @@ public static class IngestEndpoints
         });
     }
 
-    private static void Cors(HttpContext c)
+    internal static void Cors(HttpContext c)
     {
         c.Response.Headers.AccessControlAllowOrigin = "*";
         c.Response.Headers.AccessControlAllowHeaders = "authorization, content-type, content-encoding, x-api-key, x-batch-id";
@@ -93,7 +97,9 @@ public static class IngestEndpoints
 
     private static bool IsJson(HttpContext c) => c.Request.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true;
 
-    private static async Task<(int, string?)> Process(HttpContext c, Format format, string encoding, bool grpc)
+    internal static Task<(int Status, string? Error)> Process(HttpContext c, Own own) => Process(c, Format.Own, c.Request.Headers.ContentEncoding.ToString(), grpc: false, own);
+
+    private static async Task<(int, string?)> Process(HttpContext c, Format format, string encoding, bool grpc, Own? own = null)
     {
         var sp = c.RequestServices;
         var s = sp.GetRequiredService<Settings>();
@@ -105,19 +111,20 @@ public static class IngestEndpoints
         var who = IngestKey.Open;
         if (!s.OpenIngest)
         {
-            key = Guard.Key(c.Request) ?? (c.Request.Query["apiKey"].ToString() is { Length: > 0 } q ? q : null);
+            key = own?.Key ?? Guard.Key(c.Request) ?? (c.Request.Query["apiKey"].ToString() is { Length: > 0 } q ? q : null);
             if (key is null || meta.Ingest(key) is not { } k) { Interlocked.Increment(ref stats.RejectedAuth); return (401, "missing or invalid ingest key"); }
             who = k;
         }
 
         if (sp.GetRequiredService<Usage>().Refuse(who) is { } full) { Interlocked.Increment(ref stats.RejectedQuota); c.Items["retry"] = full.Retry; return (429, "quota reached: " + full.Why); }
         var length = Math.Max(c.Request.ContentLength ?? 262_144, 4096);
-        var reserve = (encoding.Length > 0 ? length * 6 : length) * 2;
+        var reserve = (encoding.Length > 0 ? length * 6 : length) * 2 * (own?.Weight ?? 1);
         if (!pipe.TryReserve(reserve)) { Interlocked.Increment(ref stats.RejectedBusy); return (429, "server is busy, retry later"); }
         try
         {
+            using var room = new Room(pipe.TryReserve, pipe.Release, reserve);
             using var body = new PooledWriter((int)Math.Min(length, 1 << 20));
-            if (!await Read(c, body, encoding, s.MaxBodyBytes * 4L)) return (413, "request body is too large");
+            if (!await Read(c, body, encoding, s.MaxBodyBytes * 4L, room)) return (413, "request body is too large");
             ReadOnlyMemory<byte> data = body.WrittenMemory;
             PooledWriter? inflated = null;
             try
@@ -130,7 +137,7 @@ public static class IngestEndpoints
                     if (zipped)
                     {
                         inflated = new PooledWriter(data.Length * 4);
-                        if (!await Copy(new GZipStream(new MemoryStream(data.ToArray()), CompressionMode.Decompress), inflated, s.MaxBodyBytes * 4L, c.RequestAborted)) return (413, "request body is too large");
+                        if (!await Copy(new GZipStream(new MemoryStream(data.ToArray()), CompressionMode.Decompress), inflated, s.MaxBodyBytes * 4L, room, c.RequestAborted)) return (413, "request body is too large");
                         data = inflated.WrittenMemory;
                     }
                 }
@@ -150,9 +157,9 @@ public static class IngestEndpoints
                     return (200, null);
                 }
 
-                var events = format == Format.Elastic ? Bulk(c, data.Span) : format == Format.Loki ? IsJson(c) ? LokiParser.ParseJson(data) : LokiParser.ParseProtobuf(data.Span, s.MaxBodyBytes * 4) : format == Format.Gelf ? GelfParser.ParseLines(data.Span)
+                var events = own is not null ? own.Parse(data, room) : format == Format.Elastic ? Bulk(c, data.Span) : format == Format.Loki ? IsJson(c) ? LokiParser.ParseJson(data) : LokiParser.ParseProtobuf(data.Span, s.MaxBodyBytes * 4) : format == Format.Gelf ? GelfParser.ParseLines(data.Span)
                     : format == Format.Clef ? ClefParser.Parse(new ReadOnlySequence<byte>(data)) : IsJson(c) ? OtlpParser.ParseJson(new ReadOnlySequence<byte>(data)) : OtlpParser.ParseProtobuf(data.Span);
-                await pipe.Accept(events, BatchId(c, key), who, c.RequestAborted);
+                await pipe.Accept(events, own?.Batch is { Length: > 0 } batch ? BatchId(batch, key) : BatchId(c, key), who, c.RequestAborted);
                 return (200, null);
             }
             finally { inflated?.Dispose(); }
@@ -168,9 +175,10 @@ public static class IngestEndpoints
     private static List<LogEvent> Bulk(HttpContext c, ReadOnlySpan<byte> body) { var (events, results) = ElasticParser.Parse(body); c.Items["items"] = results; return events; }
 
     /// <summary>İstemcinin parti kimliği. Anahtarla birlikte özetlenir; bir uygulama başkasının partisini engelleyemez.</summary>
-    private static UInt128 BatchId(HttpContext c, string? key) => c.Request.Headers["X-Batch-Id"].ToString() is { Length: > 0 and <= 100 } id ? System.IO.Hashing.XxHash128.HashToUInt128(System.Text.Encoding.UTF8.GetBytes(key + "\n" + id)) : default;
+    private static UInt128 BatchId(HttpContext c, string? key) => c.Request.Headers["X-Batch-Id"].ToString() is { Length: > 0 and <= 100 } id ? BatchId(id, key) : default;
+    private static UInt128 BatchId(string id, string? key) => System.IO.Hashing.XxHash128.HashToUInt128(System.Text.Encoding.UTF8.GetBytes(key + "\n" + id));
 
-    private static Task<bool> Read(HttpContext c, PooledWriter to, string encoding, long max)
+    private static Task<bool> Read(HttpContext c, PooledWriter to, string encoding, long max, Room room)
     {
         Stream src = encoding.ToLowerInvariant() switch
         {
@@ -180,11 +188,11 @@ public static class IngestEndpoints
             "br" => new BrotliStream(c.Request.Body, CompressionMode.Decompress),
             _ => throw new BadPayloadException("unsupported content encoding: use gzip, deflate or br"),
         };
-        return Copy(src, to, max, c.RequestAborted);
+        return Copy(src, to, max, room, c.RequestAborted);
     }
 
     /// <summary>Sıkıştırma bombasına karşı açılmış boyutu sınırlar.</summary>
-    private static async Task<bool> Copy(Stream src, PooledWriter to, long max, CancellationToken ct)
+    private static async Task<bool> Copy(Stream src, PooledWriter to, long max, Room room, CancellationToken ct)
     {
         while (true)
         {
@@ -192,6 +200,7 @@ public static class IngestEndpoints
             if (n == 0) return true;
             to.Advance(n);
             if (to.WrittenMemory.Length > max) return false;
+            room.Bytes(n);
         }
     }
 }

@@ -1,6 +1,6 @@
 name: Publish server image
 
-# A tag server-v0.3.0 publishes ghcr.io/milvasoft/ringpine:0.3.0, :0.3 and :latest, and the Helm chart next to it.
+# A tag server-v0.4.0 publishes ghcr.io/milvasoft/ringpine:0.4.0, :0.4 and :latest, and the Helm chart next to it.
 # The tag must match the version in src/Server/Server.csproj. The client packages have their own tag, see publish.yml.
 
 on:

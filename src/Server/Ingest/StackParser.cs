@@ -6,7 +6,7 @@ namespace LogServer.Ingest;
 public static partial class StackParser
 {
     [GeneratedRegex(@"^\s*at (?<fn>.+?)(?: in (?<file>.+?):line (?<line>\d+))?\s*$", RegexOptions.Multiline)] private static partial Regex DotNet();
-    [GeneratedRegex(@"^\s*at (?:async )?(?:(?<fn>[^\s(]+(?: \[as [^\]]+\])?) \()?(?<file>(?:file://)?[^():\s]*[^()\s]*?):(?<line>\d+):\d+\)?\s*$", RegexOptions.Multiline)] private static partial Regex Node();
+    [GeneratedRegex(@"^\s*at (?:async )?(?:(?<fn>[^\s(]+(?: \[as [^\]]+\])?) \()?(?<file>[^()\s]*?):(?<line>\d+):\d+\)?\s*$", RegexOptions.Multiline)] private static partial Regex Node();
     [GeneratedRegex(@"^\s*at (?<fn>[\w.$<>/@-]+)\((?<file>[\w$-]+\.(?:java|kt|scala|groovy)):(?<line>\d+)\)", RegexOptions.Multiline)] private static partial Regex Java();
     [GeneratedRegex(@"^\s*File ""(?<file>[^""]+)"", line (?<line>\d+), in (?<fn>.+?)\s*$", RegexOptions.Multiline)] private static partial Regex Python();
     [GeneratedRegex(@"^(?<fn>[^\s(][^\n]*?)\([^\n]*\)\r?\n\t(?<file>[^\s:]+\.go):(?<line>\d+)", RegexOptions.Multiline)] private static partial Regex Go();
@@ -24,6 +24,20 @@ public static partial class StackParser
 
     private static readonly string[] FrameworkPaths = ["node_modules", "node:", "internal/", "site-packages", "dist-packages", "/lib/python", "\\lib\\", "<frozen", "/usr/local/go/", "/go/pkg/mod/", "/vendor/", "/gems/", "/rustc/", ".cargo/registry", "/usr/lib/"];
 
+    private const int LongLine = 800;
+
+    /// <summary>Çok uzun ve boş satırları atar: gerçek bir çağrı satırı bu kadar uzun olmaz, desenler ise böyle metinde satır boyunun karesi kadar sürer.</summary>
+    private static string Readable(string text)
+    {
+        var s = text.AsSpan();
+        var bad = false;
+        foreach (var line in s.EnumerateLines()) if (line.Length > LongLine || line.IsWhiteSpace()) { bad = true; break; }
+        if (!bad) return text;
+        var b = new System.Text.StringBuilder(text.Length);
+        foreach (var line in s.EnumerateLines()) if (line.Length <= LongLine && !line.IsWhiteSpace()) b.Append(line).Append('\n');
+        return b.ToString();
+    }
+
     public static void Fill(LogEvent e)
     {
         if (e.Exception.Length == 0) return;
@@ -37,7 +51,7 @@ public static partial class StackParser
         }
 
         if (e.SourceFile.Length > 0 && e.SourceLine > 0) return;
-        var f = Frame(e.Exception);
+        var f = Frame(Readable(e.Exception));
         if (f is null) return;
         e.SourceFile = Clean(f.Value.File);
         e.SourceLine = f.Value.Line;
@@ -76,5 +90,7 @@ public static partial class StackParser
         return app ?? any;
     }
 
+    /// <summary>Satır uygulamanın değil, bir kütüphanenin mi?</summary>
+    internal static bool Foreign(string fn, string file) => Array.Exists(Framework, p => fn.StartsWith(p, StringComparison.Ordinal)) || Array.Exists(FrameworkPaths, p => file.Contains(p, StringComparison.Ordinal));
     private static string Clean(string file) => file.StartsWith("file://", StringComparison.Ordinal) ? file[7..] : file;
 }

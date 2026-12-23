@@ -110,7 +110,7 @@ public static class ClefParser
             var k = r.GetString()!;
             r.Read();
             if (k == "$type") { r.Skip(); continue; }
-            Flatten(e, key + "." + k, ref r);
+            Flatten(e, Fields.Prefix(key) + k, ref r);
         }
     }
 

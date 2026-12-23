@@ -3,13 +3,20 @@ name: ringpine
 services:
   server:
     build: .
-    image: ghcr.io/milvasoft/ringpine:0.3.0
+    image: ghcr.io/milvasoft/ringpine:0.4.0
     restart: unless-stopped
     depends_on:
       database: { condition: service_healthy }
     ports:
       - "${PORT:-8080}:8080"
       - "${GRPC_PORT:-4317}:4317"
+      # Inputs that are off by default. Remove the "#" here and set the port with the same name below.
+      # They ask for no key: open them only inside your network. See docs/operations.md, "Other inputs".
+      # - "5514:5514"         # syslog over TCP      SYSLOG_PORT=5514
+      # - "5514:5514/udp"     # syslog over UDP
+      # - "24224:24224"       # Fluent forward       FORWARD_PORT=24224
+      # - "12201:12201/udp"   # GELF over UDP        GELF_PORT=12201
+      # - "12201:12201"       # GELF over TCP
     environment:
       RINGPINE_CLICKHOUSE_URL: http://database:8123
       RINGPINE_CLICKHOUSE_USER: logs
@@ -18,8 +25,17 @@ services:
       RINGPINE_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       RINGPINE_INGEST_KEY: ${INGEST_KEY:-}
       RINGPINE_AI_KEY: ${AI_KEY:-}
+      RINGPINE_AI_URL: ${AI_URL:-}
       RINGPINE_SECRET_KEY: ${SECRET_KEY:-}
       RINGPINE_TRUST_PROXY: ${TRUST_PROXY:-}
+      RINGPINE_METRICS_TOKEN: ${METRICS_TOKEN:-}
+      RINGPINE_POLICY_OFF: ${POLICY_OFF:-}
+      RINGPINE_STATUS_PAGES: ${STATUS_PAGES:-}
+      RINGPINE_SYSLOG_PORT: ${SYSLOG_PORT:-}
+      RINGPINE_SYSLOG_KEY: ${SYSLOG_KEY:-}
+      RINGPINE_FORWARD_PORT: ${FORWARD_PORT:-}
+      RINGPINE_FORWARD_KEY: ${FORWARD_KEY:-}
+      RINGPINE_GELF_PORT: ${GELF_PORT:-}
       # Backups to an S3 compatible store, e.g. https://s3.example.com/bucket/folder
       RINGPINE_BACKUP_S3_URL: ${BACKUP_S3_URL:-}
       RINGPINE_BACKUP_S3_KEY: ${BACKUP_S3_KEY:-}

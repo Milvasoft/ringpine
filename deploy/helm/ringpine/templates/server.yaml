@@ -15,6 +15,19 @@ spec:
     - { name: gelf-udp, port: {{ .Values.service.gelfPort }}, targetPort: gelf-udp, protocol: UDP }
     - { name: gelf-tcp, port: {{ .Values.service.gelfPort }}, targetPort: gelf-tcp }
     {{- end }}
+    {{- if .Values.service.syslogPort }}
+    - { name: syslog-udp, port: {{ .Values.service.syslogPort }}, targetPort: syslog-udp, protocol: UDP }
+    - { name: syslog-tcp, port: {{ .Values.service.syslogPort }}, targetPort: syslog-tcp }
+    {{- end }}
+    {{- if .Values.service.syslogTlsPort }}
+    - { name: syslog-tls, port: {{ .Values.service.syslogTlsPort }}, targetPort: syslog-tls }
+    {{- end }}
+    {{- if .Values.service.forwardPort }}
+    - { name: forward, port: {{ .Values.service.forwardPort }}, targetPort: forward }
+    {{- end }}
+    {{- if .Values.service.forwardTlsPort }}
+    - { name: forward-tls, port: {{ .Values.service.forwardTlsPort }}, targetPort: forward-tls }
+    {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -52,7 +65,7 @@ spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
-      securityContext: { runAsNonRoot: true, runAsUser: 1654, runAsGroup: 1654, fsGroup: 1654, fsGroupChangePolicy: OnRootMismatch, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, runAsGroup: 1654, fsGroup: 1654, fsGroupChangePolicy: OnRootMismatch, seccompProfile: { type: RuntimeDefault }{{ if .Values.server.ping }}, sysctls: [{ name: net.ipv4.ping_group_range, value: "1654 1654" }]{{ end }} }
       terminationGracePeriodSeconds: 60
       topologySpreadConstraints:
         - maxSkew: 1
@@ -74,6 +87,19 @@ spec:
             - { name: gelf-udp, containerPort: {{ .Values.service.gelfPort }}, protocol: UDP }
             - { name: gelf-tcp, containerPort: {{ .Values.service.gelfPort }} }
             {{- end }}
+            {{- if .Values.service.syslogPort }}
+            - { name: syslog-udp, containerPort: {{ .Values.service.syslogPort }}, protocol: UDP }
+            - { name: syslog-tcp, containerPort: {{ .Values.service.syslogPort }} }
+            {{- end }}
+            {{- if .Values.service.syslogTlsPort }}
+            - { name: syslog-tls, containerPort: {{ .Values.service.syslogTlsPort }} }
+            {{- end }}
+            {{- if .Values.service.forwardPort }}
+            - { name: forward, containerPort: {{ .Values.service.forwardPort }} }
+            {{- end }}
+            {{- if .Values.service.forwardTlsPort }}
+            - { name: forward-tls, containerPort: {{ .Values.service.forwardTlsPort }} }
+            {{- end }}
           env:
             - { name: RINGPINE_CLICKHOUSE_URL, value: {{ include "rp.dburl" . | quote }} }
             - { name: RINGPINE_CLICKHOUSE_USER, value: {{ .Values.database.user | quote }} }
@@ -89,6 +115,23 @@ spec:
             {{- include "rp.env" (dict "root" . "name" "RINGPINE_AI_KEY" "key" "ai-key" "optional" true) | nindent 12 }}
             {{- if .Values.service.gelfPort }}
             - { name: RINGPINE_GELF_PORT, value: {{ int .Values.service.gelfPort | quote }} }
+            {{- end }}
+            {{- if or .Values.service.syslogPort .Values.service.syslogTlsPort }}
+            - { name: RINGPINE_SYSLOG_PORT, value: {{ int .Values.service.syslogPort | quote }} }
+            - { name: RINGPINE_SYSLOG_TLS_PORT, value: {{ int .Values.service.syslogTlsPort | quote }} }
+            {{- include "rp.env" (dict "root" . "name" "RINGPINE_SYSLOG_KEY" "key" "syslog-key" "optional" true) | nindent 12 }}
+            {{- end }}
+            {{- if or .Values.service.forwardPort .Values.service.forwardTlsPort }}
+            - { name: RINGPINE_FORWARD_PORT, value: {{ int .Values.service.forwardPort | quote }} }
+            - { name: RINGPINE_FORWARD_TLS_PORT, value: {{ int .Values.service.forwardTlsPort | quote }} }
+            {{- include "rp.env" (dict "root" . "name" "RINGPINE_FORWARD_KEY" "key" "forward-key" "optional" true) | nindent 12 }}
+            {{- end }}
+            {{- if .Values.service.listenTlsSecret }}
+            - { name: RINGPINE_LISTEN_TLS_CERT, value: /tls/tls.crt }
+            - { name: RINGPINE_LISTEN_TLS_KEY, value: /tls/tls.key }
+            {{- if .Values.service.listenTlsClients }}
+            - { name: RINGPINE_LISTEN_TLS_CLIENT_CA, value: /tls/ca.crt }
+            {{- end }}
             {{- end }}
             {{- if .Values.backup.s3.url }}
             - { name: RINGPINE_BACKUP_S3_URL, value: {{ .Values.backup.s3.url | quote }} }
@@ -106,7 +149,14 @@ spec:
           volumeMounts:
             - { name: queue, mountPath: /data }
             - { name: tmp, mountPath: /tmp }
-      volumes: [{ name: tmp, emptyDir: {} }]
+            {{- if .Values.service.listenTlsSecret }}
+            - { name: tls, mountPath: /tls, readOnly: true }
+            {{- end }}
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        {{- with .Values.service.listenTlsSecret }}
+        - { name: tls, secret: { secretName: {{ . | quote }} } }
+        {{- end }}
       {{- with .Values.server.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

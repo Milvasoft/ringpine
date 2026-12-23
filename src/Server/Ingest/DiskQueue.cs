@@ -180,8 +180,10 @@ public sealed class DiskQueue : IAsyncDisposable
                         added += Header + b.Data.Length;
                     }
 
+                    var began = System.Diagnostics.Stopwatch.GetTimestamp();
                     RandomAccess.Write(file, parts, length);
                     RandomAccess.FlushToDisk(file);
+                    Storage.Timing.Flush.Since(began);
                     length += added;
                     Interlocked.Add(ref _bytes, added);
                     foreach (var b in batch) { rows += b.Rows; Interlocked.Add(ref _rows, b.Rows); if (b.Batch != 0) ids.Add(b.Batch); }

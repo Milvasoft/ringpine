@@ -16,10 +16,10 @@ const label = (ms: number, range: number) => (range > 36 * 3600e3 ? day(iso(ms))
 export interface Series { key: string; name: string; color: string; values: number[]; /** Üstteki toplamda gösterilecek nokta rengi */ dot?: string; end?: string }
 export interface Lane { key: string; kind: 'bars' | 'lines'; series: Series[]; height: number; fmt?: (v: number) => string; head?: ReactNode }
 export interface Mark { at: number; label: string }
-interface Props { times: number[]; step: number; lanes: Lane[]; onRange?: (from: number, to: number) => void; marks?: Mark[]; legend?: ReactNode }
+interface Props { times: number[]; step: number; lanes: Lane[]; onRange?: (from: number, to: number) => void; /** Verilirse sürüklemeden tıklanan dilim aralığı daraltmaz, buraya gelir */ onPick?: (at: number) => void; marks?: Mark[]; legend?: ReactNode }
 
 /** Aynı zaman eksenini paylaşan şeritler. Her şeridin kendi ölçeği vardır; imleç kutusu ve deploy çizgisi hepsini birden keser. */
-export function Lanes({ times, step, lanes, onRange, marks = [], legend }: Props) {
+export function Lanes({ times, step, lanes, onRange, onPick, marks = [], legend }: Props) {
   const [ref, w] = useWidth()
   const [at, setAt] = useState<number | null>(null), [drag, setDrag] = useState<number | null>(null), [table, setTable] = useState(false)
   const heads = lanes.some((l) => l.head), beside = heads && w > 760
@@ -43,7 +43,7 @@ export function Lanes({ times, step, lanes, onRange, marks = [], legend }: Props
           <div className="axis" style={{ marginLeft: L, marginRight: R }} aria-hidden="true">{times.map((x, i) => i % every === 0 && i * bw < iw - 44 && <span key={x} style={{ left: i * bw }}>{label(x, range)}</span>)}</div>
           <div style={{ position: 'absolute', left: L, width: iw, top: 0, bottom: 22, cursor: onRange ? 'crosshair' : undefined, touchAction: 'pan-y' }} role="img" aria-label={lanes.flatMap((l) => l.series.map((s) => s.name)).join(', ')}
             onMouseMove={(e) => setAt(index(e))} onMouseLeave={() => { setAt(null); setDrag(null) }} onMouseDown={(e) => { if (onRange) { e.preventDefault(); setDrag(index(e)) } }}
-            onMouseUp={(e) => { if (drag !== null && onRange) { const i = index(e); onRange(times[Math.min(drag, i)], times[Math.max(drag, i)] + step * 1000); setDrag(null) } }}>
+            onMouseUp={(e) => { if (drag !== null && onRange) { const i = index(e); if (onPick && i === drag) onPick(times[i]); else onRange(times[Math.min(drag, i)], times[Math.max(drag, i)] + step * 1000); setDrag(null) } }}>
             {at !== null && <div className="cursor" style={{ left: (sel ? sel[0] : at) * bw, width: bw * (sel ? sel[1] - sel[0] + 1 : 1), top, bottom: 0 }} />}
             {seen.map((m) => <i key={m.at + m.label} className="mark" style={{ left: m.x, top: top - 6, bottom: 0 }} />)}
             {flags.map((m) => <span key={m.at + m.label} className="flag" style={{ left: m.fx, top: 0 }}>{m.label}</span>)}

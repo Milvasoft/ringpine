@@ -103,6 +103,35 @@ public static class Schema
             TTL toDateTime(ts) + INTERVAL {Math.Min(s.RetentionDays, 14)} DAY DELETE
             {Engine}, ttl_only_drop_parts = 1
             """;
+        // Servis haritasının özeti: dakikada kim kimi kaç kez çağırdı. Aynı dakika yeniden yazılabilir, son yazılış (made) geçerlidir. Yalnızca ilk parçada durur
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.call_minutes (
+              minute DateTime('UTC') CODEC(Delta(4), ZSTD(1)), project LowCardinality(String), env LowCardinality(String), service LowCardinality(String),
+              dir LowCardinality(String), kind LowCardinality(String), peer String CODEC(ZSTD(1)), peer_project LowCardinality(String), system LowCardinality(String),
+              count UInt64 CODEC(ZSTD(1)), errors UInt64 CODEC(ZSTD(1)), q AggregateFunction(quantilesTDigest(0.5, 0.95, 0.99), Float64), made DateTime64(9, 'UTC') CODEC(ZSTD(1))
+            ) ENGINE = MergeTree PARTITION BY toDate(minute) ORDER BY (minute, service, env, project)
+            TTL minute + INTERVAL {Math.Max(s.RetentionDays, 90)} DAY DELETE
+            {Engine}, ttl_only_drop_parts = 1
+            """;
+        // Sunucu ve kapsayıcı ölçümleri: ham metriklerin dakikalık özeti kısa, on dakikalık özeti uzun saklanır; host_now her ölçümün son değeridir
+        foreach (var (table, partition, order, days) in new[] { ("host_minutes", "toDate(minute)", "toStartOfHour(minute), project, host, container, metric, item, part, minute, service", s.HostMinuteDays), ("host_tens", "toYYYYMM(minute)", "project, host, container, metric, item, part, minute, service", s.HostDays) })
+            yield return $"""
+                CREATE TABLE IF NOT EXISTS {db}.{table} (
+                  project LowCardinality(String), service LowCardinality(String), host LowCardinality(String), container LowCardinality(String), metric LowCardinality(String), item LowCardinality(String), part LowCardinality(String),
+                  minute DateTime('UTC') CODEC(Delta(4), ZSTD(1)), n SimpleAggregateFunction(sum, UInt64) CODEC(ZSTD(1)), total SimpleAggregateFunction(sum, Float64) CODEC(ZSTD(1)), peak SimpleAggregateFunction(max, Float64) CODEC(ZSTD(1)), latest AggregateFunction(argMax, Float64, DateTime64(3, 'UTC')),
+                  at SimpleAggregateFunction(max, DateTime64(3, 'UTC')) CODEC(ZSTD(1))
+                ) ENGINE = AggregatingMergeTree PARTITION BY {partition} ORDER BY ({order})
+                TTL minute + INTERVAL {days} DAY DELETE
+                {Engine}, ttl_only_drop_parts = 1
+                """;
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.host_now (
+              project LowCardinality(String), service LowCardinality(String), host LowCardinality(String), container LowCardinality(String), metric LowCardinality(String), item LowCardinality(String), part LowCardinality(String),
+              seen SimpleAggregateFunction(max, DateTime64(3, 'UTC')), latest AggregateFunction(argMax, Float64, DateTime64(3, 'UTC')), info AggregateFunction(argMax, String, DateTime64(3, 'UTC'))
+            ) ENGINE = AggregatingMergeTree ORDER BY (project, host, container, metric, item, part, service)
+            TTL toDateTime(seen) + INTERVAL 30 DAY DELETE
+            {Engine}
+            """;
         // Deploy, çözüm, anahtar, ayar: az sayıda kayıt, son yazılan geçerli
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.meta (
@@ -116,6 +145,44 @@ public static class Schema
             ) ENGINE = SummingMergeTree ORDER BY (day, key, project)
             TTL day + INTERVAL 400 DAY DELETE
             """;
+        // İşleme kuralı başına günlük sayılar: kaç satıra uydu, kaçını attı, kaçında başarısız oldu
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.processing (
+              day Date, rule String, matched UInt64, dropped UInt64, failed UInt64
+            ) ENGINE = SummingMergeTree ORDER BY (day, rule)
+            TTL day + INTERVAL 400 DAY DELETE
+            {Engine}
+            """;
+        // Yüklenen source map'ler: sıkıştırılmış, base64, 1 MB'lık parçalar. Eskiyenleri SourcesJanitor siler, çünkü süre son kullanıma bakar
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.source_maps (
+              project LowCardinality(String), service LowCardinality(String), version String, file String, part UInt32,
+              parts UInt32, size UInt64, stored UInt64, data String CODEC(ZSTD(1)), created DateTime64(3, 'UTC')
+            ) ENGINE = ReplacingMergeTree(created) ORDER BY (project, service, version, file, part)
+            """;
+        // Bir hatanın geçmişi: yorumlar, durum değişiklikleri, birleştirmeler
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.issue_events (
+              project LowCardinality(String), service LowCardinality(String), pattern String, id String, at DateTime64(3, 'UTC'), kind LowCardinality(String),
+              actor String, actor_name String, text String, deleted UInt8, updated DateTime64(6, 'UTC') DEFAULT now64(6)
+            ) ENGINE = ReplacingMergeTree(updated) ORDER BY (project, service, pattern, id)
+            TTL toDateTime(at) + INTERVAL {s.PatternRetentionDays} DAY DELETE
+            """;
+        // Webhook'la gelen commit'ler; seq geliş sırasıdır
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.commits (
+              hook LowCardinality(String), branch LowCardinality(String), sha String, author String, message String, url String, at DateTime64(3, 'UTC'), seq UInt64, files Array(String)
+            ) ENGINE = ReplacingMergeTree(seq) ORDER BY (hook, branch, sha)
+            TTL toDateTime(intDiv(seq, 1000000)) + INTERVAL 180 DAY DELETE
+            """;
+        // Süreli paylaşım bağlantıları: o anki görüntü ve anahtarın özeti
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.shares (
+              id String, hash String, kind LowCardinality(String), title String, project LowCardinality(String), service LowCardinality(String), actor String, actor_name String,
+              created DateTime64(3, 'UTC'), expires DateTime64(3, 'UTC'), revoked UInt8, data String CODEC(ZSTD(3)), updated DateTime64(6, 'UTC') DEFAULT now64(6)
+            ) ENGINE = ReplacingMergeTree(updated) ORDER BY id
+            TTL toDateTime(expires) DELETE
+            """;
         // Kim, ne zaman, neyi değiştirdi
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.activity (
@@ -128,6 +195,34 @@ public static class Schema
               id String, ts DateTime64(3, 'UTC') DEFAULT now64(3), rule String, kind LowCardinality(String), status LowCardinality(String), data String, project LowCardinality(String), service LowCardinality(String)
             ) ENGINE = ReplacingMergeTree ORDER BY (ts, id)
             TTL toDateTime(ts) + INTERVAL 90 DAY DELETE
+            """;
+        // Yoklama sonuçları ve işlerin haberleri. İşlerinki uzun saklanır: yılda bir çalışan işin son haberi de bulunmalıdır
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.checks (
+              ts DateTime64(3, 'UTC') CODEC(Delta(8), ZSTD(1)), monitor String, kind LowCardinality(String), status LowCardinality(String), ms Float64, code Int32, detail String CODEC(ZSTD(1)), cert DateTime('UTC'), project LowCardinality(String), service LowCardinality(String)
+            ) ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (monitor, ts)
+            TTL toDateTime(ts) + toIntervalDay(if(kind = 'heartbeat', 400, {s.MonitorRetentionDays})) DELETE
+            """;
+        // Hedeflerin dakikalık sayımları; aynı dakika geç gelen loglarla yeniden yazılabilir
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.slo_minutes (
+              slo String, minute DateTime('UTC'), good UInt64, total UInt64, updated DateTime64(3, 'UTC') DEFAULT now64(3)
+            ) ENGINE = ReplacingMergeTree(updated) PARTITION BY toYYYYMM(minute) ORDER BY (slo, minute)
+            TTL minute + INTERVAL 40 DAY DELETE
+            """;
+        // AI istekleri: günlük sınır ve kullanım buradan sayılır. requests: soru, calls: modele giden çağrı
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.ai_calls (
+              ts DateTime64(3, 'UTC') DEFAULT now64(3), id String, user String, user_name String, kind LowCardinality(String), model LowCardinality(String), requests UInt32, calls UInt32, input UInt64, output UInt64
+            ) ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY ts
+            TTL toDateTime(ts) + INTERVAL 400 DAY DELETE
+            """;
+        // Kişinin AI konuşmaları; silinenin metni boş yazılır
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.ai_chats (
+              user String, id String, title String, body String CODEC(ZSTD(3)), deleted UInt8 DEFAULT 0, updated DateTime64(6, 'UTC') DEFAULT now64(6)
+            ) ENGINE = ReplacingMergeTree(updated) ORDER BY (user, id)
+            TTL toDateTime(updated) + INTERVAL 90 DAY DELETE
             """;
     }
 
@@ -153,6 +248,7 @@ public static class Schema
             SELECT project, env, service, toString(l.version) AS version, min(toDateTime64(ts, 3, 'UTC')) AS first_seen, max(toDateTime64(ts, 3, 'UTC')) AS last_seen, max(toString(l.commit)) AS commit, count() AS total
             FROM {db}.logs AS l WHERE l.version != '' GROUP BY project, env, service, version
             """),
+        .. Hosts.HostSql.Views(db),
     ];
 
     /// <summary>0.3'ten önce kurulmuş tablolara proje sütunu eklenir. Toplayan tablolarda sıralama anahtarına da girmelidir, yoksa iki projenin aynı kalıbı birleşir.</summary>
@@ -232,6 +328,11 @@ public static class Schema
             foreach (var (table, query) in Views(s.Database))
             {
                 if (!views.TryGetValue(table + "_mv", out var old)) await ch.Run(h, $"CREATE MATERIALIZED VIEW IF NOT EXISTS {s.Database}.{table}_mv TO {s.Database}.{table} AS\n{query}", ct);
+                else if (table is "host_minutes" or "host_tens" or "host_now" && !old.Contains(table == "host_now" ? "least(ts" : "max(ts) AS at", StringComparison.Ordinal))
+                {
+                    if (table != "host_now") await ch.Run(h, $"ALTER TABLE {s.Database}.{table} ADD COLUMN IF NOT EXISTS at SimpleAggregateFunction(max, DateTime64(3, 'UTC')) CODEC(ZSTD(1))", ct);
+                    await ch.Run(h, $"ALTER TABLE {s.Database}.{table}_mv MODIFY QUERY\n{query}", ct);
+                }
                 else if (!old.TrimStart().StartsWith("SELECT project,", StringComparison.Ordinal)) await ch.Run(h, $"ALTER TABLE {s.Database}.{table}_mv MODIFY QUERY\n{query}", ct);
             }
         }));
@@ -256,7 +357,7 @@ public static class Schema
     private static async Task ApplyRetention(ClickHouse ch, DbHost h, Settings s, Retention r, bool cold, CancellationToken ct)
     {
         var derived = Math.Max(r.Longest, 90);
-        foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", r.Longest), ("metrics", "toDateTime(ts)", r.MetricDays), ("spans", "toDateTime(ts)", r.TraceDays), ("pattern_minutes", "minute", derived), ("durations", "minute", derived), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
+        foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", r.Longest), ("metrics", "toDateTime(ts)", r.MetricDays), ("spans", "toDateTime(ts)", r.TraceDays), ("pattern_minutes", "minute", derived), ("durations", "minute", derived), ("call_minutes", "minute", derived), ("host_minutes", "minute", s.HostMinuteDays), ("host_tens", "minute", s.HostDays), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
         {
             var def = (await ch.Read(h, "SELECT create_table_query AS q FROM system.tables WHERE database = {db:String} AND name = {t:String}", new Dictionary<string, object> { ["db"] = s.Database, ["t"] = table }, 20, ct))[0].GetProperty("q").GetString()!;
             var move = cold && r.ColdDays > 0 && r.ColdDays < days && Janitor.Daily.Contains(table);

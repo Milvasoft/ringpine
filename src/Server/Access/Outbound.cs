@@ -20,7 +20,7 @@ public static class Outbound
         return all.Length > 0 ? all : throw new HttpRequestException("address_not_allowed");
     }
 
-    private static async ValueTask<Stream> Connect(SocketsHttpConnectionContext x, CancellationToken ct)
+    internal static async ValueTask<Stream> Connect(SocketsHttpConnectionContext x, CancellationToken ct)
     {
         var ips = await Resolve(x.DnsEndPoint.Host, ct);
         var s = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };

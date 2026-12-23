@@ -7,7 +7,7 @@ const tags = new Set([...code.matchAll(/(?:data-tour=|'data-tour': |\btour=|\bto
 for (const m of code.matchAll(/to: '[^']+', k: '([a-z]+)'/g)) if (code.includes('data-tour={`nav-${n.k}`}')) tags.add('nav-' + m[1])
 for (const m of code.matchAll(/id: '([a-z-]+)', k: '[^']+', perm:/g)) if (code.includes('data-tour={`settings-${p.id}`}')) tags.add('settings-' + m[1])
 // Kodda sabit bir listeden üretilen adlar
-for (const [part, list] of [['patterns-state-', code.match(/const STATES = \[([^\]]+)\]/)?.[1].match(/[a-z]+/g) ?? []]]) if (code.includes('`' + part + '${')) for (const x of list) tags.add(part + x)
+for (const [part, list] of [['patterns-state-', code.match(/const STATES = \[([^\]]+)\]/)?.[1].match(/[a-z]+/g) ?? []], ...['monitor-tab-', 'monitor-new-'].map((p) => [p, code.match(/const TABS: Tab\[\] = \[('heartbeats'[^\]]+)\]/)?.[1].match(/[a-z]+/g) ?? []])])if (code.includes('`' + part + '${')) for (const x of list) tags.add(part + x)
 if (code.includes('`${page}-saved`')) for (const m of code.matchAll(/<Saved\w* page="([a-z]+)"/g)) tags.add(m[1] + '-saved')
 const names = new Set(places.map((p) => p.tour)), bad = []
 for (const p of places) { if (!tags.has(p.tour)) bad.push(`tag not in code: ${p.tour}`); for (const o of p.open ?? []) if (!names.has(o)) bad.push(`${p.tour}: open step ${o} is not in the map`) }

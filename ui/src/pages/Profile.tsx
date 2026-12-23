@@ -5,6 +5,7 @@ import { setParams, useLocation } from '../lib'
 import { roleName, send, useAct, useMe } from '../me'
 import { Code, Confirm, Drawer, Err, Field, Head, Icon, Switch, useToast } from '../ui'
 import { Pass } from './Login'
+import { Passkeys } from './Passkeys'
 import { Sessions } from './Sessions'
 
 export function Profile() {
@@ -27,6 +28,7 @@ export function Profile() {
         <div className="card"><header><h2>{t('signingIn')}</h2></header>
           <div className="item row"><div className="grow"><b>{t('password')}</b><p className="soft">{me.fixedPassword ? t('passwordEnv') : me.hasPassword ? t('passwordSet') : t('passwordNone')}</p></div>{me.hasPassword && !me.fixedPassword && <button className="btn small" data-tour="profile-password" aria-haspopup="dialog" onClick={() => setOpen('password')}>{t('change')}</button>}</div>
           {own && <div className="item row"><div className="grow"><b>{t('twoStep')}</b> {me.twoStep && <span className="tag">{t('on')}</span>}<p className="soft">{me.twoStep ? tf('recoveryLeft', { n: me.recoveryLeft }) : t('twoStepText')}</p></div><button className="btn small" data-tour="profile-two-step" aria-haspopup="dialog" onClick={() => setOpen(me.twoStep ? 'off' : 'on')}>{t(me.twoStep ? 'turnOff' : 'turnOn')}</button></div>}
+          {own && <Passkeys onChange={reload} />}
           {sso.map((p) => { const linked = me.links.includes(p.id); return <div key={p.id} className="item row"><div className="grow"><b>{p.name}</b><p className="soft">{t(linked ? 'linked' : 'notLinked')}</p></div>{linked ? own && <button className="btn small" onClick={() => setUnlink(p)}>{t('unlink')}</button> : <a className="btn small" data-tour="profile-link" href={`/api/auth/sso/${p.id}?link=1&to=/profile`}>{t('link')}</a>}</div> })}</div>
         <div className="card"><header><h2>{t('bell')}</h2></header><div className="body stack" style={{ gap: 4 }}>
           <Switch label={t('showAlerts')} tour="profile-show-alerts" on={!me.hide.includes('alert')} onChange={(on) => save({ hide: on ? me.hide.filter((x) => x !== 'alert') : [...me.hide, 'alert'] })} />
@@ -44,20 +46,20 @@ export function Profile() {
 
 function ChangePassword({ onClose }: { onClose: () => void }) {
   const [now, setNow] = useState(''), [a, setA] = useState(''), [b, setB] = useState(''), [done, setDone] = useState(false), act = useAct(), toast = useToast()
-  const short = a.length > 0 && a.length < 10, differs = b.length > 0 && a !== b
+  const { minPassword: min } = useMe(), short = a.length > 0 && a.length < min, differs = b.length > 0 && a !== b
   const save = async (close: () => void) => { if (await act.run(() => send('POST', '/me/password', { current: now, password: a }))) { setDone(true); toast(t('passwordChanged')); close() } }
   return (
-    <Drawer title={t('changePassword')} dirty={!done && !!(now || a)} onClose={onClose} footer={(close) => <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="password-save" disabled={act.busy || !now || a.length < 10 || a !== b} onClick={() => save(close)}>{t('save')}</button></>}>
+    <Drawer title={t('changePassword')} dirty={!done && !!(now || a)} onClose={onClose} footer={(close) => <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="password-save" disabled={act.busy || !now || a.length < min || a !== b} onClick={() => save(close)}>{t('save')}</button></>}>
       {act.err && <Err e={act.err} />}<p className="soft">{t('changePasswordText')}</p>
       <Field label={t('passwordNow')}>{(id) => <Pass id={id} value={now} set={setNow} auto />}</Field>
-      <Field label={t('passwordNew')} tip={t('passwordShort')} error={short ? t('passwordShort') : undefined}>{(id) => <Pass id={id} value={a} set={setA} fresh />}</Field>
+      <Field label={t('passwordNew')} tip={tf('adminPasswordShort', { n: min })} error={short ? tf('adminPasswordShort', { n: min }) : undefined}>{(id) => <Pass id={id} value={a} set={setA} fresh />}</Field>
       <Field label={t('passwordAgain')} error={differs ? t('passwordDiffers') : undefined}>{(id) => <Pass id={id} value={b} set={setB} fresh />}</Field>
     </Drawer>
   )
 }
 
 /** Üç adım: parola, uygulamaya ekleme ve ilk kod, kurtarma kodları. */
-function TwoStep({ onClose }: { onClose: () => void }) {
+export function TwoStep({ onClose }: { onClose: () => void }) {
   const [pw, setPw] = useState(''), [key, setKey] = useState<{ secret: string; uri: string }>(), [code, setCode] = useState(''), [codes, setCodes] = useState<string[]>(), act = useAct()
   const start = () => act.run(async () => setKey(await send<{ secret: string; uri: string }>('POST', '/me/two-step', { password: pw })))
   const confirm = () => act.run(async () => setCodes((await send<{ codes: string[] }>('POST', '/me/two-step/confirm', { code })).codes))

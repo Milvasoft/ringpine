@@ -10,9 +10,10 @@ export const later = (ms: number) => new Date(Date.now() + ms).toISOString()
 
 /** Kalıbın takip durumu: kimde, çözüldü mü, geri mi geldi. */
 export function IssueTags({ p }: { p: Pattern }) {
-  const i = p.issue
-  if (!i) return null
+  const i = p.issue, merged = p.merged ? <span className="tag">{tf('srcMergedN', { n: p.merged })}</span> : null
+  if (!i) return merged
   return <>
+    {merged}
     {i.regressed && i.status === 'open' && <span className="tag new" title={when(i.regressed)}>{t('cameBack')}</span>}
     {i.status === 'resolved' && <span className="tag" title={`${i.by}, ${when(i.changed)}`}>{t(i.next ? 'resolvedNext' : 'resolved')}</span>}
     {i.status === 'ignored' && <span className="tag" title={`${i.by}, ${when(i.changed)}`}>{i.until ? tf('ignoredUntil', { t: when(i.until) }) : t('ignored')}</span>}

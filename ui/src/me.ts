@@ -4,11 +4,11 @@ import { api, type ApiError } from './lib'
 
 export interface Me {
   id: string; userName: string; name: string; email: string; roles: { id: string; name: string }[]; permissions: string[]
-  mustChange: boolean; hasPassword: boolean; fixedPassword: boolean; twoStep: boolean; recoveryLeft: number; hide: string[]; links: string[]
+  mustChange: boolean; hasPassword: boolean; fixedPassword: boolean; twoStep: boolean; recoveryLeft: number; passkeys: number; secondStepMissing: boolean; hide: string[]; links: string[]
 }
-export interface AuthState { brand: string; ready: boolean; setup: boolean; signedIn: boolean; passwordLogin: boolean; sso: { id: string; name: string }[]; user: Me | null }
+export interface AuthState { brand: string; ready: boolean; setup: boolean; signedIn: boolean; passwordLogin: boolean; passkeys: boolean; minPassword: number; sso: { id: string; name: string }[]; user: Me | null }
 
-export const MeCtx = createContext<{ me: Me; sso: AuthState['sso']; reload: () => void }>(null!)
+export const MeCtx = createContext<{ me: Me; sso: AuthState['sso']; minPassword: number; reload: () => void }>(null!)
 export const useMe = () => useContext(MeCtx)
 export const useCan = () => { const p = useMe().me.permissions; return (x: string) => p.includes(x) }
 

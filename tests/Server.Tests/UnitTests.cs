@@ -98,6 +98,27 @@ public class StackTests
         StackParser.Fill(e);
         Assert.Equal((type, file, (uint)line, fn), (e.ExceptionType, e.SourceFile, e.SourceLine, e.SourceFunction));
     }
+
+    [Theory]
+    [InlineData("    at ", "a", " (", "b")]
+    [InlineData(".rb:", "\n", "a.rb:", " ")]
+    [InlineData(".go:\na", "()", "x", "(")]
+    [InlineData("X:line \n    at ", " ", "x\u0001", " ")]
+    public void A_hostile_stack_does_not_hold_up_the_intake(string start, string a, string middle, string b)
+    {
+        var e = new LogEvent { Exception = start + string.Concat(Enumerable.Repeat(a, 30_000)) + middle + string.Concat(Enumerable.Repeat(b, 30_000)) };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        StackParser.Fill(e);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"{watch.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
+    public void A_long_line_does_not_hide_the_real_frame()
+    {
+        var e = new LogEvent { Exception = "TypeError: " + new string('x', 5000) + "\n\n    at total (src/cart.ts:5:3)\n    at main (src/app.ts:9:1)" };
+        StackParser.Fill(e);
+        Assert.Equal(("src/cart.ts", 5u, "total"), (e.SourceFile, e.SourceLine, e.SourceFunction));
+    }
 }
 
 public class MaskerTests

@@ -18,7 +18,7 @@ public static class AccessEndpoints
     public sealed record SsoRequest(string? Kind, string? Name, bool Enabled, string? Authority, string? ClientId, string? Secret, string? Scopes, string? GroupsClaim, bool AutoCreate, string? DefaultRole, string[]? Domains, GroupRole[]? Map, string? BaseDn, string? UserFilter, string? Metadata = null);
 
     /// <summary>Aynı adres ve kullanıcı adı için 5, aynı adresten toplam 40 yanlış deneme; sonra 5 dakika beklenir. Ofisteki tek kişi herkesi kilitlemez.</summary>
-    private const int MaxFailures = 5, MaxFromAddress = 40;
+    internal const int MaxFailures = 5, MaxFromAddress = 40;
     private static readonly ConcurrentDictionary<string, (int Count, DateTime Until)> Failures = new();
     /// <summary>Uygulamaya yeni eklenen ama henüz kodla doğrulanmamış iki adım anahtarları.</summary>
     private static readonly ConcurrentDictionary<string, (string Secret, DateTime Until)> Pending = new();
@@ -46,18 +46,18 @@ public static class AccessEndpoints
 
     // ---- giriş
 
-    private static CookieOptions Cookie(HttpContext c) => new() { HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = c.Request.IsHttps, Path = "/", MaxAge = TimeSpan.FromDays(14) };
+    private static CookieOptions Cookie(HttpContext c, MetaStore m) => new() { HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = c.Request.IsHttps, Path = "/", MaxAge = m.SessionLife };
 
-    private static bool Locked(string key, int max = MaxFailures) => Failures.TryGetValue(key, out var f) && f.Count >= max && f.Until > DateTime.UtcNow;
-    private static void Fail(string key)
+    internal static bool Locked(string key, int max = MaxFailures) => Failures.TryGetValue(key, out var f) && f.Count >= max && f.Until > DateTime.UtcNow;
+    internal static void Fail(string key)
     {
         if (Failures.Count > 20_000) foreach (var (k, v) in Failures) if (v.Until < DateTime.UtcNow) Failures.TryRemove(k, out _);
         Failures.AddOrUpdate(key, (1, DateTime.UtcNow.AddMinutes(5)), (_, x) => (x.Until < DateTime.UtcNow ? 1 : x.Count + 1, DateTime.UtcNow.AddMinutes(5)));
     }
 
-    private static void Session(HttpContext c, MetaStore m, User u, string how) => c.Response.Cookies.Append(Guard.Cookie, m.NewSession(u, Activity.Ip(c), c.Request.Headers.UserAgent.ToString(), how), Cookie(c));
+    private static void Session(HttpContext c, MetaStore m, User u, string how) => c.Response.Cookies.Append(Guard.Cookie, m.NewSession(u, Activity.Ip(c), c.Request.Headers.UserAgent.ToString(), how), Cookie(c, m));
 
-    private static void SignIn(HttpContext c, MetaStore m, User u, Activity log, string how)
+    internal static void SignIn(HttpContext c, MetaStore m, User u, Activity log, string how)
     {
         Session(c, m, u, how);
         _ = log.Add(u.Id, u.Name, Activity.Ip(c), "auth.login", u.UserName, how, true);
@@ -72,15 +72,16 @@ public static class AccessEndpoints
             return Results.Json(new
             {
                 brand = Settings.Brand, ready = m.Ready, setup = m.Ready && !m.HasUsers, signedIn = u is not null, passwordLogin = m.General.PasswordLogin || m.Sso.Any(p => p is { Enabled: true, Kind: "ldap" }),
+                passkeys = m.Users.Any(x => x is { Active: true, Passkeys.Length: > 0 } && (m.General.PasswordLogin || x.Id == MetaStore.FirstUser)), minPassword = m.Security.MinPassword,
                 sso = m.Sso.Where(p => p is { Enabled: true, Kind: "oidc" or "saml" }).Select(p => new { p.Id, p.Name }),
-                user = u is null ? null : new { u.Id, u.UserName, u.Name, u.Email, roles = m.Roles.Where(r => u.Roles.Contains(r.Id)).Select(r => new { r.Id, r.Name }), permissions = m.ActorOf(u).Permissions, u.MustChange, hasPassword = u.Password.Length > 0, fixedPassword = u.Id == MetaStore.FirstUser && m.FixedPassword, twoStep = u.Totp.Length > 0, recoveryLeft = u.Recovery?.Length ?? 0, hide = u.Hide ?? [], links = u.Links.Select(l => l.Split('|')[0]) },
+                user = u is null ? null : new { u.Id, u.UserName, u.Name, u.Email, roles = m.Roles.Where(r => u.Roles.Contains(r.Id)).Select(r => new { r.Id, r.Name }), permissions = m.ActorOf(u).Permissions, u.MustChange, hasPassword = u.Password.Length > 0, fixedPassword = u.Id == MetaStore.FirstUser && m.FixedPassword, passkeys = u.Passkeys?.Length ?? 0, secondStepMissing = m.MissesSecondStep(u), twoStep = u.Totp.Length > 0, recoveryLeft = u.Recovery?.Length ?? 0, hide = u.Hide ?? [], links = u.Links.Select(l => l.Split('|')[0]) },
             });
         });
         app.MapPost("/api/auth/setup", async (HttpContext c, MetaStore m, Activity log, SetupRequest r, CancellationToken ct) =>
         {
             await m.Refresh(ct); // başka bir sunucu hesabı az önce açmış olabilir
             if (m.HasUsers) return Results.StatusCode(409);
-            var u = new User(MetaStore.FirstUser, UserName(r.UserName ?? "admin"), Text(r.Name, 80) is { Length: > 0 } n ? n : "Admin", "", ["admin"], MetaStore.HashPassword(Password(r.Password)), true, Schema.NewSecret()[..16], DateTime.UtcNow, []);
+            var u = new User(MetaStore.FirstUser, UserName(r.UserName ?? "admin"), Text(r.Name, 80) is { Length: > 0 } n ? n : "Admin", "", ["admin"], MetaStore.HashPassword(Password(m, r.Password)), true, Schema.NewSecret()[..16], DateTime.UtcNow, []);
             await m.Save("user", u.Id, u, ct);
             SignIn(c, m, u, log, "setup");
             return Results.NoContent();
@@ -109,11 +110,15 @@ public static class AccessEndpoints
                 if (!Totp.Check(u.Id, prot.Reveal(u.Totp), code, DateTimeOffset.UtcNow))
                 {
                     var h = Totp.Hash(code);
-                    if (u.Recovery?.Contains(h) != true) { Fail(who); Fail(ip); _ = log.Add(u.Id, u.Name, ip, "auth.failed", name, "code", false); return Results.Json(new { error = "bad_code" }, statusCode: 401); }
-                    await m.Save("user", u.Id, u = u with { Recovery = [.. u.Recovery.Where(x => x != h)] }, ct);
+                    // Kod güncel kayıtta aranır: başka sunucuda kullanılmış kod ikinci kez geçmez
+                    var used = false;
+                    if (u.Recovery?.Contains(h) == true) try { u = await m.Change(u, x => x.Recovery?.Contains(h) == true ? x with { Recovery = [.. x.Recovery.Where(y => y != h)] } : throw new KeyNotFoundException(), ct); used = true; } catch (KeyNotFoundException) { }
+                    if (!used) { Fail(who); Fail(ip); _ = log.Add(u.Id, u.Name, ip, "auth.failed", name, "code", false); return Results.Json(new { error = "bad_code" }, statusCode: 401); }
                     how = "recovery code";
                 }
             }
+            // İkinci adımı geçiş anahtarı olan hesap yalnızca parolayla girerse kural atlanmış olur
+            else if (ok && how == "password" && u!.Passkeys is { Length: > 0 } && m.RequiresSecondStep(u)) { Failures.TryRemove(who, out _); return Results.Json(new { error = "passkey_needed" }, statusCode: 401); }
 
             if (!ok)
             {
@@ -178,8 +183,7 @@ public static class AccessEndpoints
         var me = app.MapGroup("/api/me").Need(null);
         me.MapPut("", async (HttpContext c, MetaStore m, MeRequest r, CancellationToken ct) =>
         {
-            var u = c.Me();
-            await m.Save("user", u.Id, u with { Name = r.Name is null ? u.Name : Required(Text(r.Name, 80), "name_required"), Email = r.Email is null ? u.Email : Email(m, r.Email, u.Id), Hide = r.Hide is null ? u.Hide : [.. r.Hide.Where(x => x is "alert" or "system")] }, ct);
+            await m.Change(c.Me(), u => u with { Name = r.Name is null ? u.Name : Required(Text(r.Name, 80), "name_required"), Email = r.Email is null ? u.Email : Email(m, r.Email, u.Id), Hide = r.Hide is null ? u.Hide : [.. r.Hide.Where(x => x is "alert" or "system")] }, ct);
             return Results.NoContent();
         });
         me.MapPost("/password", async (HttpContext c, MetaStore m, Activity log, PasswordRequest r, CancellationToken ct) =>
@@ -187,16 +191,15 @@ public static class AccessEndpoints
             var u = c.Me();
             if (u.Id == MetaStore.FirstUser && m.FixedPassword) throw new ArgumentException("password_fixed");
             if (u.Password.Length > 0) Confirm(m, u, r.Current); else throw new ArgumentException("password_none");
-            var next = u with { Password = MetaStore.HashPassword(Password(r.Password)), Stamp = Schema.NewSecret()[..16], MustChange = false };
-            await m.Save("user", u.Id, next, ct);
+            var hash = MetaStore.HashPassword(Password(m, r.Password));
+            var next = await m.Change(u, x => x with { Password = hash, Stamp = Schema.NewSecret()[..16], MustChange = false }, ct);
             await log.Add(c, "user.password", u.UserName);
             Session(c, m, next, "password"); // diğer oturumlar kapanır, bu açık kalır
             return Results.NoContent();
         });
         me.MapPost("/sign-out-everywhere", async (HttpContext c, MetaStore m, Activity log, CancellationToken ct) =>
         {
-            var next = c.Me() with { Stamp = Schema.NewSecret()[..16] };
-            await m.Save("user", next.Id, next, ct);
+            var next = await m.Change(c.Me(), u => u with { Stamp = Schema.NewSecret()[..16] }, ct);
             await log.Add(c, "user.sign-out-everywhere", next.UserName);
             Session(c, m, next, "");
             return Results.NoContent();
@@ -218,7 +221,7 @@ public static class AccessEndpoints
             if (!Pending.TryGetValue(u.Id, out var p) || p.Until < DateTime.UtcNow || !Totp.Check(u.Id, p.Secret, r.Code ?? "", DateTimeOffset.UtcNow)) throw new ArgumentException("bad_code");
             Pending.TryRemove(u.Id, out _);
             var codes = Totp.NewRecovery();
-            await m.Save("user", u.Id, u with { Totp = prot.Protect(p.Secret), Recovery = [.. codes.Select(Totp.Hash)] }, ct);
+            await m.Change(u, x => x with { Totp = prot.Protect(p.Secret), Recovery = [.. codes.Select(Totp.Hash)] }, ct);
             await log.Add(c, "user.two-step-on", u.UserName);
             return Results.Json(new { codes });
         });
@@ -226,7 +229,7 @@ public static class AccessEndpoints
         {
             var u = c.Me();
             Confirm(m, u, r.Password);
-            await m.Save("user", u.Id, u with { Totp = "", Recovery = null }, ct);
+            await m.Change(u, x => x.Passkeys is not { Length: > 0 } && m.RequiresSecondStep(x) ? throw new ArgumentException("second_step_last") : x with { Totp = "", Recovery = null }, ct);
             await log.Add(c, "user.two-step-off", u.UserName);
             return Results.NoContent();
         });
@@ -234,14 +237,14 @@ public static class AccessEndpoints
         {
             var u = c.Me();
             if (u.Password.Length == 0 && !(u.Id == MetaStore.FirstUser && m.FixedPassword)) throw new ArgumentException("last_way_in");
-            await m.Save("user", u.Id, u with { Links = [.. u.Links.Where(l => !l.StartsWith(provider + "|", StringComparison.Ordinal))] }, ct);
+            await m.Change(u, x => x with { Links = [.. x.Links.Where(l => !l.StartsWith(provider + "|", StringComparison.Ordinal))] }, ct);
             await log.Add(c, "user.unlink", u.UserName, m.Sso.FirstOrDefault(p => p.Id == provider)?.Name ?? provider);
             return Results.NoContent();
         });
     }
 
     /// <summary>Hassas değişiklikte mevcut parola yeniden sorulur; deneme sayısı girişteki gibi sınırlıdır.</summary>
-    private static void Confirm(MetaStore m, User u, string? password)
+    internal static void Confirm(MetaStore m, User u, string? password)
     {
         var key = "confirm|" + u.Id;
         if (Locked(key)) throw new ArgumentException("too_many");
@@ -258,7 +261,7 @@ public static class AccessEndpoints
         api.MapGet("", async (MetaStore m, CancellationToken ct) =>
         {
             var seen = (await m.List("seen", ct)).ToDictionary(x => x.Key, x => x.Value.GetString());
-            return Results.Json(m.Users.OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).Select(u => new { u.Id, u.UserName, u.Name, u.Email, u.Roles, u.Active, u.Created, u.MustChange, hasPassword = u.Password.Length > 0, twoStep = u.Totp.Length > 0, first = u.Id == MetaStore.FirstUser, fixedPassword = u.Id == MetaStore.FirstUser && m.FixedPassword, sso = u.Links.Select(l => m.Sso.FirstOrDefault(p => p.Id == l.Split('|')[0])?.Name).Where(x => x is not null), lastLogin = seen.GetValueOrDefault(u.Id) }));
+            return Results.Json(m.Users.OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).Select(u => new { u.Id, u.UserName, u.Name, u.Email, u.Roles, u.Active, u.Created, u.MustChange, hasPassword = u.Password.Length > 0, twoStep = u.Totp.Length > 0, passkeys = u.Passkeys?.Length ?? 0, directory = m.Scim.FirstOrDefault(x => u.Scim.StartsWith(x.Id + "|", StringComparison.Ordinal))?.Name, first = u.Id == MetaStore.FirstUser, fixedPassword = u.Id == MetaStore.FirstUser && m.FixedPassword, sso = u.Links.Select(l => m.Sso.FirstOrDefault(p => p.Id == l.Split('|')[0])?.Name).Where(x => x is not null), lastLogin = seen.GetValueOrDefault(u.Id) }));
         });
         api.MapPost("", async (HttpContext c, MetaStore m, Activity log, UserRequest r, CancellationToken ct) =>
         {
@@ -266,7 +269,7 @@ public static class AccessEndpoints
             if (m.Users.Any(u => u.UserName.Equals(name, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("user_exists");
             var roles = RoleIds(c, m, r.Roles);
             // Parola yazılmazsa hesap yalnızca SSO ile açılır
-            var hash = string.IsNullOrEmpty(r.Password) ? "" : MetaStore.HashPassword(Password(r.Password));
+            var hash = string.IsNullOrEmpty(r.Password) ? "" : MetaStore.HashPassword(Password(m, r.Password));
             var u = new User(Guid.NewGuid().ToString("N")[..12], name, Text(r.Name, 80) is { Length: > 0 } n ? n : name, Email(m, r.Email, ""), roles, hash, r.Active ?? true, Schema.NewSecret()[..16], DateTime.UtcNow, [], MustChange: hash.Length > 0);
             await m.Save("user", u.Id, u, ct);
             await log.Add(c, "user.create", u.UserName, RoleNames(m, roles));
@@ -274,6 +277,7 @@ public static class AccessEndpoints
         });
         api.MapPut("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, UserRequest r, CancellationToken ct) =>
         {
+            await m.Refresh(ct); // eski kopya geri yazılırsa başka sunucuda ya da dizinde kapatılan hesap yeniden açılır
             var u = Target(c, m, id);
             var next = u with { Name = r.Name is null ? u.Name : Required(Text(r.Name, 80), "name_required"), Email = r.Email is null ? u.Email : Email(m, r.Email, id), UserName = r.UserName is null ? u.UserName : UserName(r.UserName), Roles = r.Roles is null ? u.Roles : RoleIds(c, m, r.Roles), Active = r.Active ?? u.Active };
             if (m.Users.Any(x => x.Id != id && x.UserName.Equals(next.UserName, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("user_exists");
@@ -286,9 +290,10 @@ public static class AccessEndpoints
         });
         api.MapPost("/{id}/password", async (HttpContext c, MetaStore m, Activity log, string id, PasswordRequest r, CancellationToken ct) =>
         {
+            await m.Refresh(ct);
             var u = Target(c, m, id);
             if (id == MetaStore.FirstUser && m.FixedPassword) throw new ArgumentException("password_fixed");
-            await m.Save("user", id, u with { Password = MetaStore.HashPassword(Password(r.Password)), Stamp = Schema.NewSecret()[..16], MustChange = id != c.Actor().Id }, ct);
+            await m.Save("user", id, u with { Password = MetaStore.HashPassword(Password(m, r.Password)), Stamp = Schema.NewSecret()[..16], MustChange = id != c.Actor().Id }, ct);
             await log.Add(c, "user.password", u.UserName);
             return Results.NoContent();
         });
@@ -296,9 +301,18 @@ public static class AccessEndpoints
         api.MapDelete("/{id}/sessions/{session}", (HttpContext c, MetaStore m, Activity log, string id, string session, CancellationToken ct) => Close(c, m, log, Target(c, m, id), session, ct));
         api.MapDelete("/{id}/two-step", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) =>
         {
+            await m.Refresh(ct);
             var u = Target(c, m, id);
             await m.Save("user", id, u with { Totp = "", Recovery = null }, ct);
             await log.Add(c, "user.two-step-off", u.UserName);
+            return Results.NoContent();
+        });
+        api.MapDelete("/{id}/passkeys", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) =>
+        {
+            await m.Refresh(ct);
+            var u = Target(c, m, id);
+            await m.Save("user", id, u with { Passkeys = null }, ct);
+            await log.Add(c, "user.passkey-remove", u.UserName);
             return Results.NoContent();
         });
         api.MapDelete("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) =>
@@ -325,13 +339,14 @@ public static class AccessEndpoints
     }
 
     /// <summary>Kimse kendinde olmayan yetkiyi veremez, kendi gördüğünden geniş bir yeri de açamaz.</summary>
-    private static void Grantable(HttpContext c, IEnumerable<Grant> grants)
+    internal static void Grantable(HttpContext c, IEnumerable<Grant> grants)
     {
-        foreach (var g in grants) if (!g.Permissions.All(p => c.Actor().Can(p) && c.Actor().Scope(p).Covers(new(g.Limits)))) throw new ArgumentException("more_than_you");
+        foreach (var g in grants) if (!MayGrant(c, g)) throw new ArgumentException("more_than_you");
     }
-    private static Grant Of(Role r) => new(r.Permissions.ToHashSet(), r.Limits);
+    internal static bool MayGrant(HttpContext c, Grant g) => g.Permissions.All(p => c.Actor().Can(p) && c.Actor().Scope(p).Covers(new(g.Limits)));
+    internal static Grant Of(Role r) => new(r.Permissions.ToHashSet(), r.Limits);
 
-    private static string[] RoleIds(HttpContext c, MetaStore m, string[]? roles)
+    internal static string[] RoleIds(HttpContext c, MetaStore m, string[]? roles)
     {
         var ids = (roles ?? []).Distinct().ToArray();
         if (ids.Length == 0) throw new ArgumentException("role_required");
@@ -360,7 +375,7 @@ public static class AccessEndpoints
             var role = m.Roles.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException();
             if (Role.Defaults.Any(d => d.Id == id)) throw new ArgumentException("role_fixed");
             Grantable(c, [Of(role)]);
-            if (m.Users.Any(u => u.Roles.Contains(id)) || m.Sso.Any(p => p.DefaultRole == id || p.Map.Any(x => x.Role == id))) throw new ArgumentException("role_used");
+            if (m.RoleUsed(id)) throw new ArgumentException("role_used");
             await m.Delete("role", id, ct);
             await log.Add(c, "role.delete", role.Name);
             return Results.NoContent();
@@ -368,6 +383,14 @@ public static class AccessEndpoints
     }
 
     private static async Task<IResult> SaveRole(HttpContext c, MetaStore m, Activity log, string id, RoleRequest r, string action, CancellationToken ct)
+    {
+        var role = BuildRole(c, m, id, r);
+        await m.Save("role", id, role, ct);
+        await log.Add(c, action, role.Name, string.Join(", ", role.Permissions) + (role.Limits is null ? "" : " @ " + string.Join("; ", role.Limits.Select(l => (l.Project == "*" ? "*" : Project.Shown(l.Project)) + (l.Services.Length > 0 ? "/" + string.Join(",", l.Services) : "")))));
+        return Results.Json(new { id }, statusCode: action == "role.create" ? 201 : 200);
+    }
+
+    internal static Role BuildRole(HttpContext c, MetaStore m, string id, RoleRequest r)
     {
         var name = Required(Text(r.Name, 60), "name_required");
         var perms = Perm.All.Where(p => r.Permissions?.Contains(p) == true).ToArray();
@@ -379,9 +402,7 @@ public static class AccessEndpoints
         var role = new Role(id, name, Text(r.Description, 200), perms, limits);
         Grantable(c, [Of(role)]);
         if (m.Roles.Any(x => x.Id != id && x.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("role_exists");
-        await m.Save("role", id, role, ct);
-        await log.Add(c, action, name, string.Join(", ", perms) + (limits is null ? "" : " @ " + string.Join("; ", limits.Select(l => (l.Project == "*" ? "*" : Project.Shown(l.Project)) + (l.Services.Length > 0 ? "/" + string.Join(",", l.Services) : "")))));
-        return Results.Json(new { id }, statusCode: action == "role.create" ? 201 : 200);
+        return role;
     }
 
     // ---- tek oturum açma. Rol dağıttığı için kullanıcı yönetme yetkisi ister.
@@ -393,7 +414,11 @@ public static class AccessEndpoints
         api.MapPost("", async (HttpContext c, MetaStore m, Protector prot, Activity log, SsoRequest r, CancellationToken ct) => { var p = Build(c, m, prot, null, r); await m.Save("sso", p.Id, p, ct); await log.Add(c, "sso.create", p.Name, p.Kind); return Results.Json(new { p.Id }, statusCode: 201); });
         api.MapPut("/{id}", async (HttpContext c, MetaStore m, Protector prot, Activity log, string id, SsoRequest r, CancellationToken ct) =>
         {
-            var p = Build(c, m, prot, m.Sso.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException(), r);
+            var old = m.Sso.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException();
+            var p = Build(c, m, prot, old, r);
+            // Kimliği söyleyen yer değişirse bağlı hesapların hepsine oradan girilebilir; aralarında daha yetkilisi varsa değiştirilemez
+            if ((p.Authority, p.ClientId, p.Metadata, p.BaseDn, p.UserFilter) != (old.Authority, old.ClientId, old.Metadata, old.BaseDn, old.UserFilter))
+                foreach (var u in m.Users.Where(u => u.Links.Any(l => l.StartsWith(id + "|", StringComparison.Ordinal)) || m.Scim.Any(x => x.Sso == id && u.Scim.StartsWith(x.Id + "|", StringComparison.Ordinal)))) Grantable(c, m.ActorOf(u).Grants);
             if (!p.Enabled) KeepOneWayIn(m, id);
             await m.Save("sso", id, p, ct);
             await log.Add(c, "sso.update", p.Name, p.Enabled ? "" : "disabled");
@@ -443,9 +468,9 @@ public static class AccessEndpoints
 
     internal static string Text(string? v, int max) { v = v?.Trim() ?? ""; return v.Length <= max && !v.Any(char.IsControl) ? v : throw new ArgumentException("text_invalid"); }
     internal static string Required(string v, string error) => v.Length > 0 ? v : throw new ArgumentException(error);
-    private static string UserName(string? v) { v = Text(v, 100); return v.Length >= 2 && v.All(ch => char.IsLetterOrDigit(ch) || ch is '.' or '-' or '_' or '@' or '+') ? v : throw new ArgumentException("user_name_invalid"); }
-    private static string Password(string? v) => v is { Length: >= 10 and <= 200 } ? v : throw new ArgumentException("password_short");
-    private static string Email(MetaStore m, string? v, string self)
+    internal static string UserName(string? v) { v = Text(v, 100); return v.Length >= 2 && v.All(ch => char.IsLetterOrDigit(ch) || ch is '.' or '-' or '_' or '@' or '+') ? v : throw new ArgumentException("user_name_invalid"); }
+    private static string Password(MetaStore m, string? v) => v is { Length: >= SecurityPolicy.ShortestPassword and <= 200 } && v.Length >= m.Security.MinPassword ? v : throw new ArgumentException("password_short");
+    internal static string Email(MetaStore m, string? v, string self)
     {
         v = Text(v, 200);
         if (v.Length == 0) return v;

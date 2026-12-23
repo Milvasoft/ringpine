@@ -19,8 +19,9 @@ public sealed record Issue(string Project, string Service, string Pattern, strin
     public static string KeyOf(JsonElement p) => $"{Str(p, "project")}|{Str(p, "service")}|{Str(p, "pattern_id")}";
 }
 
-public sealed class Issues(ClickHouse ch, MetaStore meta, Notices notices)
+public sealed class Issues(ClickHouse ch, MetaStore meta, Notices notices, LogServer.Sources.IssueLog history)
 {
+    private readonly LogServer.Sources.IssueLog _history = history;
     private readonly ClickHouse _ch = ch;
     private readonly MetaStore _meta = meta;
     private readonly Notices _notices = notices;
@@ -53,13 +54,20 @@ public sealed class Issues(ClickHouse ch, MetaStore meta, Notices notices)
         var all = await All(ct);
         var now = DateTime.UtcNow;
         var changed = new List<(Issue Issue, JsonElement Pattern)>();
-        foreach (var i in r.Items)
+        // Birleştirilmiş kalıpların durumu birliktedir; "also" istekte yazmayan üyelerdir, görülemeyen ya da silinmiş olanı atlanır
+        var groups = await _history.Groups(ct);
+        string InProject(Item i) => string.IsNullOrEmpty(i.Project) ? inProject ?? "" : Project.Stored(i.Project);
+        var asked = r.Items.Select(i => $"{InProject(i)}|{i.Service}|{i.PatternId}").ToHashSet();
+        var also = asked.SelectMany(k => LogServer.Sources.IssueLog.Members(groups, k)).Where(k => !asked.Contains(k)).Distinct().Select(k => new Item(Project.Shown(k[..k.IndexOf('|')]), k[(k.IndexOf('|') + 1)..k.LastIndexOf('|')], k[(k.LastIndexOf('|') + 1)..])).ToHashSet();
+        foreach (var i in r.Items.Concat(also))
         {
-            var project = string.IsNullOrEmpty(i.Project) ? inProject ?? "" : Project.Stored(i.Project);
+            var project = InProject(i);
+            if (also.Contains(i) && !q.Scope.Allows(project, i.Service)) continue;
             if (!q.Scope.Allows(project, i.Service)) throw new ArgumentException("out_of_scope");
             if (person is not null && !_meta.ActorOf(person).Scope(Perm.Logs).Allows(project, i.Service)) throw new ArgumentException("person_no_access");
             if (!ulong.TryParse(i.PatternId, out var id)) throw new ArgumentException("pattern_id must be a number");
             var p = (await q.Within(Project.Shown(project)).Pattern(id, ct)).FirstOrDefault(x => Str(x, "service") == i.Service);
+            if (p.ValueKind != JsonValueKind.Object && also.Contains(i)) continue;
             if (p.ValueKind != JsonValueKind.Object) throw new KeyNotFoundException();
             var old = all.GetValueOrDefault($"{project}|{i.Service}|{i.PatternId}") ?? new Issue(project, i.Service, i.PatternId, "open", now, who.Name);
             var x = old with { Changed = now, By = who.Name, Template = Str(p, "template") is { Length: > 300 } t ? t[..300] : Str(p, "template") };
@@ -73,6 +81,10 @@ public sealed class Issues(ClickHouse ch, MetaStore meta, Notices notices)
             // Açık ve atanmamış olan zaten varsayılan durumdur, kaydı tutulmaz
             if (x is { Status: "open", Assignee: "" }) await _meta.Put("issue", x.Key, "{}", ct, deleted: true);
             else await _meta.Put("issue", x.Key, JsonSerializer.Serialize(x), ct);
+            // Grubun geçmişi tek satır olsun: yalnızca istekte yazan kalıba işlenir
+            if (!asked.Contains(x.Key)) continue;
+            if (r.Status is not null) await _history.Add(x.Key, r.Status, who.Id, who.Name, r.Status == "resolved" && r.Next ? "next" : x.Until is { } end ? end.ToString("O") : "", ct: ct);
+            if (r.Assignee is not null) await _history.Add(x.Key, person is null ? "unassigned" : "assigned", who.Id, who.Name, person is null ? "" : person.Name.Length > 0 ? person.Name : person.UserName, ct: ct);
         }
 
         if (person is not null && person.Id != who.User?.Id)
@@ -83,7 +95,7 @@ public sealed class Issues(ClickHouse ch, MetaStore meta, Notices notices)
 
     private static NoticePattern View(JsonElement p) => new(Str(p, "pattern_id"), Str(p, "template"), (long)Num(p, "total"), Str(p, "first_version"), Str(p, "exception_type"));
 
-    private async Task<string[]> Known(string project, string service, CancellationToken ct) =>
+    internal async Task<string[]> Known(string project, string service, CancellationToken ct) =>
         [.. (await _ch.Query($"SELECT DISTINCT version AS v FROM {_ch.Db}.versions WHERE project = {{p:String}} AND service = {{s:String}}", new Dictionary<string, object> { ["p"] = project, ["s"] = service }, ct)).Select(x => Str(x, "v"))];
 
     /// <summary>Çözüldü denen hata yeniden görüldüyse kaydı açar ve döndürür.</summary>
@@ -106,6 +118,16 @@ public sealed class Issues(ClickHouse ch, MetaStore meta, Notices notices)
                 await _meta.Put("issue", i.Key, JsonSerializer.Serialize(open), ct);
                 back.Add((open, new(i.Pattern, Str(p, "template"), (long)Num(p, "total"), fresh.LastOrDefault(v => v.Length > 0) ?? "", Str(p, "exception_type"))));
             }
+        }
+
+        if (back.Count == 0) return back;
+        var groups = await _history.Groups(ct);
+        foreach (var (i, p) in back)
+        {
+            await _history.Add(i.Key, "regressed", "", "", p.Version, ct: ct);
+            // Biri geri geldiyse aynı hata sayılan diğerleri de açılır
+            foreach (var k in LogServer.Sources.IssueLog.Members(groups, i.Key))
+                if (done.FirstOrDefault(d => d.Key == k) is { } other && back.All(b => b.Item1.Key != k)) await _meta.Put("issue", k, JsonSerializer.Serialize(other with { Status = "open", Regressed = i.Regressed, Versions = null }), ct);
         }
 
         return back;

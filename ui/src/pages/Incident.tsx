@@ -2,14 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { Trend, spanLabel } from '../chart'
 import { clock, day, lasting, num, t, tErr, tf, useLang, when, type Key } from '../i18n'
 import { ApiError, copy, qs, setParams, useApi, useLocation, type Deploy, type Log, type Pattern, type Resolution } from '../lib'
+import { Answer, stream, useAi, whereTo } from '../ai'
 import { useCan } from '../me'
 import { RangePicker } from '../range'
 import { Bar, Code, Err, Head, Icon, InfoTip, Link, Lv, ProjectTag, Tabs, useToast } from '../ui'
 import { WithLog, codeOf } from './LogDrawer'
+import { AskButton } from './Ask'
+import { HostStates, type HostState } from './HostLine'
+import { ShareButton } from './Share'
+import { CodeLink } from './StackView'
 import { Fix, ServiceFilter, State } from './Patterns'
 
 interface Spread { parts: number[]; hosts: { host: string; count: number }[]; serviceHosts: number; values: { name: string; value: string; percent: number }[] }
-interface Packet { text: string; data: { from: string; to: string; baseFrom: string; tokens: number; deploys: Deploy[]; traceId: string | null; patterns: { pattern: Pattern; isNew: boolean; spread: Spread | null; sample: Log | null }[]; started: { pattern: Pattern; message: string }[]; stopped: Pattern[]; similar: { resolution: Resolution; why: string }[]; quiet: Pattern[] } }
+interface Packet { text: string; data: { from: string; to: string; baseFrom: string; tokens: number; hosts?: HostState[]; deploys: Deploy[]; traceId: string | null; patterns: { pattern: Pattern; isNew: boolean; spread: Spread | null; sample: Log | null }[]; started: { pattern: Pattern; message: string }[]; stopped: Pattern[]; similar: { resolution: Resolution; why: string }[]; quiet: Pattern[] } }
 
 export function Incident() {
   const { params } = useLocation(), toast = useToast()
@@ -20,12 +25,13 @@ export function Incident() {
   const [tab, setTab] = useState('evidence'), side = !!d && (d.deploys.length > 0 || (chain.data?.length ?? 0) > 1)
   return (
     <div className="page">
-      <Head title={t('incident')} tip={t('incidentText')}><button className="btn" data-tour="incident-copy" disabled={!r.data} onClick={() => copy(r.data!.text).then(() => toast(t('copied')))}><Icon n="copy" />{t('copyForAi')}</button><ExplainButton q={q} disabled={!r.data} /></Head>
+      <Head title={t('incident')} tip={t('incidentText')}><button className="btn" data-tour="incident-copy" disabled={!r.data} onClick={() => copy(r.data!.text).then(() => toast(t('copied')))}><Icon n="copy" />{t('copyForAi')}</button><ShareButton tour="incident-share" disabled={!r.data} body={{ kind: 'incident', from: d?.from, to: d?.to, service: q.service, env: q.env, version: q.version }} /><AskButton tour="incident-ask" place={{ page: 'incident', from: q.from ?? d?.from, to: q.to ?? d?.to, service: q.service, env: q.env }} /><ExplainButton q={q} disabled={!r.data} /></Head>
       <div className="row wrap"><button className="btn" data-tour="incident-since-deploy" aria-pressed={!q.from && !q.version} onClick={() => setParams({ from: null, to: null, version: null })}>{t('sinceDeploy')}</button><RangePicker fallback="" tour="incident-range" /><ServiceFilter />{d && <span className="faint">{spanLabel(d.from, d.to)}</span>}<span className="grow" />
         {d && <Tabs value={tab} onChange={setTab} items={[{ id: 'evidence', label: t('evidence'), tour: 'incident-tab-evidence' }, { id: 'text', label: t('packetText'), note: `${num(d.tokens)} ${t('tokens')}`, tour: 'incident-tab-text' }]} />}</div>
       {r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} />
       {d && r.data && (tab === 'text' ? <Code text={r.data.text} /> : <WithLog log={sel} onPick={setSel} min={1600}><div className="col">
         <Finding d={d} />
+        {!!d.hosts?.length && <HostStates list={d.hosts} range={{ from: new Date(Date.parse(d.from) - 30 * 60e3).toISOString(), to: d.to }} />}
         <div className={side ? 'two' : 'col'}>
           <div className="col">
             {d.patterns.length > 0 && <Suspicious d={d} />}
@@ -57,7 +63,7 @@ function Finding({ d }: { d: Packet['data'] }) {
   const v = { n: num(n), kind, what: dep ? `${dep.service} ${dep.version}` : p.service, e: num(p.expected) }
   const gap = dep ? Date.parse(p.first_seen) - Date.parse(dep.time) : 0
   return <div className="finding"><h2>{tf(dep ? 'afterDeploy' : x.isNew ? 'newIn' : Number(p.no_history) ? 'firstIn' : 'grewIn', v)}</h2>
-    <p className="soft any">{gap >= 1000 && tf('firstAfter', { d: lasting(gap) }) + ' '}{codeOf(p) && <>{t('codeAt')} <span className="mono" style={{ color: 'var(--text)' }}>{codeOf(p)}</span></>}</p></div>
+    <p className="soft any">{gap >= 1000 && tf('firstAfter', { d: lasting(gap) }) + ' '}{codeOf(p) && <>{t('codeAt')} <span className="mono" style={{ color: 'var(--text)' }}><CodeLink url={p.code_url}>{codeOf(p)}</CodeLink></span></>}</p></div>
 }
 
 function Suspicious({ d }: { d: Packet['data'] }) {
@@ -68,7 +74,8 @@ function Suspicious({ d }: { d: Packet['data'] }) {
     {d.patterns.map(({ pattern: p, sample, spread }) => <div className="g it" key={p.project + p.pattern_id + p.service + p.env}>
       <div className="stack" style={{ gap: 4 }}><div className="row wrap"><Lv l={p.level} /><b>{p.service}</b><ProjectTag id={p.project} /><State p={p} />{p.first_version && Number(p.is_new) > 0 && <span className="faint">{p.first_version}</span>}</div>
         <Link to={`/patterns/${p.pattern_id}`} className="mono"><b className="any" style={{ fontWeight: 600 }}>{p.template}</b></Link>
-        {codeOf(p) && <span className="mono faint cut" title={codeOf(p)}>{[p.source_file && p.source_file.split(/[\\/]/).pop() + (p.source_line ? `:${p.source_line}` : ''), p.source_function.split('.').pop(), p.exception_type.split('.').pop()].filter(Boolean).join('  ')}</span>}
+        {codeOf(p) && <span className="mono faint cut" title={codeOf(p)}><CodeLink url={p.code_url}>{[p.source_file && p.source_file.split(/[\\/]/).pop() + (p.source_line ? `:${p.source_line}` : ''), p.source_function.split('.').pop(), p.exception_type.split('.').pop()].filter(Boolean).join('  ')}</CodeLink></span>}
+        {p.suspects?.[0] && <span className="cut" style={{ fontSize: 13 }} title={p.suspects[0].files.join('\n')}><span className="soft">{t('srcSuspects')}: </span><CodeLink url={p.suspects[0].url}><span className="mono">{p.suspects[0].sha.slice(0, 10)}</span></CodeLink> {p.suspects[0].message}</span>}
         {sample && sample.message !== p.template && <span className="mono faint cut" title={sample.message}>{sample.message}</span>}
         {spread && <Shared s={spread} count={Number(p.count)} />}</div>
       <Trend p={p} hot /><span className="num n">{num(p.count)}</span><span className="num soft">{Number(p.no_history) ? '–' : num(p.expected)}</span>
@@ -100,34 +107,24 @@ export function DeployLine({ d, hits }: { d: Deploy; hits?: string[] }) {
 
 /** Açıklama yalnızca düğmeye basılınca istenir; metin geldikçe yazılır. */
 function ExplainButton({ q, disabled }: { q: Record<string, string | null>; disabled: boolean }) {
-  const can = useCan(), cfg = useApi<{ hasKey: boolean; model: string }>(can('ai.use') ? '/ai/settings' : null), lang = useLang()
+  const can = useCan(), cfg = useAi(), lang = useLang()
   const [s, set] = useState<{ text: string; busy: boolean; error?: string; end?: { input: number; output: number; model: string } } | null>(null)
   const stop = useRef<AbortController>(null), box = useRef<HTMLDivElement>(null)
   useEffect(() => { stop.current?.abort(); set(null) }, [JSON.stringify(q)])
   useEffect(() => () => stop.current?.abort(), [])
   if (!cfg.data) return null
-  if (!cfg.data.hasKey) return !can('settings.manage') ? null : <Link className="btn" to="/connect?tab=ai" data-tour="incident-ai-setup"><Icon n="spark" />{t('aiNeedsKey')}</Link>
+  if (!cfg.data.ready) return !can('settings.manage') ? null : <Link className="btn" to="/settings/ai" data-tour="incident-ai-setup"><Icon n="spark" />{t('aiSetUp')}</Link>
   const run = async () => {
     const c = (stop.current = new AbortController())
     set({ text: '', busy: true })
     try {
-      const r = await fetch('/api/ai/explain', { method: 'POST', signal: c.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...q, language: lang }) })
-      if (!r.ok || !r.body) throw new ApiError(r.status, ((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? 'ai_failed')
-      const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
-      let buf = ''
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buf += value
-        const parts = buf.split('\n\n'); buf = parts.pop()!
-        for (const p of parts) { const m = JSON.parse(p.replace(/^data: /, '')); set((x) => ({ ...x!, text: x!.text + (m.text ?? ''), error: m.error ?? x!.error, end: m.done ? m : x!.end })) }
-      }
-      set((x) => ({ ...x!, busy: false }))
+      await stream('/ai/explain', { ...q, language: lang }, c.signal, (m) => set((x) => x && ({ ...x, text: x.text + (m.text ?? ''), error: m.error ?? (m.cut ? 'ai_cut' : x.error), end: m.done ? (m as { input: number; output: number; model: string }) : x.end })))
+      set((x) => x && ({ ...x, busy: false }))
     } catch (e) { if ((e as Error).name !== 'AbortError') set((x) => ({ text: x?.text ?? '', busy: false, error: e instanceof ApiError ? e.message : 'ai_failed' })) }
     box.current?.scrollIntoView({ block: 'nearest' })
   }
   return <>
     <button className="btn primary" data-tour="incident-explain" disabled={disabled || s?.busy} onClick={run}><Icon n="spark" />{s?.busy ? t('explaining') : t('explain')}</button>
-    {s && <div className="card" ref={box} style={{ flex: '1 0 100%' }} aria-live="polite"><header><h2>{t('aiAnswer')}</h2></header><Bar on={s.busy} /><div className="body stack">{s.text && <div className="answer">{s.text}</div>}{s.error && <div className="note bad" role="alert">{tErr({ message: s.error })}</div>}<p className="faint">{t('aiNote')}{s.end && ` ${s.end.model} · ${num(s.end.input)} + ${num(s.end.output)} ${t('tokens')}`}</p></div></div>}
+    {s && <div className="card" ref={box} style={{ flex: '1 0 100%' }} aria-live="polite"><header><h2>{t('aiAnswer')}</h2></header><Bar on={s.busy} /><div className="body stack">{s.text && <Answer text={s.text} />}{s.error && <div className="note bad" role="alert">{tErr({ message: s.error })}</div>}<p className="faint">{whereTo(cfg.data.host)} {t('aiNote')}{s.end && ` ${s.end.model} · ${num(s.end.input)} + ${num(s.end.output)} ${t('tokens')}`}</p></div></div>}
   </>
 }

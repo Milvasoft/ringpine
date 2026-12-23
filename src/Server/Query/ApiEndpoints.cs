@@ -42,23 +42,28 @@ public static class ApiEndpoints
         api.MapGet("/logs/{id}/context", async (LogQueries q, ulong id, int? each, CancellationToken ct) => await q.Get(id, ct) is { } r ? Results.Json(await q.Context(r, Math.Clamp(each ?? 25, 1, 200), ct)) : Results.NotFound());
         api.MapGet("/traces/{id}", async (LogQueries q, string id, CancellationToken ct) => Results.Json(await q.Trace(id, 1000, ct)));
 
-        api.MapGet("/traces", async (LogQueries q, string? service, string? operation, string? query, bool? errors, double? minMs, string? sort, string? from, string? to, int? limit, CancellationToken ct) =>
+        api.MapGet("/traces", async (LogQueries q, string? service, string? operation, string? query, bool? errors, double? minMs, string? sort, string? calls, string? from, string? to, int? limit, CancellationToken ct) =>
         {
             var (f, t) = TimeArg.Range(from, to);
-            return Results.Json(await q.Traces(service, operation, query, errors == true, minMs ?? 0, sort == "slow", f, t, Math.Clamp(limit ?? 50, 1, 200), ct));
+            return Results.Json(await q.Traces(service, operation, query, errors == true, minMs ?? 0, sort == "slow", f, t, Math.Clamp(limit ?? 50, 1, 200), ct, calls));
         });
         api.MapGet("/traces/{id}/spans", async (LogQueries q, string id, CancellationToken ct) => Results.Json(await q.Spans(id, 2000, ct)));
         api.MapGet("/operations", async (LogQueries q, string? service, string? from, string? to, CancellationToken ct) => { var (f, t) = TimeArg.Range(from, to); return Results.Json(await q.Operations(service, f, t, ct)); });
 
-        api.MapGet("/patterns", async (HttpContext c, LogQueries q, Issues issues, string? state, string? from, string? to, string? service, string? env, string? level, string? sort, int? limit, CancellationToken ct) =>
+        api.MapGet("/patterns", async (HttpContext c, LogQueries q, Issues issues, LogServer.Sources.IssueLog history, string? state, string? from, string? to, string? service, string? env, string? level, string? sort, int? limit, CancellationToken ct) =>
         {
             var (f, t) = TimeArg.Range(from, to);
-            var rows = await q.Patterns(f, t, f - (t - f), f, service, env, level, state is null ? Math.Clamp(limit ?? 200, 1, 1000) : 1000, sort ?? "score", ct);
+            var most = Math.Clamp(limit ?? 200, 1, 1000);
+            var groups = await history.Groups(ct);
+            var rows = await q.Patterns(f, t, f - (t - f), f, service, env, level, state is null && groups.Count == 0 ? most : 1000, sort ?? "score", ct);
             var all = await issues.All(ct);
             var now = DateTime.UtcNow;
             // state: open, resolved, ignored, mine (bana atananlar); boşsa hepsi
-            if (state is not null) rows = rows.Where(p => all.GetValueOrDefault(Issue.KeyOf(p)) is var i && (state == "mine" ? i is not null && i.Assignee == c.Actor().Id : (i?.State(now) ?? "open") == state)).Take(Math.Clamp(limit ?? 200, 1, 1000)).ToList();
-            return Results.Json((await q.WithTrend(rows, f - (t - f), f, t, ct)).Zip(rows, (o, p) => issues.Attach(o, all.GetValueOrDefault(Issue.KeyOf(p)), now)));
+            if (state is not null) rows = rows.Where(p => all.GetValueOrDefault(Issue.KeyOf(p)) is var i && (state == "mine" ? i is not null && i.Assignee == c.Actor().Id : (i?.State(now) ?? "open") == state)).ToList();
+            rows = LogServer.Sources.IssueLog.Page(rows, groups, most);
+            var made = LogServer.Sources.IssueLog.Fold([.. (await q.WithTrend(rows, f - (t - f), f, t, ct)).Zip(rows, (o, p) => issues.Attach(o, all.GetValueOrDefault(Issue.KeyOf(p)), now))], groups);
+            // Birleşince büyüyen sayı sırayı değiştirir
+            return Results.Json(sort == "count" && groups.Count > 0 ? [.. made.OrderByDescending(o => double.Parse(o["count"]!.ToString(), System.Globalization.CultureInfo.InvariantCulture))] : made);
         });
         api.MapGet("/patterns/{id}", async (LogQueries all, Issues issues, MetaStore m, ulong id, string? service, string? within, string? from, string? to, CancellationToken ct) =>
         {
@@ -110,7 +115,7 @@ public static class ApiEndpoints
     }
 
     /// <summary>Anahtarın geçtiği yer. Kimse kendi kapsamından geniş anahtar oluşturamaz, göremez ve silemez.</summary>
-    private static Scope Of(ApiKey k) => k.Scope == "read" && k.Project is null && k.Service.Length == 0 ? Scope.All : new([new(k.Scope == "read" ? k.Project ?? "*" : k.Project ?? "", k.Service.Length > 0 ? [k.Service] : [])]);
+    private static Scope Of(ApiKey k) => k.Scope == "config" || k.Scope == "read" && k.Project is null && k.Service.Length == 0 ? Scope.All : new([new(k.Scope == "read" ? k.Project ?? "*" : k.Project ?? "", k.Service.Length > 0 ? [k.Service] : [])]);
 
     private static void Keys(RouteGroupBuilder free)
     {
@@ -179,6 +184,7 @@ public static class ApiEndpoints
             if (id == Project.DefaultName) throw new ArgumentException("project_default");
             var p = m.Projects.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException();
             if (m.Keys.Any(k => k.Project == id) || m.Roles.Any(r => r.Limits?.Any(l => l.Project == id) == true) || m.Rules.Any(r => r.Project == id)) throw new ArgumentException("project_used");
+            if (await LogServer.Monitors.Watches.Uses(m, id, ct)) throw new ArgumentException("project_used");
             if ((await ch.Query($"SELECT 1 AS x FROM {ch.Db}.logs WHERE project = {{p:String}} LIMIT 1", new Dictionary<string, object> { ["p"] = id }, ct)).Count > 0) throw new ArgumentException("project_has_logs");
             await m.Delete("project", id, ct);
             await log.Add(c, "project.delete", p.Name);

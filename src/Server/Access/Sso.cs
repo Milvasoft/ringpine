@@ -198,8 +198,9 @@ public sealed class Sso(MetaStore meta, Protector protector, ILogger<Sso> log)
             // Grup gelmediyse hiçbir grupta sayılmaz: gruptan çıkarılan kişinin eski yetkisi kalmaz
             var mapped = p.Map.Length > 0 ? p.Map.Where(m => (x.Groups ?? []).Contains(m.Group, StringComparer.OrdinalIgnoreCase)).Select(m => m.Role).Distinct().ToArray() : null;
             // Yalnızca sağlayıcının doğruladığı e-posta var olan hesaba bağlanır; yoksa başkasının adresini yazan onun hesabına girerdi.
-            // Parolalı yönetici hesabı böyle bağlanmaz, sahibi profilinden bağlar.
-            u ??= x is { EmailVerified: true, Email.Length: > 0 } ? _meta.Users.FirstOrDefault(v => v.Email.Equals(x.Email, StringComparison.OrdinalIgnoreCase) && v.Id != MetaStore.FirstUser && !_meta.ActorOf(v).Can(Perm.Users)) : null;
+            // Yönetici hesabı böyle bağlanmaz, sahibi profilinden bağlar: sağlayıcı ekleyebilen biri kendinden yetkili bir hesaba girebilirdi.
+            u ??= _meta.ScimUser(p.Id, x);
+            u ??= x is { EmailVerified: true, Email.Length: > 0 } ? _meta.Users.FirstOrDefault(v => v.Email.Equals(x.Email, StringComparison.OrdinalIgnoreCase) && Claimable(v)) : null;
             if (u is null)
             {
                 if (!p.AutoCreate) throw new SsoException("sso_no_account");
@@ -210,7 +211,7 @@ public sealed class Sso(MetaStore meta, Protector protector, ILogger<Sso> log)
 
             if (!u.Active) throw new SsoException("sso_disabled");
             var roles = mapped is { Length: > 0 } ? mapped : mapped is not null || u.Roles.Length == 0 ? (p.DefaultRole.Length > 0 ? [p.DefaultRole] : []) : u.Roles;
-            if (u.Id == MetaStore.FirstUser) roles = u.Roles;
+            if (u.Id == MetaStore.FirstUser || _meta.ScimManaged(u)) roles = u.Roles;
             var next = u with { Links = u.Links.Contains(key) ? u.Links : [.. u.Links, key], Roles = roles, Name = u.Name.Length > 0 ? u.Name : x.Name, Email = u.Email.Length > 0 ? u.Email : x.Email };
             if (JsonSerializer.Serialize(next) != JsonSerializer.Serialize(_meta.Users.FirstOrDefault(v => v.Id == u.Id))) await _meta.Save("user", next.Id, next, ct);
             if (next.Roles.Length == 0) throw new SsoException("sso_no_role");
@@ -218,6 +219,8 @@ public sealed class Sso(MetaStore meta, Protector protector, ILogger<Sso> log)
         }
         finally { _provision.Release(); }
     }
+
+    internal bool Claimable(User u) => u.Id != MetaStore.FirstUser && _meta.ActorOf(u) is var a && !a.Can(Perm.Users) && !a.Can(Perm.Settings);
 
     /// <summary>Kaydetmeden önce ayarları dener. Boş dönerse her şey yolunda.</summary>
     public async Task<string> Test(SsoProvider p, CancellationToken ct)

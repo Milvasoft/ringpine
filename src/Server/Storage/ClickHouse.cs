@@ -38,7 +38,7 @@ public sealed class DbHost(int shard, int replica, string url)
 public sealed class ClickHouse
 {
     /// <summary>Parçalara dağıtılan tablolar. Birden çok parça varsa okurken "_all" veritabanındaki ortak görünümleri kullanılır.</summary>
-    public static readonly string[] Spread = ["logs", "patterns", "pattern_minutes", "durations", "versions", "metrics", "spans"];
+    public static readonly string[] Spread = ["logs", "patterns", "pattern_minutes", "durations", "versions", "metrics", "spans", "host_minutes", "host_tens", "host_now"];
 
     private readonly Settings _s;
     private readonly DbHost[][] _shards;
@@ -188,10 +188,12 @@ public sealed class ClickHouse
         u.Append(extra).Append(Args(args));
         using var q = Request(h, u.ToString(), new StringContent(sql + " FORMAT JSON"));
         q.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("gzip"));
+        var began = System.Diagnostics.Stopwatch.GetTimestamp();
         using var r = await _http.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, ct);
         await Check(r, ct);
         await using var s = await r.Content.ReadAsStreamAsync(ct);
         using var doc = await JsonDocument.ParseAsync(s, cancellationToken: ct);
+        Timing.Query.Since(began);
         return doc.RootElement.GetProperty("data").EnumerateArray().Select(e => e.Clone()).ToList();
     }
 
@@ -234,8 +236,10 @@ public sealed class ClickHouse
         return Try(shard, true, async h =>
         {
             using var q = Request(h, $"query={sql}&insert_deduplication_token={Uri.EscapeDataString(token)}&insert_deduplicate=1&deduplicate_blocks_in_dependent_materialized_views=1&async_insert=0&input_format_parallel_parsing=0&max_insert_block_size=20000000&max_partitions_per_insert_block=5000&wait_end_of_query=1&http_max_field_value_size=1048576{quorum}", rows());
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
             using var r = await _http.SendAsync(q, ct);
             await Check(r, ct);
+            Timing.Insert.Since(began);
             return true;
         }, ct);
     }

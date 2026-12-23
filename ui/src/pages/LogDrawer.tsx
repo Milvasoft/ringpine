@@ -2,6 +2,10 @@ import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ago, t, clock, date, day, num, when } from '../i18n'
 import { copy, go, qs, quote, useApi, useLocation, useMedia, useStored, type Log } from '../lib'
 import { Bar, Drawer, Err, Icon, Link, Lv, ProjectTag, Tabs, useToast } from '../ui'
+import { cell, LogHead } from './LogView'
+import { HostLine } from './HostLine'
+import { ShareButton } from './Share'
+import { StackView } from './StackView'
 
 export const codeOf = (x: { source_file: string; source_line: number; source_function: string }) => [x.source_file && x.source_file + (x.source_line ? `:${x.source_line}` : ''), x.source_function].filter(Boolean).join('  ')
 
@@ -43,7 +47,7 @@ export function WithLog({ log, onPick, onFilter, className = '', min = 1180, chi
   // Loglar dışındaki sayfalarda süzgeç, Loglar sayfasını o süzgeçle açar
   const search = (f: string) => { const age = Date.now() - Date.parse(log!.ts); go('/logs' + qs({ q: f, from: params.get('from') ?? (age < 864e5 ? '24h' : age < 6048e5 ? '7d' : '30d'), to: params.get('to') })) }
   const p = log && { log, onPick, onFilter: onFilter ?? search, onClose: () => { const b = box.current; if (b?.querySelector('.cardside')?.contains(document.activeElement)) b.querySelector<HTMLElement>('.log.on, .line.on, tr.on')?.focus(); onPick(null) } }
-  return <div ref={box} className={`split ${className}${log && wide ? ' picked' : ''}`} style={width ? { '--card': `${width}px` } as CSSProperties : undefined} onKeyDown={(e) => { if (e.key === 'Escape' && wide) box.current?.querySelector<HTMLElement>('.cardside [data-tour="log-close"]')?.click() }}>
+  return <div ref={box} className={`split ${className}${log && wide ? ' picked' : ''}`} style={width ? { '--card': `${width}px` } as CSSProperties : undefined} onKeyDown={(e) => { if (e.key === 'Escape' && wide && !(e.target as HTMLElement).closest('[role=dialog]')) box.current?.querySelector<HTMLElement>('.cardside [data-tour="log-close"]')?.click() }}>
     {children}
     {p && (wide ? <div className="cardside"><Grip box={box} width={width} onChange={setWidth} /><LogCard {...p} /></div> : <Drawer onClose={p.onClose} title={t('details')}><Body {...p} /></Drawer>)}
   </div>
@@ -62,19 +66,21 @@ function Grip({ box, width, onChange }: { box: React.RefObject<HTMLDivElement | 
 }
 
 /** Log satırları. Ok tuşlarıyla gezilir; kart açıksa kart da izler. Seçilen satırla aynı isteğin satırları solda çizgiyle birleşir. */
-export function LogRows({ rows, sel, onPick }: { rows: Log[]; sel: Log | null; onPick: (l: Log) => void }) {
+export function LogRows({ rows, sel, onPick, cols = [], view = '' }: { rows: Log[]; sel: Log | null; onPick: (l: Log) => void; cols?: string[]; view?: string }) {
   const joined = !!sel?.trace_id && rows.filter((r) => r.trace_id === sel.trace_id).length > 1
   const dated = rows.length > 0 && (day(rows[0].ts) !== day(rows[rows.length - 1].ts) || day(rows[0].ts) !== day(new Date().toISOString()))
   const step = (e: React.KeyboardEvent) => {
-    const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0, el = (e.target as HTMLElement).closest('.log'), to = d > 0 ? el?.nextElementSibling : el?.previousElementSibling
-    if (!d || !to?.classList.contains('log')) return
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.key === 'Home' || e.key === 'End') { const l = e.currentTarget.querySelectorAll<HTMLElement>('button.log'), i = e.key === 'Home' ? 0 : l.length - 1; e.preventDefault(); l[i]?.focus(); if (sel && rows[i]) onPick(rows[i]); return }
+    const d = e.key === 'ArrowDown' || e.key === 'j' ? 1 : e.key === 'ArrowUp' || e.key === 'k' ? -1 : 0, el = (e.target as HTMLElement).closest('.log'), to = d > 0 ? el?.nextElementSibling : el?.previousElementSibling
+    if (!d || !to?.matches('button.log')) return
     e.preventDefault(); (to as HTMLElement).focus()
     const i = rows.findIndex((r) => r.id === sel?.id); if (sel && rows[i + d]) onPick(rows[i + d])
   }
-  return <div onKeyDown={step}>{rows.map((r, i) => {
+  return <div onKeyDown={step} className={(view ? `rows-${view}` : '') + (cols.length ? ' withcols' : '')} style={cols.length ? { '--cols': cols.length } as CSSProperties : undefined}>{rows.length > 0 && <LogHead cols={cols} dated={dated} />}{rows.map((r, i) => {
     const same = joined && r.trace_id === sel?.trace_id, near = (x?: Log) => same && x?.trace_id === r.trace_id, at = clock(r.ts)
     return <button key={r.id} className={`log ${r.level}${dated ? ' dated' : ''}${sel?.id === r.id ? ' on' : ''}${same ? ' same' : ''}${same && !near(rows[i - 1]) ? ' first' : ''}${same && !near(rows[i + 1]) ? ' last' : ''}`} aria-expanded={sel?.id === r.id} onClick={() => onPick(r)} title={when(r.ts)}>
-      <time>{dated && <em>{day(r.ts)} </em>}{at.slice(0, 8)}<em>{at.slice(8)}</em></time><Lv l={r.level} /><span className="svc cut soft">{r.service}</span><span className="msg">{r.message}{r.exception_type && !r.message.includes(r.exception_type) && <em> {r.exception_type.split('.').pop()}</em>}</span>
+      <time>{dated && <em>{day(r.ts)} </em>}{at.slice(0, 8)}<em>{at.slice(8)}</em></time><Lv l={r.level} /><span className="svc cut soft">{r.service}</span>{cols.length > 0 && <span className="lcols">{cols.map((k) => { const v = cell(r, k); return <span key={k} className={'cut' + (v ? '' : ' faint')} title={v}>{v || '–'}</span> })}</span>}<span className="msg">{r.message}{r.exception_type && !r.message.includes(r.exception_type) && <em> {r.exception_type.split('.').pop()}</em>}</span>
     </button>
   })}</div>
 }
@@ -99,7 +105,8 @@ function Details({ log, onFilter }: Props) {
   const main: [string, string, string][] = ([['service', t('service'), log.service], ['env', t('env'), log.env], ['host', t('host'), log.host], ['version', t('version'), log.version], ['commit', t('commit'), log.commit], ['trace_id', 'TraceId', log.trace_id], ['span_id', 'SpanId', log.span_id], ['exception_type', t('exceptionType'), log.exception_type]] as [string, string, string][]).filter((x) => x[2])
   const attrs = Object.entries(log.attrs)
   return <>
-    <div className="stack" style={{ gap: 9 }}><div className="row"><span lang="en" className={`badge ${log.level}`}>{log.level}</span><span className="faint">{ago(log.ts)}</span><ProjectTag id={log.project} /></div><h2 className="logtitle">{log.message}</h2></div>
+    <div className="stack" style={{ gap: 9 }}><div className="row"><span lang="en" className={`badge ${log.level}`}>{log.level}</span><span className="faint">{ago(log.ts)}</span><ProjectTag id={log.project} /><span className="grow" /><ShareButton small tour="log-share" body={{ kind: 'log', id: log.id }} /></div><h2 className="logtitle">{log.message}</h2></div>
+    {log.host && <HostLine hosts={[log.host]} project={log.project} at={log.ts} />}
     <dl className="props">
       <div><dt>{t('time')}</dt><dd className="mono">{date(log.ts)} {clock(log.ts)}</dd><Actions k="time" name={t('time')} v={log.ts} /></div>
       <div><dt>{t('level')}</dt><dd><Lv l={log.level} /></dd><Actions k="level" name={t('level')} v={log.level} onFilter={onFilter} /></div>
@@ -107,7 +114,7 @@ function Details({ log, onFilter }: Props) {
       {log.duration_ms !== null && <div><dt>{t('duration')}</dt><dd>{num(log.duration_ms)} ms</dd></div>}
       <div><dt>{t('openPattern')}</dt><dd><Link className="link" to={`/patterns/${log.pattern_id}`} data-tour="log-pattern">{t('similar')}</Link></dd></div>
     </dl>
-    {log.exception ? <section className="stack" style={{ gap: 8 }}><h2>{t('stack')}</h2><Stack log={log} /></section> : codeOf(log) && <section className="stack" style={{ gap: 8 }}><h2>{t('code')}</h2><p className="mono soft any">{codeOf(log)}</p></section>}
+    {log.exception ? <section className="stack" style={{ gap: 8 }}><h2>{t('stack')}</h2><StackView key={log.id} log={log}><Stack log={log} /></StackView></section> : codeOf(log) && <section className="stack" style={{ gap: 8 }}><h2>{t('code')}</h2><p className="mono soft any">{codeOf(log)}</p></section>}
     {attrs.length > 0 && <section className="stack" style={{ gap: 8 }}><h2>{t('properties')}</h2>
       <div className="codewrap"><div className="codebox json"><pre>{'{'}</pre>{attrs.map(([k, v], i) => <div key={k} className="jrow"><pre><Colored json={`${JSON.stringify(k)}: ${JSON.stringify(typed(v), null, 2)}${i < attrs.length - 1 ? ',' : ''}`} /></pre><Actions k={k} name={k} v={v} onFilter={onFilter} /></div>)}<pre>{'}'}</pre></div>
         <CopyAll text={JSON.stringify(Object.fromEntries(attrs.map(([k, v]) => [k, typed(v)])), null, 2)} tour="log-copy-properties" /></div>

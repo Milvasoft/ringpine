@@ -125,7 +125,7 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
     private const string Entry = "(parent_id = '' OR kind IN ('server', 'consumer'))";
 
     /// <summary>İz listesi. Süzgeçler girişlere uygulanır; aynı izden birden çok giriş bulunursa isteği başlatan gösterilir, adım, hata ve servis sayıları bütün izden hesaplanır.</summary>
-    public Task<List<JsonElement>> Traces(string? service, string? operation, string? text, bool errors, double minMs, bool slow, DateTime from, DateTime to, int limit, CancellationToken ct)
+    public Task<List<JsonElement>> Traces(string? service, string? operation, string? text, bool errors, double minMs, bool slow, DateTime from, DateTime to, int limit, CancellationToken ct, string? calls = null)
     {
         var a = Range(from, to);
         var mine = Mine(a);
@@ -133,6 +133,8 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
         if (!string.IsNullOrEmpty(service)) { a["s"] = service; w += " AND service = {s:String}"; }
         if (!string.IsNullOrEmpty(operation)) { a["o"] = operation; w += " AND name = {o:String}"; }
         if (!string.IsNullOrEmpty(text)) { a["q"] = "%" + text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%"; w += " AND (name ILIKE {q:String} OR trace_id = lower(trim(BOTH '%' FROM {q:String})) OR arrayExists(v -> v ILIKE {q:String}, mapValues(attrs)))"; }
+        // Haritadan gelinir: istek sırasında bu servise, veritabanına, kuyruğa ya da adrese gidilmiş olmalı
+        if (!string.IsNullOrEmpty(calls)) { a["c"] = calls; w += $" AND trace_id IN (SELECT trace_id FROM {Db}.spans WHERE {InRange} AND {mine} AND (service = {{c:String}} OR arrayExists(v -> v = {{c:String}} OR position(v, concat('//', {{c:String}})) > 0, mapValues(attrs))))"; }
         // Hata bir alt adımda olabilir: isteğin kendisi başarılı görünse de listeye girer
         if (errors) w += $" AND trace_id IN (SELECT trace_id FROM {Db}.spans WHERE {InRange} AND {mine} AND status = 'error')";
         if (minMs > 0) { a["ms"] = minMs; w += " AND duration_ms >= {ms:Float64}"; }
@@ -322,13 +324,14 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
     public static string SpreadKey(JsonElement e) => Str(e, "project") + "|" + Str(e, "service") + "|" + Str(e, "pattern_id");
 
     /// <summary>Kalıptan en yeni örnekler; istek zinciri olanlar öne alınır.</summary>
-    public Task<List<JsonElement>> Samples(ulong pattern, string? service, DateTime from, DateTime to, int n, CancellationToken ct, string? project = null)
+    public Task<List<JsonElement>> Samples(ulong pattern, string? service, DateTime from, DateTime to, int n, CancellationToken ct, string? project = null, List<string>? versions = null)
     {
         var a = Range(from, to);
         a["p"] = pattern;
         var w = " AND " + Mine(a);
         if (project is not null) { a["pr"] = project; w += " AND project = {pr:String}"; }
         if (!string.IsNullOrEmpty(service)) { a["s"] = service; w += " AND service = {s:String}"; }
+        if (versions is not null) { a["v"] = versions; w += " AND version IN {v:Array(String)}"; }
         return _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE {InRange} AND pattern_id = {{p:UInt64}}{w} ORDER BY trace_id != '' DESC, ts DESC LIMIT {n}", a, ct);
     }
 

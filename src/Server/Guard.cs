@@ -22,10 +22,12 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> l
         var path = c.Request.Path;
         var api = path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/events") && !path.StartsWithSegments("/api/auth");
         var mcp = path.StartsWithSegments("/mcp");
+        // İzinli ağ kuralı kişileri ilgilendirir; anahtarla gelen istekler (log gönderen sunucular, betikler) her yerden gelebilir
+        if (path.StartsWithSegments("/api/auth") && !_meta.NetworkAllowed(c.Connection.RemoteIpAddress)) { await Fail(c, 403, new { error = "network_not_allowed" }); return; }
         if (api || mcp)
         {
             var key = Key(c.Request);
-            var actor = key is null ? null : _meta.KeyActor(key);
+            var actor = key is null ? null : _meta.KeyActor(key) ?? (c.GetEndpoint()?.Metadata.GetMetadata<ConfigKeyAllowed>() is null ? null : _meta.ConfigActor(key));
             if (actor is null && !mcp && _meta.SessionUser(c.Request.Cookies[Cookie]) is { } u) actor = _meta.ActorOf(u);
             if (actor is null)
             {
@@ -36,8 +38,15 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> l
             // Çerezle gelen yazma isteği aynı siteden olmalı
             if (actor.User is not null && !HttpMethods.IsGet(c.Request.Method) && c.Request.Headers["Sec-Fetch-Site"].ToString() is not ("" or "same-origin" or "none")) { c.Response.StatusCode = 403; return; }
             if (actor.User is { MustChange: true } && !path.StartsWithSegments("/api/me")) { await Fail(c, 403, new { error = "must_change" }); return; }
-            var need = c.GetEndpoint()?.Metadata.GetMetadata<Need>();
-            if (need is null || (need.Permission is { } p && !actor.Can(p))) { await Fail(c, 403, new { error = "forbidden", permission = need?.Permission }); return; }
+            if (actor.User is { } person)
+            {
+                if (!_meta.NetworkAllowed(c.Connection.RemoteIpAddress)) { await Fail(c, 403, new { error = "network_not_allowed" }); return; }
+                if (_meta.MissesSecondStep(person) && !path.StartsWithSegments("/api/me")) { await Fail(c, 403, new { error = "second_step_missing" }); return; }
+            }
+
+            var needs = c.GetEndpoint()?.Metadata.GetOrderedMetadata<Need>() ?? [];
+            var missing = needs.FirstOrDefault(n => n.Permission is { } p && !actor.Can(p));
+            if (needs.Count == 0 || missing is not null) { await Fail(c, 403, new { error = "forbidden", permission = missing?.Permission }); return; }
             c.Items["actor"] = actor;
             var project = c.Request.Headers["X-Project"].ToString() is { Length: > 0 } h ? h : c.Request.Query["project"].ToString();
             var reads = actor.Scope(Perm.Logs);

@@ -2,6 +2,45 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## 0.4.0
+
+- Alert channels for PagerDuty, Discord, Mattermost and ntfy.
+- Create an issue in GitHub, GitLab, Jira or Azure DevOps from an error, and resolve the error when the issue is closed.
+- Maintenance windows, once or weekly: alerts are recorded but not sent.
+- Alerts that nobody acknowledges in time go to a second channel. Acknowledge in the interface or with a link in the message.
+- Daily and weekly reports by e-mail or in a channel.
+- Monitors: scheduled jobs that report in by calling a secret address, with an alert when one fails, runs too long or does not run.
+- Uptime checks for websites, APIs, WebSocket, TCP ports, ping, DNS records, PostgreSQL, MySQL, SQL Server, Redis, MongoDB and RabbitMQ, with response time, availability and a warning before a certificate expires.
+- Import of an Uptime Kuma backup. Tags for monitors, and pause and resume.
+- Status pages that anyone can read without signing in: state and history of your services, incidents, planned maintenance, own domain, optional password, e-mail subscription, Atom feed, badges and JSON. Off until an administrator switches them on.
+- Targets (SLO) for the share of good or fast requests of a service, the remaining error budget, and an alert when it is used up too fast.
+- Alert rules for unusual values: the count or duration compared with the same hours of earlier days, with a preview of when it would have fired.
+- Servers: CPU, memory, disks, network, temperature, GPU and containers of your machines, sent by a small agent or an OpenTelemetry Collector. A click on a chart opens the logs of that server in that minute.
+- Alerts when a server is down, a disk, memory or CPU passes a limit, or a container stops or keeps restarting; one alert per server.
+- Log lines, incidents and the text for an AI agent name the state of the server when it was unusual at that time.
+- Processing rules: extract fields from messages, drop or sample lines, change fields, hide more values, and count lines into a metric while they arrive. Each rule can be tried on recent lines before it is saved.
+- Service map: who calls whom, with databases, queues and outside services, request rate, errors and p95.
+- Metrics page: search every metric, split and filter it, put it on a dashboard or make an alert from it.
+- A page for each operation: rate, errors, spread of durations, slowest and failed requests, before and after a deploy.
+- Compare: what errors, slow requests or a search of your own have in common compared with the rest.
+- Logs: extra columns, compact or full-text rows, jump to a time.
+- Dashboards: text, a service and environment choice for all charts, full screen, duplicate.
+- More inputs: syslog over UDP, TCP and TLS, Splunk HTTP Event Collector, Fluentd and Fluent Bit "forward", AWS Data Firehose with CloudWatch Logs, and JSON with any field names. Syslog and forward are off until you set their port.
+- AI with a provider of your choice: Anthropic, or any OpenAI-compatible server such as OpenAI, Azure OpenAI, Ollama, vLLM or LM Studio. Daily limits, and calls and tokens per day. The AI page moved from Connect to Settings.
+- Ask AI: questions about the logs in your own words, with the steps taken and links to the lines, traces and patterns behind the answer.
+- Describe a search in a sentence; the query is checked and shown before it runs.
+- Optional short AI explanation in alerts about new errors.
+- Settings as code: export and import projects, channels, roles, rules, dashboards, searches, retention and more as one JSON file, with a comparison before anything is written.
+- Source maps: upload them from CI, and errors of minified JavaScript show the original file, line, function and code.
+- Links to code: lines of a stack trace open in GitHub, GitLab, Bitbucket, Azure DevOps or an address of your own, at the deployed commit.
+- Error page: comments with mentions, a timeline, affected versions, services, hosts, users and sessions, and merging errors that have the same cause.
+- Deploys from GitHub and GitLab webhooks, without a step in CI. For an error that is new after a deploy, the commits that changed the failing files are listed first.
+- Share one log line or incident with a read-only link that expires. Off until an administrator switches it on.
+- Passkeys for accounts with a password.
+- User directory: Entra ID, Okta and others create, change and switch off accounts through SCIM 2.0.
+- Security policy: required second step, shortest password, session lifetime and allowed networks. The activity log can be downloaded and sent to a webhook.
+- API description at `/api/openapi.json` and in [docs/api.md](docs/api.md), a command line tool, and `/metrics` for Prometheus (off until you set a token).
+
 ## 0.3.0
 
 After the upgrade everyone has to sign in once more. Tables are changed at the first start, which takes seconds. Make a copy of the volumes, or a backup, before you upgrade.

@@ -19,6 +19,8 @@ public sealed class Settings
     public string IngestKey = "";
     public int RetentionDays = 30;
     public int PatternRetentionDays = 400;
+    /// <summary>Adres yoklamalarının sonuçları. İşlerin haberleri her zaman 400 gün saklanır.</summary>
+    public int MonitorRetentionDays = 90;
     public long QueueMaxBytes = 10L << 30;
     public long MinFreeDiskBytes = 1L << 30;
     public int SegmentBytes = 24 << 20;
@@ -34,6 +36,7 @@ public sealed class Settings
     public bool OpenIngest;
     public string AiKey = "";
     public string AiModel = "";
+    public string AiUrl = "";
     /// <summary>Veritabanındaki sırları şifreler; kaybolursa sırlar yeniden girilir.</summary>
     public string SecretKey = "";
     /// <summary>Sunucu yalnızca bir ters vekilin arkasından erişiliyorsa açılır: istemci adresi ve https bilgisi X-Forwarded-* başlıklarından okunur.</summary>
@@ -41,13 +44,36 @@ public sealed class Settings
     /// <summary>Uyarı kuralları bu aralıkla denetlenir.</summary>
     public int AlertSeconds = 30;
     public int JanitorSeconds = 15;
+    /// <summary>Sunucu ölçümlerinin dakikalık ve on dakikalık özetleri bu kadar gün saklanır.</summary>
+    public int HostMinuteDays = 14, HostDays = 180;
 
     /// <summary>GELF için UDP ve TCP kapısı; 0 kapalı. Bu kapı anahtar sormaz.</summary>
     public int GelfPort;
     public string GelfProject = "";
 
+    /// <summary>Syslog kapıları (biri UDP ve TCP, diğeri TLS); 0 kapalı. Anahtar verilirse proje ve kota ondan, verilmezse projeden gelir.</summary>
+    public int SyslogPort, SyslogTlsPort;
+    public string SyslogProject = "", SyslogKey = "", SyslogTimeZone = "UTC";
+    /// <summary>Fluentd ve Fluent Bit'in "forward" kapıları; anahtar verilirse gönderen onu paylaşılan anahtar olarak kanıtlar.</summary>
+    public int ForwardPort, ForwardTlsPort;
+    public string ForwardProject = "", ForwardKey = "";
+    /// <summary>TLS kapılarının PEM dosyaları. İstemci otoritesi verilirse yalnızca onun imzaladığı sertifikayla bağlanılır.</summary>
+    public string ListenTlsCert = "", ListenTlsKey = "", ListenTlsClientCa = "";
+
     /// <summary>Yedeklerin gideceği yer: S3 uyumlu depo ya da veritabanıyla ortak klasör. İkisi de boşsa yedek kapalıdır.</summary>
     public string BackupS3Url = "", BackupS3Key = "", BackupS3Secret = "", BackupS3Region = "us-east-1", BackupDir = "";
+
+    /// <summary>/metrics adresi yalnızca anahtarı verilmişse ya da açıkça açılmışsa cevap verir.</summary>
+    public string MetricsToken = "";
+    public bool Metrics;
+    /// <summary>Güvenlik kurallarını (izinli ağlar, zorunlu ikinci adım) uygulamaz. Kendini dışarıda bırakan yönetici içindir.</summary>
+    public bool PolicyOff;
+    /// <summary>Kapatılırsa /status altındaki sayfalar arayüzden de açılamaz.</summary>
+    public bool StatusPages = true;
+
+    /// <summary>Bu kadar gün ne yüklenen ne kullanılan source map silinir. Sınır, sıkıştırılmış toplam boyuttur.</summary>
+    public int SourceMapDays = 90;
+    public long SourceMapMaxBytes = 5L << 30;
 
     public bool Ingests => Role is "all" or "ingest";
     public bool Queries => Role is "all" or "query";
@@ -69,7 +95,10 @@ public sealed class Settings
         x.IngestKey = S("INGEST_KEY", "");
         x.RetentionDays = (int)L("RETENTION_DAYS", x.RetentionDays);
         x.PatternRetentionDays = (int)L("PATTERN_RETENTION_DAYS", x.PatternRetentionDays);
-        x.QueueMaxBytes = L("QUEUE_MAX_MB", x.QueueMaxBytes >> 20) << 20;
+        x.MonitorRetentionDays = (int)Math.Clamp(L("MONITOR_RETENTION_DAYS", x.MonitorRetentionDays), 1, 3650);
+        x.HostMinuteDays = (int)Math.Clamp(L("HOST_MINUTE_DAYS", x.HostMinuteDays), 1, 3650);
+        x.HostDays = (int)Math.Clamp(L("HOST_DAYS", x.HostDays), 1, 3650);
+        x.QueueMaxBytes = L("QUEUE_MAX_MB",x.QueueMaxBytes >> 20) << 20;
         x.MinFreeDiskBytes = L("MIN_FREE_DISK_MB", x.MinFreeDiskBytes >> 20) << 20;
         x.SegmentBytes = (int)L("SEGMENT_MB", x.SegmentBytes >> 20) << 20;
         x.FlushMs = (int)L("FLUSH_MS", x.FlushMs);
@@ -82,16 +111,35 @@ public sealed class Settings
         x.OpenIngest = B("OPEN_INGEST", false);
         x.AiKey = S("AI_KEY", "");
         x.AiModel = S("AI_MODEL", "");
+        x.AiUrl = S("AI_URL", "");
         x.SecretKey = S("SECRET_KEY", "");
         x.TrustProxy = B("TRUST_PROXY", false);
         x.AlertSeconds = (int)Math.Clamp(L("ALERT_SECONDS", x.AlertSeconds), 2, 3600);
         x.GelfPort = (int)Math.Clamp(L("GELF_PORT", 0), 0, 65535);
         x.GelfProject = S("GELF_PROJECT", "");
+        x.SyslogPort = (int)Math.Clamp(L("SYSLOG_PORT", 0), 0, 65535);
+        x.SyslogTlsPort = (int)Math.Clamp(L("SYSLOG_TLS_PORT", 0), 0, 65535);
+        x.SyslogProject = S("SYSLOG_PROJECT", "");
+        x.SyslogKey = S("SYSLOG_KEY", "");
+        x.SyslogTimeZone = S("SYSLOG_TIMEZONE", x.SyslogTimeZone);
+        x.ForwardPort = (int)Math.Clamp(L("FORWARD_PORT", 0), 0, 65535);
+        x.ForwardTlsPort = (int)Math.Clamp(L("FORWARD_TLS_PORT", 0), 0, 65535);
+        x.ForwardProject = S("FORWARD_PROJECT", "");
+        x.ForwardKey = S("FORWARD_KEY", "");
+        x.ListenTlsCert = S("LISTEN_TLS_CERT", "");
+        x.ListenTlsKey = S("LISTEN_TLS_KEY", "");
+        x.ListenTlsClientCa = S("LISTEN_TLS_CLIENT_CA", "");
         x.BackupS3Url = S("BACKUP_S3_URL", "");
         x.BackupS3Key = S("BACKUP_S3_KEY", "");
         x.BackupS3Secret = S("BACKUP_S3_SECRET", "");
         x.BackupS3Region = S("BACKUP_S3_REGION", x.BackupS3Region);
         x.BackupDir = S("BACKUP_DIR", "");
+        x.SourceMapDays = (int)Math.Clamp(L("SOURCEMAP_DAYS", x.SourceMapDays), 1, 3650);
+        x.SourceMapMaxBytes = Math.Max(1, L("SOURCEMAP_MAX_MB", x.SourceMapMaxBytes >> 20)) << 20;
+        x.MetricsToken = S("METRICS_TOKEN", "");
+        x.Metrics = B("METRICS", x.MetricsToken.Length > 0);
+        x.PolicyOff = B("POLICY_OFF", false);
+        x.StatusPages = B("STATUS_PAGES", true);
         x.JanitorSeconds = (int)Math.Clamp(L("JANITOR_SECONDS", x.JanitorSeconds), 1, 3600);
         if (!System.Text.RegularExpressions.Regex.IsMatch(x.Database, "^[A-Za-z_][A-Za-z0-9_]*$")) throw new InvalidOperationException("invalid database name");
         if (x.ClickHouseUrl.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is var urls && (urls.Length == 0 || urls.Any(u => !Uri.TryCreate(u, UriKind.Absolute, out var a) || a.Scheme is not ("http" or "https")))) throw new InvalidOperationException($"{Prefix}CLICKHOUSE_URL must be an address like http://host:8123, or several of them: ',' between replicas, ';' between shards");

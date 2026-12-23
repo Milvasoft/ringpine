@@ -39,6 +39,8 @@ export const short = (n: number | string) => new Intl.NumberFormat(loc(), { nota
 export const percent = (n: number) => new Intl.NumberFormat(loc(), { style: 'percent', maximumFractionDigits: 1 }).format(n)
 export const sizes = () => (lang === 'fr' ? ['o', 'Ko', 'Mo', 'Go', 'To', 'Po'] : ['B', 'KB', 'MB', 'GB', 'TB', 'PB'])
 export const bytes = (n: number | string) => { let v = Number(n), i = 0; const u = sizes(); while (v >= 1000 && i < 5) { v /= 1000; i++ } return `${num(v)} ${u[i]}` }
+/** Bellek 1024'lük katlarla söylenir: 16 GB takılı makine 17,2 GB görünmesin. */
+export const memory = (n: number | string) => { let v = Number(n), i = 0; const u = sizes(); while (v >= 1024 && i < 5) { v /= 1024; i++ } return `${num(v)} ${u[i]}` }
 export const clock = (s: string, ms = true) => { const d = new Date(s); return d.toLocaleTimeString(loc(), { hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' }) + (ms ? '.' + String(d.getMilliseconds()).padStart(3, '0') : '') }
 export const date = (s: string) => new Date(s).toLocaleDateString(loc(), { day: 'numeric', month: 'short', year: 'numeric' })
 export const day = (s: string) => new Date(s).toLocaleDateString(loc(), { day: 'numeric', month: 'short' })
