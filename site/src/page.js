@@ -1,4 +1,4 @@
-import { BENCH, CHANNELS, CHAOS, CLIENTS, CMD, DASH, ERROR_TYPES, HOSTING, INCIDENT, LIMITS, LOAD, MORE, NEXT, PATTERNS, SHIPPERS, TOOLS, TOTAL, VERSION } from './facts.js'
+import { BENCH, CHANNELS, CHAOS, CLIENTS, CMD, DASH, ERROR_TYPES, HOSTING, INCIDENT, LIMITS, LOAD, MORE, WATCH, PATTERNS, SHIPPERS, TOOLS, TOTAL, VERSION } from './facts.js'
 import { LANGS, REPO, SITE_URL } from './config.js'
 import { BINS, DEPLOY_BIN, lines, series } from './demo.js'
 import { mask, pattern } from './rules.js'
@@ -68,7 +68,7 @@ function page(lang, { css, js, fonts, dev }) {
   <details class="langs burger"><summary aria-label="${t.nav.menu}" title="${t.nav.menu}">${icon.menu}</summary><nav aria-label="${t.nav.menu}"><ul>${['how', 'agents', 'inputs', 'host', 'limits'].map((k) => `<li><a href="#${k}">${t.nav[k]}</a></li>`).join('')}<li><a href="${REPO}">${t.nav.github}</a></li></ul></nav></details></div>
 </header>
 <main id="main" tabindex="-1">
-${scene()}${how()}${agents()}${logs()}${trace()}${alerts()}${loss()}${inputs()}${host()}${more()}${next()}${limits()}${start()}
+${scene()}${how()}${agents()}${logs()}${trace()}${alerts()}${loss()}${inputs()}${host()}${watch()}${more()}${limits()}${start()}
 </main>
 <footer class="foot wrap">
   <a class="brand" href="#top"><img class="onlight" src="/symbol.svg" alt="" width="30" height="30"><img class="ondark" src="/symbol-dark.svg" alt="" width="30" height="30"><span translate="no">Ringpine</span></a>
@@ -196,26 +196,26 @@ ${scene()}${how()}${agents()}${logs()}${trace()}${alerts()}${loss()}${inputs()}$
 
   function more() { const m = t.more; return `<section class="more wrap sec" id="more"><h2>${fill(m.h, { v: VERSION })}</h2><dl>${MORE.map((id) => `<div><dt>${m.items[id][0]}</dt><dd>${m.items[id][1]}</dd></div>`).join('')}</dl></section>` }
   /** Parts that are written but not released. Everything drawn here is sample data and says so. */
-  function next() {
-    const n = t.next, pct = (x, d = 1) => nf(x, { style: 'percent', minimumFractionDigits: d, maximumFractionDigits: d }), at = Object.fromEntries(NEXT.nodes.map((x) => [x.id, x])), W = 116, H = 56
+  function watch() {
+    const n = t.watch, pct = (x, d = 1) => nf(x, { style: 'percent', minimumFractionDigits: d, maximumFractionDigits: d }), at = Object.fromEntries(WATCH.nodes.map((x) => [x.id, x])), W = 116, H = 56
     const state = (x) => (x.kind ? x.kind : x.bad ? fill(n.map.bad, { p: pct(x.bad / x.all) }) : n.map.ok)
     const wire = ([a, b]) => { const p = at[a], q = at[b], x1 = p.x + W, y1 = p.y + H / 2, y2 = q.y + H / 2; return `<path class="wr${q.bad ? ' bad' : ''}" d="M${x1} ${y1}C${x1 + 26} ${y1} ${q.x - 26} ${y2} ${q.x} ${y2}"/>` }
-    const label = NEXT.calls.map(([a, b]) => `${a} → ${b} (${state(at[b])})`).join(', ')
-    const map = `<svg class="topo smap" viewBox="0 0 620 304" role="img" aria-label="${label}">${NEXT.calls.map(wire).join('')}${NEXT.nodes.map((x) => `<g class="nd ${x.kind ? 'dbs' : x.bad ? 'bad' : ''}" transform="translate(${x.x} ${x.y})"><rect width="${W}" height="${H}" rx="11"/><text x="${W / 2}" y="25">${x.id}</text><text class="s" x="${W / 2}" y="43">${state(x)}</text></g>`).join('')}</svg>`
-    const T = NEXT.tall, down = ([a, b]) => { const x1 = T[a][0] + 54, y1 = T[a][1] + 54, x2 = T[b][0] + 54, y2 = T[b][1], m = (y1 + y2) / 2; return `<path class="wr${at[b].bad ? ' bad' : ''}" d="M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y2}"/>` }
-    const tall = `<svg class="topo smap tall" viewBox="0 0 340 328" role="img" aria-label="${label}">${NEXT.calls.map(down).join('')}${NEXT.nodes.map((x) => `<g class="nd ${x.kind ? 'dbs' : x.bad ? 'bad' : ''}" transform="translate(${T[x.id].join(' ')})"><rect width="108" height="54" rx="11"/><text x="54" y="24">${x.id}</text><text class="s" x="54" y="42">${state(x)}</text></g>`).join('')}</svg>`
+    const label = WATCH.calls.map(([a, b]) => `${a} → ${b} (${state(at[b])})`).join(', ')
+    const map = `<svg class="topo smap" viewBox="0 0 620 304" role="img" aria-label="${label}">${WATCH.calls.map(wire).join('')}${WATCH.nodes.map((x) => `<g class="nd ${x.kind ? 'dbs' : x.bad ? 'bad' : ''}" transform="translate(${x.x} ${x.y})"><rect width="${W}" height="${H}" rx="11"/><text x="${W / 2}" y="25">${x.id}</text><text class="s" x="${W / 2}" y="43">${state(x)}</text></g>`).join('')}</svg>`
+    const T = WATCH.tall, down = ([a, b]) => { const x1 = T[a][0] + 54, y1 = T[a][1] + 54, x2 = T[b][0] + 54, y2 = T[b][1], m = (y1 + y2) / 2; return `<path class="wr${at[b].bad ? ' bad' : ''}" d="M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y2}"/>` }
+    const tall = `<svg class="topo smap tall" viewBox="0 0 340 328" role="img" aria-label="${label}">${WATCH.calls.map(down).join('')}${WATCH.nodes.map((x) => `<g class="nd ${x.kind ? 'dbs' : x.bad ? 'bad' : ''}" transform="translate(${T[x.id].join(' ')})"><rect width="108" height="54" rx="11"/><text x="54" y="24">${x.id}</text><text class="s" x="54" y="42">${state(x)}</text></g>`).join('')}</svg>`
     const meter = (v) => `<td><span class="mt${v >= 90 ? ' hot' : ''}"><i style="--v:${v / 100}"></i></span><b>${pct(v / 100, 0)}</b></td>`
-    const hosts = `<table class="hosts"><thead><tr>${n.hosts.cols.map((c) => `<th scope="col">${c}</th>`).join('')}</tr></thead><tbody>${NEXT.hosts.map(([name, ...v]) => `<tr><th scope="row">${name}</th>${v.map(meter).join('')}</tr>`).join('')}</tbody><thead><tr><th scope="col">${n.hosts.box}</th><th scope="col">${n.hosts.cols[1]}</th><th scope="col">${n.hosts.cols[2]}</th><th scope="col">${n.hosts.state}</th></tr></thead><tbody>${NEXT.boxes.map(([name, ...v]) => `<tr><th scope="row">${name}</th>${v.map(meter).join('')}<td class="run">${n.hosts.run}</td></tr>`).join('')}</tbody></table>`
-    const a = NEXT.alert, d = n.duty, w = { n: a.wait }
+    const hosts = `<table class="hosts"><thead><tr>${n.hosts.cols.map((c) => `<th scope="col">${c}</th>`).join('')}</tr></thead><tbody>${WATCH.hosts.map(([name, ...v]) => `<tr><th scope="row">${name}</th>${v.map(meter).join('')}</tr>`).join('')}</tbody><thead><tr><th scope="col">${n.hosts.box}</th><th scope="col">${n.hosts.cols[1]}</th><th scope="col">${n.hosts.cols[2]}</th><th scope="col">${n.hosts.state}</th></tr></thead><tbody>${WATCH.boxes.map(([name, ...v]) => `<tr><th scope="row">${name}</th>${v.map(meter).join('')}<td class="run">${n.hosts.run}</td></tr>`).join('')}</tbody></table>`
+    const a = WATCH.alert, d = n.duty, w = { n: a.wait }
     const duty = `<div class="duty" id="duty" data-s="late"><div class="dt"><b>${fill(d.title, { n: a.disk, host: a.host })}</b><span>${fill(d.sub, { n: a.limit })}</span></div><ol><li><i></i>${fill(d.first, { to: a.first })}</li><li class="wait"><i></i><span class="w1">${fill(d.wait, w)}</span><span class="w2">${fill(d.late, w)}</span><span class="w3">${fill(d.taken, { to: a.second })}</span><em></em></li><li class="sec"><i></i>${fill(d.second, { to: a.second })}</li></ol><p class="yjs"><button type="button" class="btn small" id="take" data-tour="next-alert-take" data-again="${d.again}" data-ack="${d.ack}">${d.again}</button><span class="meta">${fill(d.note, w)}</span></p><p class="sr" role="status"></p></div>`
-    const up = `<div class="stat"><div class="sh"><b>${n.up.page}</b><span><i></i>${n.up.state}</span></div>${NEXT.parts.map(([id, bad]) => {
-      const lost = Object.values(bad).reduce((x, y) => x + y, 0), share = Math.floor(((NEXT.days * 1440 - lost) * 10000) / (NEXT.days * 1440)) / 10000
-      const bars = { ok: '', deg: '', down: '' }; for (let i = 0; i < NEXT.days; i++) bars[!bad[i] ? 'ok' : bad[i] * 10 >= 1440 ? 'down' : 'deg'] += `M${i * 4} 0h2.7v30h-2.7z`
-      return `<div class="sp"><h4>${n.up.parts[id]}</h4><p>${fill(n.up.share, { p: pct(share, share === 1 ? 0 : 2), n: NEXT.days })}</p><svg viewBox="0 0 358.7 30" preserveAspectRatio="none" aria-hidden="true">${Object.entries(bars).filter(([, v]) => v).map(([k, v]) => `<path class="${k}" d="${v}"/>`).join('')}</svg></div>`
-    }).join('')}<p class="se"><span>${fill(n.up.from, { n: NEXT.days })}</span><span>${n.up.to}</span></p></div>`
-    const ai = `<div class="chat"><p class="q">${n.ai.q}</p><ol>${NEXT.steps.map((s) => `<li class="mono" translate="no">${s}</li>`).join('')}</ol><p class="an">${fill(n.ai.a, { v: INCIDENT.to, n: INCIDENT.count, file: `<span class="mono">${INCIDENT.file}:${INCIDENT.line}</span>` })}</p><p class="ln">${n.ai.links.map((x, i) => `<a href="#${['how', 'logs', 'trace'][i]}" data-tour="next-ai-${['incident', 'pattern', 'trace'][i]}">${x}</a>`).join('')}</p></div>`
+    const up = `<div class="stat"><div class="sh"><b>${n.up.page}</b><span><i></i>${n.up.state}</span></div>${WATCH.parts.map(([id, bad]) => {
+      const lost = Object.values(bad).reduce((x, y) => x + y, 0), share = Math.floor(((WATCH.days * 1440 - lost) * 10000) / (WATCH.days * 1440)) / 10000
+      const bars = { ok: '', deg: '', down: '' }; for (let i = 0; i < WATCH.days; i++) bars[!bad[i] ? 'ok' : bad[i] * 10 >= 1440 ? 'down' : 'deg'] += `M${i * 4} 0h2.7v30h-2.7z`
+      return `<div class="sp"><h4>${n.up.parts[id]}</h4><p>${fill(n.up.share, { p: pct(share, share === 1 ? 0 : 2), n: WATCH.days })}</p><svg viewBox="0 0 358.7 30" preserveAspectRatio="none" aria-hidden="true">${Object.entries(bars).filter(([, v]) => v).map(([k, v]) => `<path class="${k}" d="${v}"/>`).join('')}</svg></div>`
+    }).join('')}<p class="se"><span>${fill(n.up.from, { n: WATCH.days })}</span><span>${n.up.to}</span></p></div>`
+    const ai = `<div class="chat"><p class="q">${n.ai.q}</p><ol>${WATCH.steps.map((s) => `<li class="mono" translate="no">${s}</li>`).join('')}</ol><p class="an">${fill(n.ai.a, { v: INCIDENT.to, n: INCIDENT.count, file: `<span class="mono">${INCIDENT.file}:${INCIDENT.line}</span>` })}</p><p class="ln">${n.ai.links.map((x, i) => `<a href="#${['how', 'logs', 'trace'][i]}" data-tour="next-ai-${['incident', 'pattern', 'trace'][i]}">${x}</a>`).join('')}</p></div>`
     const part = (id, art, tag = n.sample) => `<article class="nx n-${id}"><div class="nt"><h3>${n[id].h}</h3><p>${n[id].p}</p></div><div class="na">${art}<p class="meta">${tag}</p></div></article>`
-    return `<section class="next sec" id="next"><div class="wrap"><div class="head"><h2>${n.h}</h2><p>${n.p}</p></div><div class="ng">${part('map', map + tall, n.map.cap)}${part('hosts', hosts)}${part('duty', duty)}${part('up', up)}${part('ai', ai, n.ai.eg)}</div></div></section>`
+    return `<section class="next sec" id="watch"><div class="wrap"><div class="head"><h2>${n.h}</h2><p>${n.p}</p></div><div class="ng">${part('map', map + tall, n.map.cap)}${part('hosts', hosts)}${part('duty', duty)}${part('up', up)}${part('ai', ai, n.ai.eg)}</div></div></section>`
   }
   function limits() { const m = t.limits; return `<section class="limits sec" id="limits"><div class="wrap"><div class="head"><h2>${m.h}</h2><p>${m.p}</p></div><ul>${LIMITS.map((id) => `<li><b>${fill(m.items[id][0], { v: VERSION })}</b> ${m.items[id][1]}</li>`).join('')}</ul></div></section>` }
   function start() {

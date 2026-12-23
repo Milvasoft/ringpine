@@ -1,8 +1,8 @@
 // Every number, name and command on the site comes from here. Texts per language are in i18n/.
-// Sources: README.md, CHANGELOG.md, docs/operations.md, docs/measurements.md and docs/images of the same version.
-export const VERSION = '0.3.0'
+// Sources: README.md, CHANGELOG.md, docs/operations.md and docs/measurements.md of the same version.
+export const VERSION = '0.4.0'
 
-/** Demo shop, 6 hours, as on docs/images/logs.png and incident.png. The counts add up to the 48,306 lines shown there. */
+/** Demo shop, 6 hours of tools/demo.mjs. The counts add up to 48,306 lines. */
 export const PATTERNS = [
   { svc: 'gateway', lv: 'info', t: 'HTTP {Method} {Path} started', n: 9081 },
   { svc: 'checkout', lv: 'info', t: 'Checkout started for order {OrderId} by {Email}', n: 9081 },
@@ -36,7 +36,7 @@ export const INCIDENT = {
   ],
 }
 
-/** docs/images/dashboard.png: the same six hours against the six before. */
+/** The same six hours against the six before. */
 export const DASH = [{ id: 'errors', now: 970, was: 123 }, { id: 'requests', now: 9053, was: 8980 }, { id: 'charged', now: 8530, was: 8875 }, { id: 'slow', now: 264, was: 264, ms: true }]
 export const ERROR_TYPES = [{ name: 'System.NullReferenceException', n: 418 }, { name: 'System.TimeoutException', n: 134 }]
 
@@ -79,17 +79,17 @@ export const SHIPPERS = [
   { name: 'Loki', from: 'Promtail, Alloy, Fluent Bit', at: '/loki/api/v1/push' },
   { name: 'Graylog (GELF)', from: 'HTTP, UDP, TCP', at: '/gelf' },
   { name: 'Seq (CLEF)', from: 'Serilog', at: '/' },
+  { name: 'Splunk HEC', from: 'Splunk forwarders, Docker, Kafka Connect', at: '/services/collector' },
 ]
-export const CHANNELS = ['Slack', 'Teams', 'Google Chat', 'Telegram', 'Webhook']
+export const CHANNELS = ['Slack', 'Teams', 'Discord', 'Mattermost', 'Google Chat', 'Telegram', 'ntfy', 'PagerDuty', 'Webhook']
 
 /** Shown in this order; texts in i18n under `more.items`. Add an id here and its text there to extend the list. */
 export const MORE = ['masking', 'issues', 'projects', 'sso', 'audit', 'dashboards', 'retention', 'cold', 'backup', 'languages']
 export const LIMITS = ['status', 'bench', 'hardware', 'skew', 'replicas', 'saml', 'masking']
 
-/** The section "What comes next": parts that exist in the code but are in no release yet. When they are released, move their facts up.
- *  Calls are those of tools/demo.mjs; `bad` of `all` requests failed, from the pattern counts above. The other values are samples. */
+/** The section "It watches more than logs". Calls are those of tools/demo.mjs; `bad` of `all` requests failed, from the pattern counts above. The other values are samples. */
 const count = (svc, lv) => PATTERNS.filter((p) => p.svc === svc && lv.includes(p.lv)).reduce((a, p) => a + p.n, 0), ASKED = PATTERNS[0].n, PAID = PATTERNS[3].n + PATTERNS[8].n
-export const NEXT = {
+export const WATCH = {
   nodes: [
     { id: 'gateway', x: 0, y: 124, all: ASKED, bad: count('gateway', ['warn', 'error']) },
     { id: 'checkout', x: 168, y: 124, all: ASKED, bad: count('checkout', ['error']) },

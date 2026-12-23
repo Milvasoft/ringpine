@@ -42,7 +42,7 @@ SITE_URL=https://example.com npm run build
 1. Add its id to the right list in `src/facts.js`, for example `MORE`.
 2. Add its text under the same id in all four files in `src/i18n/`.
 3. When the version changes, update `VERSION` in `src/facts.js`.
-4. The section "What comes next" shows parts that are in no release yet (`NEXT` in `src/facts.js`, `next` in the language files). When they are released, move their texts to the sections above and remove `${next()}` from `src/page.js`.
+4. The section "It watches more than logs" (`WATCH` in `src/facts.js`, `watch` in the language files) holds the larger pictures: service map, servers, alerts that move on, status page and Ask AI.
 
 ## Social image
 
