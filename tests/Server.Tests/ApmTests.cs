@@ -15,9 +15,10 @@ public class ApmTests
     public void Spans_that_arrive_very_late_reach_the_map()
     {
         long W(int hour, int minute) => new DateTimeOffset(At(hour, minute)).ToUnixTimeSeconds();
-        Assert.Empty(CallMap.Grown(null, new() { [W(9, 0)] = 5 })); // ilk bakış: karşılaştıracak sayı yok
+        Assert.Equal([W(9, 10), W(9, 0)], CallMap.Grown(null, new() { [W(9, 0)] = 5, [W(9, 10)] = 2 }, At(12, 0))); // ilk bakış: pencereler boşken yazılmış olabilir
         var seen = new CallMap.Seen(At(8, 0), At(11, 50), new() { [W(9, 0)] = 5, [W(9, 10)] = 7 });
-        Assert.Equal([W(10, 0), W(9, 10)], CallMap.Grown(seen, new() { [W(7, 50)] = 9, [W(9, 0)] = 5, [W(9, 10)] = 8, [W(10, 0)] = 1, [W(11, 50)] = 4 }));
+        Assert.Equal([W(10, 0), W(9, 10)], CallMap.Grown(seen, new() { [W(7, 50)] = 9, [W(9, 0)] = 5, [W(9, 10)] = 8, [W(10, 0)] = 1, [W(11, 50)] = 4 }, At(12, 0)));
+        Assert.Equal([W(11, 50), W(11, 40)], CallMap.Grown(seen with { To = At(11, 40) }, new() { [W(9, 0)] = 5, [W(11, 40)] = 3, [W(11, 50)] = 4 }, At(12, 0))); // uzun aradan sonra
     }
 
     [Fact]

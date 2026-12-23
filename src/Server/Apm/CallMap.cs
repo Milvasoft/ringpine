@@ -97,9 +97,9 @@ public sealed class CallMap(ClickHouse ch, MetaStore meta, Bootstrap boot, ILogg
             new Dictionary<string, object> { ["from"] = to - History, ["to"] = to }, ct);
         var counts = rows.ToDictionary(r => (long)LogQueries.Num(r, "w"), r => (long)LogQueries.Num(r, "n"));
         var seen = await _meta.Get("state", "calls-seen", ct) is { } v ? v.Deserialize<Seen>() : null;
-        foreach (var w in Grown(seen, counts))
+        foreach (var w in Grown(seen, counts, to))
         {
-            if (Environment.TickCount64 > end || !await _meta.Lease("calls", TimeSpan.FromMinutes(3), ct)) { counts[w] = seen!.Counts.GetValueOrDefault(w); continue; } // sonraki turda
+            if (Environment.TickCount64 > end || !await _meta.Lease("calls", TimeSpan.FromMinutes(3), ct)) { counts[w] = seen?.Counts.GetValueOrDefault(w) ?? 0; continue; } // sonraki turda
             var from = DateTimeOffset.FromUnixTimeSeconds(w).UtcDateTime;
             await Write(from, from + Window, ct);
         }
@@ -107,9 +107,17 @@ public sealed class CallMap(ClickHouse ch, MetaStore meta, Bootstrap boot, ILogg
         await _meta.Put("state", "calls-seen", JsonSerializer.Serialize(new Seen(to - History, to, counts)), ct);
     }
 
-    /// <summary>Son bakıştan beri büyüyen pencereler, yeniden eskiye. İlk bakışta ve yeni dolan pencerelerde karşılaştıracak sayı yoktur.</summary>
-    internal static List<long> Grown(Seen? seen, Dictionary<long, long> now) => seen is null ? [] :
-        [.. now.Where(x => x.Key >= new DateTimeOffset(seen.From).ToUnixTimeSeconds() && x.Key < new DateTimeOffset(seen.To).ToUnixTimeSeconds() && x.Value > seen.Counts.GetValueOrDefault(x.Key)).Select(x => x.Key).OrderDescending()];
+    /// <summary>
+    /// Son bakıştan beri büyüyen pencereler, yeniden eskiye. Yeni dolan tek pencere az önce iki kez yazıldığı için atlanır.
+    /// İlk bakışta ya da uzun aradan sonra pencerenin yazıldığı anda kaç adım olduğu bilinmez (boşken yazılmış olabilir); hepsi bir kez daha yazılır.
+    /// </summary>
+    internal static List<long> Grown(Seen? seen, Dictionary<long, long> now, DateTime to)
+    {
+        static long Unix(DateTime t) => new DateTimeOffset(t).ToUnixTimeSeconds();
+        if (seen is null) return [.. now.Keys.OrderDescending()];
+        var away = to - seen.To > Window;
+        return [.. now.Where(x => x.Key >= Unix(seen.From) && (x.Key < Unix(seen.To) ? x.Value > seen.Counts.GetValueOrDefault(x.Key) : away)).Select(x => x.Key).OrderDescending()];
+    }
 
     private async Task Write(DateTime from, DateTime to, CancellationToken ct)
     {
