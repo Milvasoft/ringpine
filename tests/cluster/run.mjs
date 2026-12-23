@@ -70,12 +70,26 @@ try {
   compose('up', '-d', name.b2)
   ok('an empty replica gets its tables and data back', await until(async () => { const [, , b, b2] = await each('SELECT count() FROM logs.logs'); return b2 > 0 && Math.abs(b - b2) < 200 && (await states()) === '2222' }, 90e3), [await each('SELECT count() FROM logs.logs'), await hosts()])
 
+  // ---- onarımı yarım kalmış kopya: tablolar var, sayaçları besleyen görünüm yok. Diğer kopya kapanınca satır oraya sayaçsız yazılmamalı
+  const summed = async () => Number(await sql('SELECT sum(count) FROM logs_all.pattern_minutes', DB.a))
+  stop = true; await flow; stop = false
+  await until(async () => (await total()) === sent)
+  await sql('DROP TABLE logs.pattern_minutes_mv SYNC', DB.b2)
+  const views = async () => Number(await sql("SELECT count() FROM system.tables WHERE database = 'logs' AND engine = 'MaterializedView'", DB.b2)), all4 = Number(await sql("SELECT count() FROM system.tables WHERE database = 'logs' AND engine = 'MaterializedView'", DB.b))
+  ok('a missing view is put back', await until(async () => (await views()) === all4 && (await states()) === '2222', 30e3), [await views(), all4, await hosts()])
+  compose('stop', '-t', '2', name.b)
+  for (let i = 0; i < 20; i++) { await batch(20); await sleep(50) }
+  ok('the counts have every line', await until(async () => (await summed()) === sent && (await total()) === sent, 60e3), [await summed(), await total(), sent])
+  compose('start', name.b)
+  await until(async () => (await states()) === '2222', 60e3)
+  const flow2 = (async () => { while (!stop) { await batch(20); await sleep(100) } })()
+
   // ---- bir parça tümüyle kapanır; satırlar diğerine gider ya da kuyrukta bekler
   compose('stop', '-t', '2', name.b, name.b2)
   await sleep(4000)
   compose('start', name.b, name.b2)
   await until(async () => (await states()) === '2222', 60e3)
-  stop = true; await flow
+  stop = true; await flow2
   ok('nothing is lost and nothing is written twice', await until(async () => (await total()) === sent, 120e3), [await total(), sent, lost])
   ok('replicas are equal again', await until(async () => { const [a, a2, b, b2] = await each('SELECT count() FROM logs.logs'); return a === a2 && b === b2 && a + b === sent }, 60e3), await each('SELECT count() FROM logs.logs'))
 

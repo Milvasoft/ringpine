@@ -61,8 +61,8 @@ export async function server(db, port, env = {}) {
     return c
   }
   s.send = async (lines, key = 'test-ingest') => fetch(base + '/ingest', { method: 'POST', headers: { 'x-api-key': key }, body: lines.map((l) => JSON.stringify({ '@t': new Date().toISOString(), ...l })).join('\n') })
-  /** Sayı istenen değere gelene kadar bekler. */
-  s.rows = (n, where = '1') => until(async () => Number(await sql(`SELECT count() FROM ${db}.logs WHERE ${where}`)) >= n)
+  /** Sayı istenen değere gelene ve yazma bitene kadar bekler: satır, aynı yazmanın sayaçlarından az önce görünür. */
+  s.rows = (n, where = '1') => until(async () => Number(await sql(`SELECT count() FROM ${db}.logs WHERE ${where}`)) >= n && await sql("SELECT count() FROM system.processes WHERE query_kind = 'Insert' AND query LIKE 'INSERT INTO " + db + ".%'") === '0')
   await s.start()
   return s
 }
