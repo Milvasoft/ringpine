@@ -6,8 +6,9 @@ name: Publish packages
 #   npm      npmjs.com → package settings → Trusted publisher (possible after the first manual publish)
 #   pypi     pypi.org → Publishing → pending publisher: ringpine-client, environment pypi
 #   rubygems rubygems.org → Trusted publishers → pending: ringpine-client, environment rubygems
-#   crates   secret CARGO_REGISTRY_TOKEN for the first publish, trusted publishing after it
+#   crates   crates.io → crate settings → Trusted Publishing: environment crates-io (possible after the first manual publish)
 #   maven    secrets MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD, MAVEN_GPG_PRIVATE_KEY, MAVEN_GPG_PASSPHRASE
+# A version that is already published is skipped, so a run can be repeated.
 # Go needs no registry: push the tag sdks/go/v0.1.0. Packagist reads composer.json in the root of this repository.
 
 on:
@@ -81,22 +82,24 @@ jobs:
       - run: gem build ringpine-client.gemspec -o ringpine-client.gem
       - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
         with: { owner: '256056' } # RubyGems account milvasoft, needed for the first push of a new gem
-      - run: gem push ringpine-client.gem
+      - run: |
+          v=$(gem specification ringpine-client.gem version | sed -n 's/^version: //p')
+          if curl -sf -o /dev/null "https://rubygems.org/api/v2/rubygems/ringpine-client/versions/$v.json"; then echo "$v is already published"; else gem push ringpine-client.gem; fi
 
   crates:
     if: github.event_name == 'push' || inputs.package == 'crates'
     runs-on: ubuntu-latest
     environment: crates-io
     permissions: { contents: read, id-token: write }
-    env: { TOKEN: '${{ secrets.CARGO_REGISTRY_TOKEN }}' }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
         id: auth
-        if: env.TOKEN == ''
-      - run: CARGO_REGISTRY_TOKEN="$(printf %s "${TOKEN:-$OIDC}" | tr -d '[:space:]')" cargo publish --locked
+      - run: |
+          v=$(cargo pkgid | sed 's/.*[#@]//')
+          if cargo info "ringpine-client@$v" --registry crates-io >/dev/null 2>&1; then echo "$v is already published"; else cargo publish --locked; fi
         working-directory: sdks/rust
-        env: { OIDC: '${{ steps.auth.outputs.token }}' }
+        env: { CARGO_REGISTRY_TOKEN: '${{ steps.auth.outputs.token }}' }
 
   maven:
     if: github.event_name == 'push' || inputs.package == 'maven'
@@ -112,7 +115,9 @@ jobs:
           server-password: MAVEN_CENTRAL_PASSWORD
           gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
           gpg-passphrase: MAVEN_GPG_PASSPHRASE
-      - run: mvn -B -P release deploy
+      - run: |
+          v=$(mvn -q help:evaluate -Dexpression=project.version -DforceStdout)
+          if curl -sf -o /dev/null "https://repo1.maven.org/maven2/com/milvasoft/ringpine-client/$v/ringpine-client-$v.pom"; then echo "$v is already published"; else mvn -B -P release deploy; fi
         working-directory: sdks/java
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
