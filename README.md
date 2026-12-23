@@ -57,8 +57,6 @@ Log.Logger = new LoggerConfiguration()
 | Rust | `cargo add ringpine-client tracing tracing-subscriber` | [sdks/rust](sdks/rust) |
 | Anything else | OTLP over HTTP (`/v1/logs`) or gRPC (port 4317) | [sdks/SPEC.md](sdks/SPEC.md) |
 
-The Java package is not on Maven Central yet. Until it is, install it from its folder in this repository.
-
 Send the `version` of your application with its logs. A new version is recorded as a deploy. Your pipeline can also report it with the commit and the changed files (**Deploys → Report from your pipeline**), which lets the packet point at the suspect file.
 
 ## Connect an AI agent
