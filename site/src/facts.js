@@ -1,5 +1,5 @@
 // Every number, name and command on the site comes from here. Texts per language are in i18n/.
-// Sources: README.md, CHANGELOG.md, docs/operations.md, docs/olcumler.md and docs/images of the same version.
+// Sources: README.md, CHANGELOG.md, docs/operations.md, docs/measurements.md and docs/images of the same version.
 export const VERSION = '0.3.0'
 
 /** Demo shop, 6 hours, as on docs/images/logs.png and incident.png. The counts add up to the 48,306 lines shown there. */
@@ -40,10 +40,10 @@ export const INCIDENT = {
 export const DASH = [{ id: 'errors', now: 970, was: 123 }, { id: 'requests', now: 9053, was: 8980 }, { id: 'charged', now: 8530, was: 8875 }, { id: 'slow', now: 264, was: 264, ms: true }]
 export const ERROR_TYPES = [{ name: 'System.NullReferenceException', n: 418 }, { name: 'System.TimeoutException', n: 134 }]
 
-/** docs/olcumler.md, section 1, blind test: four scenarios, three runs each. */
+/** docs/measurements.md, section 1, blind test: four scenarios, three runs each. */
 export const BENCH = { runs: 12, times: 7.7, model: 'claude-sonnet-5-6', arms: [{ id: 'raw', right: 11, tokens: 322429, turns: 21.3, usd: 0.366 }, { id: 'ringpine', right: 11, tokens: 42082, turns: 10.3, usd: 0.065 }] }
 
-/** docs/olcumler.md, sections 2 and 3. */
+/** docs/measurements.md, sections 2 and 3. */
 export const LOAD = { peak: 254000, peakLines: 3e6, medianMs: 24, steady: 20000, steadyP99: 622, bytesPerLine: 57 }
 export const CHAOS = [{ id: 'db' }, { id: 'kill' }, { id: 'queue', refused: 323 }, { id: 'disk', refused: 374 }]
 

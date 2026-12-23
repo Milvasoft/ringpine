@@ -116,7 +116,7 @@ ${scene()}${how()}${agents()}${logs()}${trace()}${alerts()}${loss()}${inputs()}$
   }
 
   function agents() {
-    const a = t.agents, max = BENCH.arms[0].tokens, method = REPO + '/blob/master/docs/olcumler.md'
+    const a = t.agents, max = BENCH.arms[0].tokens, method = REPO + '/blob/master/docs/measurements.md'
     const paint = (s) => esc(s).split('\n').map((l) => (/^#/.test(l) ? `<b>${l}</b>` : /NEW|GREW|strong match/.test(l) ? `<mark>${l}</mark>` : l)).join('\n')
     return `<section class="agents" id="agents"><div class="wrap"><div class="head"><h2>${a.h}</h2><p>${fill(a.p, { n: TOOLS.length })}</p></div>
       <div class="agrid"><figure class="raw"><figcaption><b>${a.packetLabel}</b><span>${a.packetNote}</span></figcaption><pre tabindex="0" lang="en">${paint(PACKET)}</pre></figure>
@@ -167,7 +167,7 @@ ${scene()}${how()}${agents()}${logs()}${trace()}${alerts()}${loss()}${inputs()}$
     const l = t.loss
     return `<section class="loss wrap sec" id="loss"><div class="head"><h2>${l.h}</h2><p>${l.p}</p></div>
       <div class="lgrid"><dl class="zeros"><div><dt>${l.cols[2]}</dt><dd>0</dd></div><div><dt>${l.cols[3]}</dt><dd>0</dd></div></dl><table><thead><tr>${l.cols.slice(0, 2).map((c) => `<th scope="col">${c}</th>`).join('')}</tr></thead><tbody>${CHAOS.map((c) => `<tr><th scope="row">${l.r[c.id][0]}</th><td>${fill(l.r[c.id][1], { n: nf(c.refused ?? 0) })}</td></tr>`).join('')}</tbody></table></div>
-      <p class="big">${fill(l.speed, { peak: `<b>${nf(LOAD.peak)}</b>`, ms: LOAD.medianMs })}</p><p class="meta">${l.note} <a href="${REPO}/blob/master/docs/olcumler.md">${t.agents.method}</a></p></section>`
+      <p class="big">${fill(l.speed, { peak: `<b>${nf(LOAD.peak)}</b>`, ms: LOAD.medianMs })}</p><p class="meta">${l.note} <a href="${REPO}/blob/master/docs/measurements.md">${t.agents.method}</a></p></section>`
   }
 
   function inputs() {

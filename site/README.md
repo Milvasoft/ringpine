@@ -27,7 +27,7 @@ SITE_URL=https://example.com npm run build
 
 | File | Content |
 | --- | --- |
-| `src/facts.js` | Every number, command, code sample and feature id. Change facts here. Measurements come from `docs/olcumler.md` and `bench/`. |
+| `src/facts.js` | Every number, command, code sample and feature id. Change facts here. Measurements come from `docs/measurements.md` and `bench/`. |
 | `src/i18n/*.js` | The texts. The build stops when a language misses a text that `en.js` has. |
 | `src/page.js` | The page template and its sections |
 | `src/scene.js` | The opening scene (canvas) |

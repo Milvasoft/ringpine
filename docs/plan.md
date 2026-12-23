@@ -1,6 +1,6 @@
 # Ürün planı
 
-Tarih: 2026-12-22, son güncelleme 2026-12-23. **Durum:** 0.1 kapsamı yazıldı ve denendi; sonuçlar [olcumler.md](olcumler.md) dosyasında. Dayanak: [docs/research](research/) altındaki kaynaklı araştırma ve [bench](../bench/) altındaki kendi ölçümlerimiz.
+Tarih: 2026-12-22, son güncelleme 2026-12-23. **Durum:** 0.1 kapsamı yazıldı ve denendi; sonuçlar [measurements.md](measurements.md) dosyasında. Dayanak: [docs/research](research/) altındaki kaynaklı araştırma ve [bench](../bench/) altındaki kendi ölçümlerimiz.
 
 ## 1. Ne yapıyoruz
 
@@ -162,4 +162,4 @@ Bedeli bellek: ClickHouse boşta bile 800 MB ister. Zayıf olduğu öznitelik s�
 
 **Hedef:** D, A'dan en az 5 kat az token harcar ve doğruluğu düşmez. Tutmazsa paket tasarımı düzeltilir ve yeniden ölçülür. Sonuç ne çıkarsa olduğu gibi yazılır.
 
-**Sonuç (2026-12-23):** paketin görmediği dört senaryoda D ve A aynı doğrulukta (11/12), D 7,7 kat az token harcadı. Hedef tuttu. Ayrıntı ve sınırlar: [olcumler.md](olcumler.md).
+**Sonuç (2026-12-23):** paketin görmediği dört senaryoda D ve A aynı doğrulukta (11/12), D 7,7 kat az token harcadı. Hedef tuttu. Ayrıntı ve sınırlar: [measurements.md](measurements.md).

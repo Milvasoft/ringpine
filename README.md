@@ -2,7 +2,7 @@
 
 **Ringpine tells you what broke. Most log tools give you a search box and leave the rest to you.**
 
-When errors start, Ringpine compares the time before and after and shows which error is new, which deploy it began with, the file and line it comes from, and the services it reached. You read it on one page. Your AI agent gets the same facts as one small packet instead of thousands of raw lines: in a blind test it found the cause as often as with raw log search, 11 times out of 12, and used **7.7 times fewer tokens** ([method, results and limits](docs/olcumler.md), in Turkish).
+When errors start, Ringpine compares the time before and after and shows which error is new, which deploy it began with, the file and line it comes from, and the services it reached. You read it on one page. Your AI agent gets the same facts as one small packet instead of thousands of raw lines: in a blind test it found the cause as often as with raw log search, 11 times out of 12, and used **7.7 times fewer tokens** ([method, results and limits](docs/measurements.md)).
 
 ![Ringpine in 36 seconds: lines arrive live, a search leaves only the errors, one error shows the failing line of code, its request is followed through three services, the incident page shows what broke after the deploy, then the service map and a server](docs/images/tour.webp)
 
@@ -150,7 +150,7 @@ The server reads more settings as `RINGPINE_*` variables; the list is in [Settin
 | `RINGPINE_SYSLOG_PORT`, `RINGPINE_FORWARD_PORT` | off | Accept syslog, or Fluentd's forward protocol. [More settings](docs/operations.md#other-inputs) |
 | `RINGPINE_CLICKHOUSE_URL` | `http://localhost:8123` | One database, or a [cluster](docs/operations.md#database-cluster) |
 
-**High volume:** keep the queue on a local SSD, add `ingest` servers behind a load balancer, give each its own disk, and give the database most of the memory. Measured speeds are in [docs/olcumler.md](docs/olcumler.md).
+**High volume:** keep the queue on a local SSD, add `ingest` servers behind a load balancer, give each its own disk, and give the database most of the memory. Measured speeds are in [docs/measurements.md](docs/measurements.md).
 
 **Retention, backups, cold storage, database cluster, Kubernetes, upgrades:** [docs/operations.md](docs/operations.md).
 
