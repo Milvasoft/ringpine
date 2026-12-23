@@ -41,6 +41,12 @@ The client libraries have their own versions; see [sdks](sdks).
 - Security policy: required second step, shortest password, session lifetime and allowed networks. The activity log can be downloaded and sent to a webhook.
 - API description at `/api/openapi.json` and in [docs/api.md](docs/api.md), a command line tool, and `/metrics` for Prometheus (off until you set a token).
 
+**Fixed**
+
+- Database cluster: a replica that lost its disk could be used again before its repair was complete. Lines written there were stored but missing from charts and counts.
+- A backup or restore says "done" only after it has cleaned up, and a restore finishes even if the database stumbles after the tables are swapped.
+- Errors that the database reports late are shown with their reason.
+
 ## 0.3.0
 
 After the upgrade everyone has to sign in once more. Tables are changed at the first start, which takes seconds. Make a copy of the volumes, or a backup, before you upgrade.
