@@ -123,13 +123,13 @@ public sealed class PatternLimiter(int perService)
 
     public long Overflow => Interlocked.Read(ref _overflow);
 
-    public bool Admit(string service, ulong id)
+    public bool Admit(string project, string service, ulong id)
     {
         // Saatte bir sıfırlanır: geçici bir gürültü, servisi kalıcı olarak "diğer"e düşürmesin
         var now = Environment.TickCount64;
         var last = Interlocked.Read(ref _resetAt);
         if (now - last > 3_600_000 && Interlocked.CompareExchange(ref _resetAt, now, last) == last) _seen.Clear();
-        var set = _seen.GetOrAdd(service, static _ => new());
+        var set = _seen.GetOrAdd(project + "|" + service, static _ => new());
         if (set.ContainsKey(id)) return true;
         if (set.Count < _perService) { set.TryAdd(id, 0); return true; }
         Interlocked.Increment(ref _overflow);

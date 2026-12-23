@@ -18,7 +18,7 @@ public static class Explain
     public const string DefaultModel = "claude-opus-5-6";
     public sealed record AiSettings(string Key, string Model);
     public sealed record SettingsRequest(string? Key, string? Model);
-    public sealed record ExplainRequest(string? From, string? To, string? Service, string? Env, string? Version, string? Language);
+    public sealed record ExplainRequest(string? From, string? To, string? Service, string? Env, string? Version, string? Language, string? Project = null);
 
     private const string System_ = """
         You analyse incidents from an application's logs. You receive an incident packet: evidence selected by fixed rules.
@@ -61,7 +61,7 @@ public static class Explain
         var cfg = await Load(m, s, prot, ct);
         if (cfg.Key.Length == 0) throw new ArgumentException("ai_key_missing");
         var now = DateTime.UtcNow;
-        var (text, _) = await b.Build(new(TimeArg.Parse(r.From, now), TimeArg.Parse(r.To, now), r.Service, r.Env, r.Version, 4000), ct);
+        var (text, _) = await b.Build(new(TimeArg.Parse(r.From, now), TimeArg.Parse(r.To, now), r.Service, r.Env, r.Version, 4000, r.Project), ct);
         text = p.Masker.Output(text);
 
         c.Response.ContentType = "text/event-stream";

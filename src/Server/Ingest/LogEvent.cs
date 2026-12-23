@@ -5,6 +5,8 @@ public sealed class LogEvent
 {
     public DateTime Timestamp;
     public string Level = "info";
+    /// <summary>Gönderenin anahtarından gelir; logun içindeki değer dikkate alınmaz.</summary>
+    public string Project = "";
     public string Service = "unknown";
     public string Env = "";
     public string Host = "";

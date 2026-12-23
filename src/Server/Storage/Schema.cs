@@ -25,12 +25,14 @@ public static class Schema
               source_file LowCardinality(String), source_line UInt32 CODEC(ZSTD(1)), source_function LowCardinality(String),
               duration_ms Float64 CODEC(ZSTD(1)),
               attrs Map(LowCardinality(String), String) CODEC(ZSTD(1)),
+              project LowCardinality(String),
               INDEX i_id id TYPE minmax GRANULARITY 1,
               INDEX i_trace trace_id TYPE bloom_filter(0.001) GRANULARITY 1,
               INDEX i_pattern pattern_id TYPE bloom_filter(0.01) GRANULARITY 1,
               INDEX i_message message TYPE text(tokenizer = splitByNonAlpha, preprocessor = lower(message)),
               INDEX i_exception exception TYPE text(tokenizer = splitByNonAlpha, preprocessor = lower(exception)),
-              INDEX i_attrs mapValues(attrs) TYPE text(tokenizer = splitByNonAlpha)
+              INDEX i_attrs mapValues(attrs) TYPE text(tokenizer = splitByNonAlpha),
+              INDEX i_project project TYPE set(64) GRANULARITY 1
             ) ENGINE = MergeTree PARTITION BY toDate(ts) ORDER BY (toStartOfFiveMinutes(ts), service, ts)
             TTL toDateTime(ts) + INTERVAL {s.RetentionDays} DAY DELETE
             {Engine}, ttl_only_drop_parts = 1
@@ -49,66 +51,44 @@ public static class Schema
               last_seen SimpleAggregateFunction(max, DateTime64(3, 'UTC')),
               total SimpleAggregateFunction(sum, UInt64),
               first_version AggregateFunction(argMin, String, DateTime64(3, 'UTC')),
-              first_commit AggregateFunction(argMin, String, DateTime64(3, 'UTC'))
-            ) ENGINE = AggregatingMergeTree ORDER BY (env, service, pattern_id)
+              first_commit AggregateFunction(argMin, String, DateTime64(3, 'UTC')),
+              project LowCardinality(String)
+            ) ENGINE = AggregatingMergeTree ORDER BY (env, service, pattern_id, project)
             TTL toDateTime(last_seen) + INTERVAL {s.PatternRetentionDays} DAY DELETE
             {Engine}
-            """;
-        yield return $"""
-            CREATE MATERIALIZED VIEW IF NOT EXISTS {db}.patterns_mv TO {db}.patterns AS
-            SELECT env, service, pattern_id, anyLast(l.template) AS template, anyLast(l.level) AS level, anyLast(l.exception_type) AS exception_type,
-                   anyLast(l.source_file) AS source_file, anyLast(l.source_line) AS source_line, anyLast(l.source_function) AS source_function,
-                   min(toDateTime64(ts, 3, 'UTC')) AS first_seen, max(toDateTime64(ts, 3, 'UTC')) AS last_seen, count() AS total,
-                   argMinState(toString(l.version), toDateTime64(ts, 3, 'UTC')) AS first_version, argMinState(toString(l.commit), toDateTime64(ts, 3, 'UTC')) AS first_commit
-            FROM {db}.logs AS l GROUP BY env, service, pattern_id
             """;
         // Karşılaştırma, histogram ve paket bunu okur; ham log taranmaz
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.pattern_minutes (
               env LowCardinality(String), service LowCardinality(String), minute DateTime('UTC') CODEC(Delta(4), ZSTD(1)),
-              level LowCardinality(String), version LowCardinality(String), pattern_id UInt64 CODEC(ZSTD(1)), count UInt64 CODEC(ZSTD(1))
-            ) ENGINE = SummingMergeTree(count) PARTITION BY toDate(minute) ORDER BY (toStartOfHour(minute), service, env, pattern_id, minute, level, version)
+              level LowCardinality(String), version LowCardinality(String), pattern_id UInt64 CODEC(ZSTD(1)), count UInt64 CODEC(ZSTD(1)), project LowCardinality(String)
+            ) ENGINE = SummingMergeTree(count) PARTITION BY toDate(minute) ORDER BY (toStartOfHour(minute), service, env, pattern_id, minute, level, version, project)
             TTL minute + INTERVAL {Math.Max(s.RetentionDays, 90)} DAY DELETE
             {Engine}, ttl_only_drop_parts = 1
-            """;
-        yield return $"""
-            CREATE MATERIALIZED VIEW IF NOT EXISTS {db}.pattern_minutes_mv TO {db}.pattern_minutes AS
-            SELECT env, service, toStartOfMinute(ts) AS minute, level, version, pattern_id, count() AS count
-            FROM {db}.logs GROUP BY env, service, minute, level, version, pattern_id
             """;
         // Loglardan çıkan metrikler: istek süresi dağılımı
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.durations (
               env LowCardinality(String), service LowCardinality(String), minute DateTime('UTC'),
               count SimpleAggregateFunction(sum, UInt64), slowest SimpleAggregateFunction(max, Float64),
-              q AggregateFunction(quantilesTDigest(0.5, 0.95, 0.99), Float64)
-            ) ENGINE = AggregatingMergeTree PARTITION BY toDate(minute) ORDER BY (service, env, minute)
+              q AggregateFunction(quantilesTDigest(0.5, 0.95, 0.99), Float64), project LowCardinality(String)
+            ) ENGINE = AggregatingMergeTree PARTITION BY toDate(minute) ORDER BY (service, env, minute, project)
             TTL minute + INTERVAL {Math.Max(s.RetentionDays, 90)} DAY DELETE
             {Engine}, ttl_only_drop_parts = 1
-            """;
-        yield return $"""
-            CREATE MATERIALIZED VIEW IF NOT EXISTS {db}.durations_mv TO {db}.durations AS
-            SELECT env, service, toStartOfMinute(ts) AS minute, count() AS count, max(duration_ms) AS slowest, quantilesTDigestState(0.5, 0.95, 0.99)(duration_ms) AS q
-            FROM {db}.logs WHERE NOT isNaN(duration_ms) GROUP BY env, service, minute
             """;
         // Sürüm alanı ilk kez görülünce otomatik deploy kaydı sayılır
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.versions (
               env LowCardinality(String), service LowCardinality(String), version String,
               first_seen SimpleAggregateFunction(min, DateTime64(3, 'UTC')), last_seen SimpleAggregateFunction(max, DateTime64(3, 'UTC')),
-              commit SimpleAggregateFunction(max, String), total SimpleAggregateFunction(sum, UInt64)
-            ) ENGINE = AggregatingMergeTree ORDER BY (env, service, version)
+              commit SimpleAggregateFunction(max, String), total SimpleAggregateFunction(sum, UInt64), project LowCardinality(String)
+            ) ENGINE = AggregatingMergeTree ORDER BY (env, service, version, project)
             {Engine}
-            """;
-        yield return $"""
-            CREATE MATERIALIZED VIEW IF NOT EXISTS {db}.versions_mv TO {db}.versions AS
-            SELECT env, service, toString(l.version) AS version, min(toDateTime64(ts, 3, 'UTC')) AS first_seen, max(toDateTime64(ts, 3, 'UTC')) AS last_seen, max(toString(l.commit)) AS commit, count() AS total
-            FROM {db}.logs AS l WHERE l.version != '' GROUP BY env, service, version
             """;
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.metrics (
               ts DateTime64(3, 'UTC') CODEC(Delta(8), ZSTD(1)), name LowCardinality(String), service LowCardinality(String), env LowCardinality(String), host LowCardinality(String),
-              kind LowCardinality(String), unit LowCardinality(String), value Float64 CODEC(ZSTD(1)), count UInt64 CODEC(ZSTD(1)), attrs Map(LowCardinality(String), String) CODEC(ZSTD(1))
+              kind LowCardinality(String), unit LowCardinality(String), value Float64 CODEC(ZSTD(1)), count UInt64 CODEC(ZSTD(1)), attrs Map(LowCardinality(String), String) CODEC(ZSTD(1)), project LowCardinality(String)
             ) ENGINE = MergeTree PARTITION BY toDate(ts) ORDER BY (name, service, ts)
             TTL toDateTime(ts) + INTERVAL {s.RetentionDays} DAY DELETE
             {Engine}, ttl_only_drop_parts = 1
@@ -119,6 +99,13 @@ public static class Schema
               kind LowCardinality(String), key String, value String, deleted UInt8 DEFAULT 0, updated DateTime64(6, 'UTC') DEFAULT now64(6)
             ) ENGINE = ReplacingMergeTree(updated) ORDER BY (kind, key)
             """;
+        // Anahtar başına günlük kullanım: kotalar buna bakar
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.usage (
+              day Date, key String, project LowCardinality(String), lines UInt64, bytes UInt64
+            ) ENGINE = SummingMergeTree ORDER BY (day, key, project)
+            TTL day + INTERVAL 400 DAY DELETE
+            """;
         // Kim, ne zaman, neyi değiştirdi
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.activity (
@@ -128,15 +115,60 @@ public static class Schema
             """;
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.notices (
-              id String, ts DateTime64(3, 'UTC') DEFAULT now64(3), rule String, kind LowCardinality(String), status LowCardinality(String), data String
+              id String, ts DateTime64(3, 'UTC') DEFAULT now64(3), rule String, kind LowCardinality(String), status LowCardinality(String), data String, project LowCardinality(String), service LowCardinality(String)
             ) ENGINE = ReplacingMergeTree ORDER BY (ts, id)
             TTL toDateTime(ts) + INTERVAL 90 DAY DELETE
             """;
     }
 
+    /// <summary>Loglardan türeyen tabloları besleyen görünümler. Sorgusu değişen görünüm yerinde güncellenir, arada satır kaçmaz.</summary>
+    private static (string Table, string Query)[] Views(string db) =>
+    [
+        ("patterns", $"""
+            SELECT project, env, service, pattern_id, anyLast(l.template) AS template, anyLast(l.level) AS level, anyLast(l.exception_type) AS exception_type,
+                   anyLast(l.source_file) AS source_file, anyLast(l.source_line) AS source_line, anyLast(l.source_function) AS source_function,
+                   min(toDateTime64(ts, 3, 'UTC')) AS first_seen, max(toDateTime64(ts, 3, 'UTC')) AS last_seen, count() AS total,
+                   argMinState(toString(l.version), toDateTime64(ts, 3, 'UTC')) AS first_version, argMinState(toString(l.commit), toDateTime64(ts, 3, 'UTC')) AS first_commit
+            FROM {db}.logs AS l GROUP BY project, env, service, pattern_id
+            """),
+        ("pattern_minutes", $"""
+            SELECT project, env, service, toStartOfMinute(ts) AS minute, level, version, pattern_id, count() AS count
+            FROM {db}.logs GROUP BY project, env, service, minute, level, version, pattern_id
+            """),
+        ("durations", $"""
+            SELECT project, env, service, toStartOfMinute(ts) AS minute, count() AS count, max(duration_ms) AS slowest, quantilesTDigestState(0.5, 0.95, 0.99)(duration_ms) AS q
+            FROM {db}.logs WHERE NOT isNaN(duration_ms) GROUP BY project, env, service, minute
+            """),
+        ("versions", $"""
+            SELECT project, env, service, toString(l.version) AS version, min(toDateTime64(ts, 3, 'UTC')) AS first_seen, max(toDateTime64(ts, 3, 'UTC')) AS last_seen, max(toString(l.commit)) AS commit, count() AS total
+            FROM {db}.logs AS l WHERE l.version != '' GROUP BY project, env, service, version
+            """),
+    ];
+
+    /// <summary>0.3'ten önce kurulmuş tablolara proje sütunu eklenir. Toplayan tablolarda sıralama anahtarına da girmelidir, yoksa iki projenin aynı kalıbı birleşir.</summary>
+    private static async Task AddProject(ClickHouse ch, string db, CancellationToken ct)
+    {
+        var has = (await ch.Query("SELECT table FROM system.columns WHERE database = {db:String} AND name = 'project'", new Dictionary<string, object> { ["db"] = db }, ct)).Select(r => r.GetProperty("table").GetString()!).ToHashSet();
+        foreach (var (table, extra) in new[]
+        {
+            ("logs", "ADD INDEX i_project project TYPE set(64) GRANULARITY 1"), ("metrics", ""),
+            ("patterns", "MODIFY ORDER BY (env, service, pattern_id, project)"), ("pattern_minutes", "MODIFY ORDER BY (toStartOfHour(minute), service, env, pattern_id, minute, level, version, project)"),
+            ("notices", "ADD COLUMN service LowCardinality(String)"), ("durations", "MODIFY ORDER BY (service, env, minute, project)"), ("versions", "MODIFY ORDER BY (env, service, version, project)"),
+        })
+            if (!has.Contains(table)) await ch.Execute($"ALTER TABLE {db}.{table} ADD COLUMN project LowCardinality(String){(extra.Length > 0 ? ", " + extra : "")}", ct);
+    }
+
     public static async Task Apply(ClickHouse ch, Settings s, CancellationToken ct)
     {
         foreach (var sql in Statements(s)) await ch.Execute(sql, ct);
+        await AddProject(ch, s.Database, ct);
+        var views = (await ch.Query("SELECT name, as_select AS q FROM system.tables WHERE database = {db:String} AND engine = 'MaterializedView'", new Dictionary<string, object> { ["db"] = s.Database }, ct)).ToDictionary(r => r.GetProperty("name").GetString()!, r => r.GetProperty("q").GetString()!);
+        foreach (var (table, query) in Views(s.Database))
+        {
+            if (!views.TryGetValue(table + "_mv", out var old)) await ch.Execute($"CREATE MATERIALIZED VIEW IF NOT EXISTS {s.Database}.{table}_mv TO {s.Database}.{table} AS\n{query}", ct);
+            else if (!old.TrimStart().StartsWith("SELECT project,", StringComparison.Ordinal)) await ch.Execute($"ALTER TABLE {s.Database}.{table}_mv MODIFY QUERY\n{query}", ct);
+        }
+
         // Süre ayarı değiştiyse mevcut tablolara uygulanır
         foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", s.RetentionDays), ("metrics", "toDateTime(ts)", s.RetentionDays), ("pattern_minutes", "minute", Math.Max(s.RetentionDays, 90)), ("durations", "minute", Math.Max(s.RetentionDays, 90)), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
         {

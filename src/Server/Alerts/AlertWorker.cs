@@ -10,10 +10,11 @@ namespace LogServer.Alerts;
 /// Kuralları düzenli çalıştırır. Sunucu birden fazlaysa log kurallarına yalnızca kirayı alan bakar;
 /// kendi kuyruğuna ve veritabanı bağlantısına ise her sunucu bakar.
 /// </summary>
-public sealed class AlertWorker(MetaStore meta, LogQueries logs, Notices notices, Sender sender, Bootstrap boot, IngestStats stats, DiskQueue queue, Settings settings, ILogger<AlertWorker> log) : BackgroundService
+public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Notices notices, Sender sender, Bootstrap boot, IngestStats stats, DiskQueue queue, Settings settings, ILogger<AlertWorker> log) : BackgroundService
 {
     private readonly MetaStore _meta = meta;
-    private readonly LogQueries _logs = logs;
+    private readonly ClickHouse _ch = ch;
+    private readonly Usage _usage = usage;
     private readonly Notices _notices = notices;
     private readonly Sender _sender = sender;
     private readonly Bootstrap _boot = boot;
@@ -83,22 +84,22 @@ public sealed class AlertWorker(MetaStore meta, LogQueries logs, Notices notices
         var now = DateTime.UtcNow;
         // Geç gelen loglar için pencere kontrol aralığından uzundur; tekrarı _told eler
         var from = now.AddMinutes(-15);
-        var rows = (await _logs.Patterns(from, now, from.AddMinutes(-15), from, r.Service, r.Env, "error", 200, "first", ct)).Where(p => Num(p, "is_new") > 0).ToList();
+        var rows = (await new LogQueries(_ch, r.Scope).Patterns(from, now, from.AddMinutes(-15), from, null, r.Env, "error", 200, "first", ct)).Where(p => Num(p, "is_new") > 0).ToList();
         if (rows.Count == 0) return;
         var told = await _notices.Told(r.Id, now.AddHours(-2), ct);
-        foreach (var g in rows.Where(p => !told.Contains($"{Str(p, "env")}|{Str(p, "service")}|{Str(p, "pattern_id")}")).GroupBy(p => (Service: Str(p, "service"), Env: Str(p, "env"))))
+        foreach (var g in rows.Where(p => !told.Contains($"{Str(p, "project")}|{Str(p, "env")}|{Str(p, "service")}|{Str(p, "pattern_id")}")).GroupBy(p => (Project: Str(p, "project"), Service: Str(p, "service"), Env: Str(p, "env"))))
             await Tell(r, "event", new(r.Name, r.Kind, g.Key.Service, g.Key.Env, Minutes: 15, From: from, To: now,
-                Patterns: [.. g.Select(p => new NoticePattern(Str(p, "pattern_id"), Str(p, "template"), (long)Num(p, "count"), Str(p, "first_version"), Str(p, "exception_type")))]));
+                Patterns: [.. g.Select(p => new NoticePattern(Str(p, "pattern_id"), Str(p, "template"), (long)Num(p, "count"), Str(p, "first_version"), Str(p, "exception_type")))], Project: g.Key.Project));
     }
 
     private async Task Threshold(Rule r, bool firing, CancellationToken ct)
     {
         var to = DateTime.UtcNow;
         var from = to.AddMinutes(-r.Minutes);
-        var (n, sample) = await _logs.Count(r.Query, from, to, ct);
+        var (n, sample) = await new LogQueries(_ch, r.Scope).Count(r.Query, from, to, ct);
         var bad = r.Kind == "above" ? n > r.Threshold : n < r.Threshold;
         if (bad == firing) return;
-        await Tell(r, bad ? "firing" : "resolved", new(r.Name, r.Kind, Query: r.Query, Count: n, Threshold: r.Threshold, Minutes: r.Minutes, Sample: sample.Length > 300 ? sample[..300] + "…" : sample, From: from, To: to));
+        await Tell(r, bad ? "firing" : "resolved", new(r.Name, r.Kind, r.Service, Project: r.Project ?? "*", Query: r.Query, Count: n, Threshold: r.Threshold, Minutes: r.Minutes, Sample: sample.Length > 300 ? sample[..300] + "…" : sample, From: from, To: to));
     }
 
     private async Task Server()
@@ -113,6 +114,7 @@ public sealed class AlertWorker(MetaStore meta, LogQueries logs, Notices notices
         var rejected = Interlocked.Read(ref _stats.RejectedByDb);
         if (rejected > _rejected) await Tell(rule, "event", new(rule.Name, "system", Problem: "rejected", Host: Environment.MachineName, Count: rejected - _rejected, Detail: _stats.LastShipError.Split('\n')[0]));
         _rejected = rejected;
+        while (_usage.Full.TryDequeue(out var q)) await Tell(rule, "event", new(rule.Name, "system", Problem: "quota", Detail: q.Key.Name, Threshold: q.Limit == "day" ? q.Key.DailyMb : q.Key.PerMinute, Query: q.Limit));
 
         async Task Switch(string problem, bool bad, string detail)
         {

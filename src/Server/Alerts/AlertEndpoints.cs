@@ -8,26 +8,28 @@ namespace LogServer.Alerts;
 /// <summary>Zil, uyarı kuralları ve bildirim kanalları.</summary>
 public static class AlertEndpoints
 {
-    public sealed record RuleRequest(string? Name, string? Kind, bool Enabled, string? Query, string? Service, string? Env, long Threshold, int Minutes, string[]? Channels);
+    public sealed record RuleRequest(string? Name, string? Kind, bool Enabled, string? Query, string? Service, string? Env, long Threshold, int Minutes, string[]? Channels, string? Project = null);
     public sealed record ChannelRequest(string? Kind, string? Name, bool Enabled, string? Target, string? Secret, string? Host, int Port, string? UserName, string? From, string? Security);
 
     private static string[] Kinds(Actor a) => [.. new[] { "alert", "system" }.Where(k => (k != "system" || a.Can(Perm.System)) && a.User?.Hide?.Contains(k) != true)];
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/notices", async (HttpContext c, Notices n, DateTime? before, int? limit, CancellationToken ct) => Results.Json(await n.List(Kinds(c.Actor()), before?.ToUniversalTime(), limit ?? 50, ct))).Need(Perm.Logs);
-        app.MapGet("/api/notices/unread", async (HttpContext c, Notices n, MetaStore m, CancellationToken ct) => Results.Json(new { count = await n.Unread(Kinds(c.Actor()), await ReadAt(m, c.Me(), ct), ct), since = await ReadAt(m, c.Me(), ct) })).Need(Perm.Logs);
+        app.MapGet("/api/notices", async (HttpContext c, Notices n, DateTime? before, int? limit, CancellationToken ct) => Results.Json(await n.List(Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), before?.ToUniversalTime(), limit ?? 50, ct))).Need(Perm.Logs);
+        app.MapGet("/api/notices/unread", async (HttpContext c, Notices n, MetaStore m, CancellationToken ct) => Results.Json(new { count = await n.Unread(Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), await ReadAt(m, c.Me(), ct), ct), since = await ReadAt(m, c.Me(), ct) })).Need(Perm.Logs);
         app.MapPost("/api/notices/read", async (HttpContext c, MetaStore m, CancellationToken ct) => { await m.Put("read", c.Me().Id, $"\"{DateTime.UtcNow:O}\"", ct); return Results.NoContent(); }).Need(Perm.Logs);
 
-        app.MapGet("/api/rules", async (MetaStore m, Notices n, CancellationToken ct) => { var s = await n.States(ct); return Results.Json(m.Rules.Select(r => new { r.Id, r.Name, r.Kind, r.Enabled, r.Query, r.Service, r.Env, r.Threshold, r.Minutes, r.Channels, status = s.GetValueOrDefault(r.Id).Status, last = s.TryGetValue(r.Id, out var x) ? x.Ts : (DateTime?)null })); }).Need(Perm.Logs);
+        app.MapGet("/api/rules", async (HttpContext c, MetaStore m, Notices n, CancellationToken ct) => { var s = await n.States(ct); return Results.Json(m.Rules.Where(r => Watches(c.Actor().Scope(Perm.Logs), r)).Select(r => new { mine = Owns(c, r), project = r.Project is null ? null : Project.Shown(r.Project), r.Id, r.Name, r.Kind, r.Enabled, r.Query, r.Service, r.Env, r.Threshold, r.Minutes, r.Channels, status = s.GetValueOrDefault(r.Id).Status, last = s.TryGetValue(r.Id, out var x) ? x.Ts : (DateTime?)null })); }).Need(Perm.Logs);
         var rules = app.MapGroup("/api/rules").Need(Perm.Alerts);
-        rules.MapPost("", async (HttpContext c, MetaStore m, Activity log, RuleRequest r, CancellationToken ct) => { var x = Build(m, Guid.NewGuid().ToString("N")[..12], r); await m.Save("rule", x.Id, x, ct); await log.Add(c, "rule.create", x.Name, x.Kind); return Results.Json(new { x.Id }, statusCode: 201); });
-        rules.MapPut("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, RuleRequest r, CancellationToken ct) => { var old = m.Rules.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException(); var x = Build(m, id, r); await m.Save("rule", id, x, ct); await log.Add(c, "rule.update", x.Name, x.Enabled == old.Enabled ? "" : x.Enabled ? "enabled" : "disabled"); return Results.NoContent(); });
-        rules.MapDelete("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { var x = m.Rules.FirstOrDefault(r => r.Id == id) ?? throw new KeyNotFoundException(); await m.Delete("rule", id, ct); await log.Add(c, "rule.delete", x.Name); return Results.NoContent(); });
+        rules.MapPost("", async (HttpContext c, MetaStore m, Activity log, RuleRequest r, CancellationToken ct) => { var x = Build(c, m, Guid.NewGuid().ToString("N")[..12], r); await m.Save("rule", x.Id, x, ct); await log.Add(c, "rule.create", x.Name, x.Kind); return Results.Json(new { x.Id }, statusCode: 201); });
+        rules.MapPut("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, RuleRequest r, CancellationToken ct) => { var old = m.Rules.FirstOrDefault(x => x.Id == id && Owns(c, x)) ?? throw new KeyNotFoundException(); var x = Build(c, m, id, r); await m.Save("rule", id, x, ct); await log.Add(c, "rule.update", x.Name, x.Enabled == old.Enabled ? "" : x.Enabled ? "enabled" : "disabled"); return Results.NoContent(); });
+        rules.MapDelete("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { var x = m.Rules.FirstOrDefault(r => r.Id == id && Owns(c, r)) ?? throw new KeyNotFoundException(); await m.Delete("rule", id, ct); await log.Add(c, "rule.delete", x.Name); return Results.NoContent(); });
         // Eşik seçerken yol gösterir: şu anki sayı ve son bir gündeki en yüksek/en düşük pencere
-        rules.MapPost("/preview", async (MetaStore m, LogQueries q, RuleRequest r, CancellationToken ct) =>
+        rules.MapPost("/preview", async (HttpContext c, MetaStore m, ClickHouse db, RuleRequest r, CancellationToken ct) =>
         {
-            var x = Build(m, "", r with { Name = "-" });
+            var x = Build(c, m, "", r with { Name = "-" });
+            if (!c.Actor().Scope(Perm.Logs).Covers(x.Scope)) throw new ArgumentException("out_of_scope");
+            var q = new LogQueries(db, x.Scope);
             var now = DateTime.UtcNow;
             var (n, _) = await q.Count(x.Query, now.AddMinutes(-x.Minutes), now, ct);
             var (min, max) = await q.Extremes(x.Query, x.Minutes, ct);
@@ -63,7 +65,12 @@ public static class AlertEndpoints
 
     private static async Task<DateTime> ReadAt(MetaStore m, User u, CancellationToken ct) => await m.Get("read", u.Id, ct) is { } v && v.TryGetDateTime(out var t) ? t.ToUniversalTime() : u.Created;
 
-    private static Rule Build(MetaStore m, string id, RuleRequest r)
+    /// <summary>Kişi kuralın baktığı her yeri görebiliyorsa değiştirebilir.</summary>
+    private static bool Owns(HttpContext c, Rule r) => c.Actor().Can(Perm.Alerts) && c.Actor().Scope(Perm.Alerts).Covers(r.Scope) && (r.Kind != "system" || c.Actor().Can(Perm.System));
+    /// <summary>Kural listesinde görünür mü: bütün projelere bakan "yeni hata" kuralı herkese bildirim üretir, o yüzden herkes görür.</summary>
+    private static bool Watches(Scope reads, Rule r) => reads.Covers(r.Scope) || r is { Kind: "new_error", Project: null };
+
+    private static Rule Build(HttpContext c, MetaStore m, string id, RuleRequest r)
     {
         if (r.Kind is not ("new_error" or "above" or "below" or "system")) throw new ArgumentException("kind must be new_error, above, below or system");
         if (r.Kind == "system" && m.Rules.Any(x => x.Id != id && x.Kind == "system")) throw new ArgumentException("rule_system_one");
@@ -72,7 +79,10 @@ public static class AlertEndpoints
         QueryLang.Compile(query, []); // yazım hatası varsa konumuyla döner
         if (count && r.Minutes is < 1 or > 1440) throw new ArgumentException("rule_minutes");
         if (r.Kind == "above" && r.Threshold < 0 || r.Kind == "below" && r.Threshold < 1) throw new ArgumentException("rule_threshold");
-        return new(id, AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 100), "name_required"), r.Kind, r.Enabled, query, r.Kind == "new_error" ? AccessEndpoints.Text(r.Service, 200) : "", r.Kind == "new_error" ? AccessEndpoints.Text(r.Env, 200) : "", count ? r.Threshold : 0, count ? r.Minutes : 5, [.. (r.Channels ?? []).Where(c => m.Channels.Any(x => x.Id == c)).Distinct()]);
+        var project = r.Kind == "system" || string.IsNullOrEmpty(r.Project) ? null : Project.Stored(r.Project);
+        if (project is not null && m.Projects.All(p => p.Id != project)) throw new ArgumentException("project_unknown");
+        var x = new Rule(id, AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 100), "name_required"), r.Kind, r.Enabled, query, r.Kind != "system" ? AccessEndpoints.Text(r.Service, 200) : "", r.Kind == "new_error" ? AccessEndpoints.Text(r.Env, 200) : "", count ? r.Threshold : 0, count ? r.Minutes : 5, [.. (r.Channels ?? []).Where(v => m.Channels.Any(y => y.Id == v)).Distinct()], project);
+        return Owns(c, x) ? x : throw new ArgumentException("out_of_scope");
     }
 
     private static Channel Build(Protector p, Channel? old, ChannelRequest r)

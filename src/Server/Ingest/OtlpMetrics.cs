@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using LogServer.Storage;
 
 namespace LogServer.Ingest;
 
@@ -7,9 +8,10 @@ namespace LogServer.Ingest;
 /// Türler: gauge (anlık), counter ve histogram (süreç başından beri birikimli), delta ve histogram_delta (son gönderimden beri).</summary>
 public static class OtlpMetrics
 {
-    private sealed record Res(string Service, string Env, string Host);
+    private sealed record Res(string Service, string Env, string Host, string Project);
+    private static Res Of(LogEvent e, IngestKey k) => new(k.Service.Length > 0 ? k.Service : e.Service, e.Env, e.Host, k.Project);
 
-    public static (string Rows, int Count) Parse(ReadOnlySpan<byte> body)
+    public static (string Rows, int Count) Parse(ReadOnlySpan<byte> body, IngestKey key)
     {
         var sb = new StringBuilder();
         var n = 0;
@@ -27,7 +29,7 @@ public static class OtlpMetrics
                 while (r.Next()) if (r.Field == 1) { var kv = OtlpParser.KeyValue(r.Bytes()); e.Set(kv.Key, kv.Value); } else r.Skip();
             }
 
-            var res = new Res(e.Service, e.Env, e.Host);
+            var res = Of(e, key);
             p = new OtlpParser.Proto(rm);
             while (p.Next())
             {
@@ -41,7 +43,7 @@ public static class OtlpMetrics
     }
 
     /// <summary>Tarayıcı ve Node dışa aktarıcılarının varsayılanı olan JSON biçimi.</summary>
-    public static (string Rows, int Count) ParseJson(ReadOnlyMemory<byte> body)
+    public static (string Rows, int Count) ParseJson(ReadOnlyMemory<byte> body, IngestKey key)
     {
         try
         {
@@ -52,7 +54,7 @@ public static class OtlpMetrics
             {
                 var e = new LogEvent();
                 if (rm.TryGetProperty("resource", out var r)) foreach (var a in OtlpParser.Items(r, "attributes")) { var kv = OtlpParser.Pair(a); e.Set(kv.Key, kv.Value); }
-                var res = new Res(e.Service, e.Env, e.Host);
+                var res = Of(e, key);
                 foreach (var m in OtlpParser.Items(rm, "scopeMetrics").SelectMany(s => OtlpParser.Items(s, "metrics")))
                     foreach (var kind in (string[])["gauge", "sum", "histogram", "exponentialHistogram"])
                     {
@@ -150,7 +152,7 @@ public static class OtlpMetrics
     {
         if (!double.IsFinite(value)) return false;
         var ts = time == 0 ? DateTime.UtcNow : DateTime.UnixEpoch.AddTicks((long)(time / 100));
-        sb.Append(JsonSerializer.Serialize(new { ts = ts.ToString("yyyy-MM-dd HH:mm:ss.fff"), name, service = res.Service, env = res.Env, host = res.Host, kind, unit, value, count, attrs }, Json.Relaxed)).Append('\n');
+        sb.Append(JsonSerializer.Serialize(new { ts = ts.ToString("yyyy-MM-dd HH:mm:ss.fff"), name, service = res.Service, env = res.Env, host = res.Host, kind, unit, value, count, attrs, project = res.Project }, Json.Relaxed)).Append('\n');
         return true;
     }
 }

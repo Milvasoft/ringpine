@@ -37,7 +37,7 @@ public static class IngestEndpoints
         Cors(c);
         var (status, error) = await Process(c, format, c.Request.Headers.ContentEncoding.ToString(), grpc: false);
         c.Response.StatusCode = status;
-        if (status is 429 or 503) c.Response.Headers.RetryAfter = "2";
+        if (status is 429 or 503) c.Response.Headers.RetryAfter = c.Items["retry"] is int wait ? wait.ToString() : "2";
         if (error is not null) { await c.Response.WriteAsJsonAsync(new { error }); return; }
         if (format == Format.Clef) { c.Response.StatusCode = 201; await c.Response.WriteAsync("{\"MinimumLevelAccepted\":null}"); return; }
         c.Response.ContentType = IsJson(c) ? "application/json" : "application/x-protobuf";
@@ -64,12 +64,15 @@ public static class IngestEndpoints
         var pipe = sp.GetRequiredService<Pipeline>();
         if (!meta.Ready) return (503, "starting: waiting for the database for the first time");
         string? key = null;
+        var who = IngestKey.Open;
         if (!s.OpenIngest)
         {
             key = Guard.Key(c.Request) ?? (c.Request.Query["apiKey"].ToString() is { Length: > 0 } q ? q : null);
-            if (key is null || meta.Scope(key) is not "ingest") { Interlocked.Increment(ref stats.RejectedAuth); return (401, "missing or invalid ingest key"); }
+            if (key is null || meta.Ingest(key) is not { } k) { Interlocked.Increment(ref stats.RejectedAuth); return (401, "missing or invalid ingest key"); }
+            who = k;
         }
 
+        if (sp.GetRequiredService<Usage>().Refuse(who) is { } full) { Interlocked.Increment(ref stats.RejectedQuota); c.Items["retry"] = full.Retry; return (429, "quota reached: " + full.Why); }
         var length = Math.Max(c.Request.ContentLength ?? 262_144, 4096);
         var reserve = (encoding.Length > 0 ? length * 6 : length) * 2;
         if (!pipe.TryReserve(reserve)) { Interlocked.Increment(ref stats.RejectedBusy); return (429, "server is busy, retry later"); }
@@ -96,13 +99,14 @@ public static class IngestEndpoints
 
                 if (format == Format.Metrics)
                 {
-                    var (rows, n) = IsJson(c) ? OtlpMetrics.ParseJson(data) : OtlpMetrics.Parse(data.Span);
-                    if (n > 0) await sp.GetRequiredService<ClickHouse>().Execute($"INSERT INTO {s.Database}.metrics (ts, name, service, env, host, kind, unit, value, count, attrs) FORMAT JSONEachRow\n{rows}", c.RequestAborted, "&async_insert=1&wait_for_async_insert=1");
+                    var (rows, n) = IsJson(c) ? OtlpMetrics.ParseJson(data, who) : OtlpMetrics.Parse(data.Span, who);
+                    if (n > 0) await sp.GetRequiredService<ClickHouse>().Execute($"INSERT INTO {s.Database}.metrics (ts, name, service, env, host, kind, unit, value, count, attrs, project) FORMAT JSONEachRow\n{rows}", c.RequestAborted, "&async_insert=1&wait_for_async_insert=1");
+                    sp.GetRequiredService<Usage>().Add(who, n, data.Length);
                     return (200, null);
                 }
 
                 var events = format == Format.Clef ? ClefParser.Parse(new ReadOnlySequence<byte>(data)) : IsJson(c) ? OtlpParser.ParseJson(new ReadOnlySequence<byte>(data)) : OtlpParser.ParseProtobuf(data.Span);
-                await pipe.Accept(events, BatchId(c, key), c.RequestAborted);
+                await pipe.Accept(events, BatchId(c, key), who, c.RequestAborted);
                 return (200, null);
             }
             finally { inflated?.Dispose(); }

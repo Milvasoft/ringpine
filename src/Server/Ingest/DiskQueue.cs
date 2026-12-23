@@ -14,7 +14,13 @@ public sealed class QueueFullException(string message) : Exception(message);
 /// </summary>
 public sealed class DiskQueue : IAsyncDisposable
 {
-    public sealed record Segment(string Path, long Bytes, int Rows, UInt128[] Batches);
+    public sealed record Segment(string Path, long Bytes, int Rows, UInt128[] Batches)
+    {
+        public string Name => System.IO.Path.GetFileNameWithoutExtension(Path);
+        /// <summary>Satırların biçimi; 0.3'ten önceki dosyaların adında yoktur.</summary>
+        public string Format => Name.Contains('.') ? Name[(Name.IndexOf('.') + 1)..] : "";
+    }
+
     private sealed record Item(ReadOnlyMemory<byte> Data, int Rows, UInt128 Batch, TaskCompletionSource Done);
 
     private const int Header = 28; // uzunluk, satır sayısı, crc32, parti kimliği (yoksa sıfır)
@@ -151,7 +157,7 @@ public sealed class DiskQueue : IAsyncDisposable
                 {
                     if (file is null)
                     {
-                        path = Path.Combine(_dir, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}-{_seq++ % 1_000_000:D6}.wal");
+                        path = Path.Combine(_dir, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}-{_seq++ % 1_000_000:D6}.{RowWriter.Format}.wal");
                         file = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
                         length = 0;
                         opened = Environment.TickCount64;

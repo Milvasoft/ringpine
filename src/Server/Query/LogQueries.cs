@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using LogServer.Access;
 using LogServer.Storage;
 
 namespace LogServer.Query;
@@ -8,10 +9,17 @@ namespace LogServer.Query;
 public sealed record SearchResult(List<JsonElement> Rows, string? Cursor, bool Partial, DateTime SearchedFrom);
 
 /// <summary>Arayüzün, API'nin ve AI araçlarının ortak kullandığı okuma katmanı.</summary>
-public sealed class LogQueries(ClickHouse ch)
+/// <param name="scope">Okunabilen projeler ve servisler; her sorguya eklenir.</param>
+public sealed class LogQueries(ClickHouse ch, Scope scope)
 {
-    public const string RowColumns = "id, ts, level, service, env, host, version, commit, pattern_id, template, message, trace_id, span_id, exception_type, exception, source_file, source_line, source_function, duration_ms, attrs";
+    public const string RowColumns = "id, ts, level, project, service, env, host, version, commit, pattern_id, template, message, trace_id, span_id, exception_type, exception, source_file, source_line, source_function, duration_ms, attrs";
     private readonly ClickHouse _ch = ch;
+    private readonly Scope _scope = scope;
+    public Scope Scope => _scope;
+    /// <summary>Aynı sorgular tek projeyle sınırlı; boş verilirse kendisi.</summary>
+    public LogQueries Within(string? project) => string.IsNullOrEmpty(project) ? this : new(_ch, _scope.Within(Project.Stored(project)));
+    public bool Sees(JsonElement e) => _scope.Allows(Str(e, "project"), Str(e, "service"));
+    private string Mine(Dictionary<string, object> a) => _scope.Sql(a);
     private string Db => _ch.Db;
 
     private static Dictionary<string, object> Range(DateTime from, DateTime to) => new() { ["from"] = from, ["to"] = to };
@@ -26,7 +34,7 @@ public sealed class LogQueries(ClickHouse ch)
     {
         limit = Math.Clamp(limit, 1, 1000);
         var args = new Dictionary<string, object>();
-        var where = QueryLang.Compile(query, args).Sql;
+        var where = $"{Mine(args)} AND ({QueryLang.Compile(query, args).Sql})";
         if (cursor is not null)
         {
             var parts = cursor.Split('|');
@@ -62,7 +70,7 @@ public sealed class LogQueries(ClickHouse ch)
     {
         var args = new Dictionary<string, object> { ["after"] = after };
         var where = QueryLang.Compile(query, args).Sql;
-        return _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE ts > now() - INTERVAL 1 DAY AND id > {{after:UInt64}} AND ({where}) ORDER BY id DESC LIMIT {limit}", args, ct, 5);
+        return _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE ts > now() - INTERVAL 1 DAY AND id > {{after:UInt64}} AND {Mine(args)} AND ({where}) ORDER BY id DESC LIMIT {limit}", args, ct, 5);
     }
 
     /// <summary>Aramaya uyan satır sayısı ve sonuncusunun mesajı.</summary>
@@ -70,7 +78,7 @@ public sealed class LogQueries(ClickHouse ch)
     {
         var a = Range(from, to);
         var where = QueryLang.Compile(query, a).Sql;
-        var r = (await _ch.Query($"SELECT count() AS n, argMax(message, ts) AS last FROM {Db}.logs WHERE {InRange} AND ({where})", a, ct))[0];
+        var r = (await _ch.Query($"SELECT count() AS n, argMax(message, ts) AS last FROM {Db}.logs WHERE {InRange} AND {Mine(a)} AND ({where})", a, ct))[0];
         return ((long)Num(r, "n"), Str(r, "last"));
     }
 
@@ -82,13 +90,14 @@ public sealed class LogQueries(ClickHouse ch)
         var a = Range(now.AddMinutes(-(double)count * minutes), now);
         a["w"] = minutes * 60;
         var where = QueryLang.Compile(query, a).Sql;
-        var r = await _ch.Query($"SELECT intDiv(dateDiff('second', toDateTime64({{from:DateTime64(9, 'UTC')}}, 9, 'UTC'), ts), {{w:UInt32}}) AS b, count() AS n FROM {Db}.logs WHERE {InRange} AND ({where}) GROUP BY b", a, ct);
+        var r = await _ch.Query($"SELECT intDiv(dateDiff('second', toDateTime64({{from:DateTime64(9, 'UTC')}}, 9, 'UTC'), ts), {{w:UInt32}}) AS b, count() AS n FROM {Db}.logs WHERE {InRange} AND {Mine(a)} AND ({where}) GROUP BY b", a, ct);
         return (r.Count < count || r.Count == 0 ? 0 : (long)r.Min(x => Num(x, "n")), r.Count == 0 ? 0 : (long)r.Max(x => Num(x, "n")));
     }
 
     public async Task<JsonElement?> Get(ulong id, CancellationToken ct)
     {
-        var r = await _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE id = {{id:UInt64}} LIMIT 1", new Dictionary<string, object> { ["id"] = id }, ct);
+        var a = new Dictionary<string, object> { ["id"] = id };
+        var r = await _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE id = {{id:UInt64}} AND {Mine(a)} LIMIT 1", a, ct);
         return r.Count == 0 ? null : r[0];
     }
 
@@ -96,8 +105,8 @@ public sealed class LogQueries(ClickHouse ch)
     public async Task<List<JsonElement>> Context(JsonElement row, int each, CancellationToken ct)
     {
         var ts = Time(row, "ts");
-        var a = new Dictionary<string, object> { ["service"] = Str(row, "service"), ["env"] = Str(row, "env"), ["host"] = Str(row, "host"), ["cts"] = row.GetProperty("ts").GetString()!.Replace('T', ' ').TrimEnd('Z'), ["cid"] = Str(row, "id"), ["from"] = ts.AddMinutes(-10), ["to"] = ts.AddMinutes(10) };
-        var same = $"{InRange} AND service = {{service:String}} AND env = {{env:String}} AND host = {{host:String}}";
+        var a = new Dictionary<string, object> { ["project"] = Str(row, "project"), ["service"] = Str(row, "service"), ["env"] = Str(row, "env"), ["host"] = Str(row, "host"), ["cts"] = row.GetProperty("ts").GetString()!.Replace('T', ' ').TrimEnd('Z'), ["cid"] = Str(row, "id"), ["from"] = ts.AddMinutes(-10), ["to"] = ts.AddMinutes(10) };
+        var same = $"{InRange} AND {Mine(a)} AND project = {{project:String}} AND service = {{service:String}} AND env = {{env:String}} AND host = {{host:String}}";
         var before = _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE {same} AND (ts, id) <= ({{cts:DateTime64(9, 'UTC')}}, {{cid:UInt64}}) ORDER BY ts DESC, id DESC LIMIT {each + 1}", a, ct);
         var after = _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE {same} AND (ts, id) > ({{cts:DateTime64(9, 'UTC')}}, {{cid:UInt64}}) ORDER BY ts, id LIMIT {each}", a, ct);
         var l = await before;
@@ -106,8 +115,11 @@ public sealed class LogQueries(ClickHouse ch)
         return l;
     }
 
-    public Task<List<JsonElement>> Trace(string traceId, int limit, CancellationToken ct) =>
-        _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE trace_id = {{t:String}} ORDER BY ts, id LIMIT {limit}", new Dictionary<string, object> { ["t"] = traceId }, ct);
+    public Task<List<JsonElement>> Trace(string traceId, int limit, CancellationToken ct)
+    {
+        var a = new Dictionary<string, object> { ["t"] = traceId };
+        return _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE trace_id = {{t:String}} AND {Mine(a)} ORDER BY ts, id LIMIT {limit}", a, ct);
+    }
 
     public Task<List<JsonElement>> Histogram(string? query, DateTime from, DateTime to, int buckets, CancellationToken ct)
     {
@@ -115,8 +127,8 @@ public sealed class LogQueries(ClickHouse ch)
         var c = QueryLang.Compile(query, a);
         var step = Step(to - from, buckets);
         return c.SummaryOnly && step >= 60
-            ? _ch.Query($"SELECT toStartOfInterval(minute, INTERVAL {step} SECOND) AS t, level, sum(count) AS n FROM {Db}.pattern_minutes WHERE {InMinutes} AND ({c.Sql}) GROUP BY t, level ORDER BY t", a, ct)
-            : _ch.Query($"SELECT toStartOfInterval(toDateTime(ts), INTERVAL {step} SECOND) AS t, level, count() AS n FROM {Db}.logs WHERE {InRange} AND ({c.Sql}) GROUP BY t, level ORDER BY t", a, ct);
+            ? _ch.Query($"SELECT toStartOfInterval(minute, INTERVAL {step} SECOND) AS t, level, sum(count) AS n FROM {Db}.pattern_minutes WHERE {InMinutes} AND {Mine(a)} AND ({c.Sql}) GROUP BY t, level ORDER BY t", a, ct)
+            : _ch.Query($"SELECT toStartOfInterval(toDateTime(ts), INTERVAL {step} SECOND) AS t, level, count() AS n FROM {Db}.logs WHERE {InRange} AND {Mine(a)} AND ({c.Sql}) GROUP BY t, level ORDER BY t", a, ct);
     }
 
     public static int Step(TimeSpan range, int buckets)
@@ -131,17 +143,20 @@ public sealed class LogQueries(ClickHouse ch)
     {
         var a = Range(from, to);
         var c = QueryLang.Compile(query, a);
-        string[] columns = ["level", "service", "env", "host", "version", "exception_type", "source_file", "template", "trace_id"];
-        var summary = c.SummaryOnly && field is "level" or "service" or "env" or "version";
+        string[] columns = ["level", "project", "service", "env", "host", "version", "exception_type", "source_file", "template", "trace_id"];
+        var summary = c.SummaryOnly && field is "level" or "project" or "service" or "env" or "version";
         a["field"] = field;
         var x = columns.Contains(field) ? $"toString({field})" : "attrs[{field:String}]";
         return summary && (to - from).TotalMinutes >= 5
-            ? _ch.Query($"SELECT {x} AS v, sum(count) AS n FROM {Db}.pattern_minutes WHERE {InMinutes} AND ({c.Sql}) GROUP BY v ORDER BY n DESC LIMIT {limit}", a, ct)
-            : _ch.Query($"SELECT {x} AS v, count() AS n FROM {Db}.logs WHERE {InRange} AND ({c.Sql}) GROUP BY v HAVING v != '' ORDER BY n DESC LIMIT {limit}", a, ct);
+            ? _ch.Query($"SELECT {x} AS v, sum(count) AS n FROM {Db}.pattern_minutes WHERE {InMinutes} AND {Mine(a)} AND ({c.Sql}) GROUP BY v ORDER BY n DESC LIMIT {limit}", a, ct)
+            : _ch.Query($"SELECT {x} AS v, count() AS n FROM {Db}.logs WHERE {InRange} AND {Mine(a)} AND ({c.Sql}) GROUP BY v HAVING v != '' ORDER BY n DESC LIMIT {limit}", a, ct);
     }
 
-    public Task<List<JsonElement>> AttributeKeys(DateTime from, DateTime to, CancellationToken ct) =>
-        _ch.Query($"SELECT arrayJoin(mapKeys(attrs)) AS k, count() AS n FROM (SELECT attrs FROM {Db}.logs WHERE {InRange} LIMIT 50000) GROUP BY k ORDER BY n DESC LIMIT 200", Range(from, to), ct);
+    public Task<List<JsonElement>> AttributeKeys(DateTime from, DateTime to, CancellationToken ct)
+    {
+        var a = Range(from, to);
+        return _ch.Query($"SELECT arrayJoin(mapKeys(attrs)) AS k, count() AS n FROM (SELECT attrs FROM {Db}.logs WHERE {InRange} AND {Mine(a)} LIMIT 50000) GROUP BY k ORDER BY n DESC LIMIT 200", a, ct);
+    }
 
     /// <summary>
     /// Kalıpları iki pencerede karşılaştırır. <c>is_new</c>: kalıp bu pencereden önce hiç görülmedi (kalıcı kayıttan okunur).
@@ -150,7 +165,8 @@ public sealed class LogQueries(ClickHouse ch)
     public Task<List<JsonElement>> Patterns(DateTime from, DateTime to, DateTime baseFrom, DateTime baseTo, string? service, string? env, string? minLevel, int limit, string sort, CancellationToken ct, bool gone = false)
     {
         var a = new Dictionary<string, object> { ["from"] = from, ["to"] = to, ["bfrom"] = baseFrom, ["bto"] = baseTo, ["enough"] = from - (to - from) / 10 };
-        var w = "";
+        var mine = Mine(a);
+        var w = " AND " + mine;
         if (!string.IsNullOrEmpty(service)) { a["service"] = service; w += " AND service = {service:String}"; }
         if (!string.IsNullOrEmpty(env)) { a["env"] = env; w += " AND env = {env:String}"; }
         if (!string.IsNullOrEmpty(minLevel)) { a["levels"] = QueryLang.Levels.SkipWhile(l => l != Ingest.LogEvent.NormalizeLevel(minLevel)).ToList(); w += " AND level IN {levels:Array(String)}"; }
@@ -158,33 +174,37 @@ public sealed class LogQueries(ClickHouse ch)
         a["ratio"] = ratio;
         var order = sort switch { "count" => "count DESC", "last" => "last_seen DESC", "first" => "first_seen DESC", "change" => "is_new DESC, abs(log2((count + 1) / (expected + 1))) DESC", _ => "score DESC, count DESC" };
         return _ch.Query($$"""
-            SELECT m.env AS env, m.service AS service, m.pattern_id AS pattern_id, p.template AS template, p.level AS level, p.exception_type AS exception_type,
+            SELECT m.project AS project, m.env AS env, m.service AS service, m.pattern_id AS pattern_id, p.template AS template, p.level AS level, p.exception_type AS exception_type,
                    p.source_file AS source_file, p.source_line AS source_line, p.source_function AS source_function,
                    p.first_seen AS first_seen, p.last_seen AS last_seen, p.first_version AS first_version, p.first_commit AS first_commit, p.total AS total,
                    m.cur AS count, m.base AS before, round(m.base * {ratio:Float64}, 1) AS expected,
                    h.since >= {enough:DateTime64(9, 'UTC')} AS no_history, p.first_seen >= {from:DateTime64(9, 'UTC')} AND NOT no_history AS is_new,
                    multiIf(p.level IN ('error', 'fatal'), 3, p.level = 'warn', 1.5, 0.3) * if(p.exception_type != '', 1.3, 1) * if(is_new, 4, 1) * log2(1 + m.cur) * if(no_history, 1, least(10, greatest(0.1, (m.cur + 1) / (expected + 1)))) AS score
             FROM (
-              SELECT env, service, pattern_id, sumIf(count, minute >= toStartOfMinute({from:DateTime64(9, 'UTC')}) AND minute < {to:DateTime64(9, 'UTC')}) AS cur,
+              SELECT project, env, service, pattern_id, sumIf(count, minute >= toStartOfMinute({from:DateTime64(9, 'UTC')}) AND minute < {to:DateTime64(9, 'UTC')}) AS cur,
                      sumIf(count, minute >= {bfrom:DateTime64(9, 'UTC')} AND minute < toStartOfMinute({bto:DateTime64(9, 'UTC')})) AS base
               FROM {{Db}}.pattern_minutes WHERE minute >= toStartOfMinute(least({from:DateTime64(9, 'UTC')}, {bfrom:DateTime64(9, 'UTC')})) AND minute < greatest({to:DateTime64(9, 'UTC')}, {bto:DateTime64(9, 'UTC')}){{w}}
-              GROUP BY env, service, pattern_id HAVING cur > 0{{(gone ? " OR base > 0" : "")}}
+              GROUP BY project, env, service, pattern_id HAVING cur > 0{{(gone ? " OR base > 0" : "")}}
             ) AS m
             INNER JOIN (
-              SELECT env, service, pattern_id, anyLast(template) AS template, anyLast(level) AS level, anyLast(exception_type) AS exception_type, anyLast(source_file) AS source_file, anyLast(source_line) AS source_line, anyLast(source_function) AS source_function,
+              SELECT project, env, service, pattern_id, anyLast(template) AS template, anyLast(level) AS level, anyLast(exception_type) AS exception_type, anyLast(source_file) AS source_file, anyLast(source_line) AS source_line, anyLast(source_function) AS source_function,
                      min(x.first_seen) AS first_seen, max(x.last_seen) AS last_seen, sum(x.total) AS total, argMinMerge(x.first_version) AS first_version, argMinMerge(x.first_commit) AS first_commit
-              FROM {{Db}}.patterns AS x WHERE x.last_seen >= {{(gone ? "least({from:DateTime64(9, 'UTC')}, {bfrom:DateTime64(9, 'UTC')})" : "{from:DateTime64(9, 'UTC')}")}} - INTERVAL 1 MINUTE{{(string.IsNullOrEmpty(service) ? "" : " AND service = {service:String}")}}{{(string.IsNullOrEmpty(env) ? "" : " AND env = {env:String}")}} GROUP BY env, service, pattern_id
-            ) AS p USING (env, service, pattern_id)
-            INNER JOIN (SELECT env, service, min(y.first_seen) AS since FROM {{Db}}.patterns AS y GROUP BY env, service) AS h USING (env, service)
+              FROM {{Db}}.patterns AS x WHERE x.last_seen >= {{(gone ? "least({from:DateTime64(9, 'UTC')}, {bfrom:DateTime64(9, 'UTC')})" : "{from:DateTime64(9, 'UTC')}")}} - INTERVAL 1 MINUTE AND {{mine}}{{(string.IsNullOrEmpty(service) ? "" : " AND service = {service:String}")}}{{(string.IsNullOrEmpty(env) ? "" : " AND env = {env:String}")}} GROUP BY project, env, service, pattern_id
+            ) AS p USING (project, env, service, pattern_id)
+            INNER JOIN (SELECT project, env, service, min(y.first_seen) AS since FROM {{Db}}.patterns AS y WHERE {{mine}} GROUP BY project, env, service) AS h USING (project, env, service)
             ORDER BY {{order}} LIMIT {{limit}}
             """, a, ct);
     }
 
-    public Task<List<JsonElement>> Pattern(ulong id, CancellationToken ct) => _ch.Query($"""
-        SELECT env, service, pattern_id, anyLast(template) AS template, anyLast(level) AS level, anyLast(exception_type) AS exception_type, anyLast(source_file) AS source_file, anyLast(source_line) AS source_line, anyLast(source_function) AS source_function,
+    public Task<List<JsonElement>> Pattern(ulong id, CancellationToken ct)
+    {
+        var a = new Dictionary<string, object> { ["id"] = id };
+        return _ch.Query($"""
+        SELECT project, env, service, pattern_id, anyLast(template) AS template, anyLast(level) AS level, anyLast(exception_type) AS exception_type, anyLast(source_file) AS source_file, anyLast(source_line) AS source_line, anyLast(source_function) AS source_function,
                min(p.first_seen) AS first_seen, max(p.last_seen) AS last_seen, sum(p.total) AS total, argMinMerge(first_version) AS first_version, argMinMerge(first_commit) AS first_commit
-        FROM {Db}.patterns AS p WHERE pattern_id = {"{id:UInt64}"} GROUP BY env, service, pattern_id ORDER BY total DESC
-        """, new Dictionary<string, object> { ["id"] = id }, ct);
+        FROM {Db}.patterns AS p WHERE pattern_id = {"{id:UInt64}"} AND {Mine(a)} GROUP BY project, env, service, pattern_id ORDER BY total DESC
+        """, a, ct);
+    }
 
     /// <summary>
     /// Kalıplara küçük grafik verisi ekler: "trend" sayıları, ilk "split" tanesi pencereden öncesine aittir.
@@ -198,24 +218,24 @@ public sealed class LogQueries(ClickHouse ch)
         var (split, parts) = TrendParts(before, after);
         var a = new Dictionary<string, object> { ["bfrom"] = baseFrom, ["from"] = from, ["to"] = to, ["p"] = patterns.Select(p => Str(p, "pattern_id")).Distinct().ToList() };
         var rows = await _ch.Query($$"""
-            SELECT env, service, pattern_id, sum(count) AS n, if(minute >= toStartOfMinute({from:DateTime64(9, 'UTC')}),
+            SELECT project, env, service, pattern_id, sum(count) AS n, if(minute >= toStartOfMinute({from:DateTime64(9, 'UTC')}),
                      {{split}} + least({{parts - split - 1}}, greatest(0, intDiv(dateDiff('second', {from:DateTime64(9, 'UTC')}, minute) * {{parts - split}}, {{(long)after}}))),
                      least({{split - 1}}, greatest(0, intDiv(dateDiff('second', {bfrom:DateTime64(9, 'UTC')}, minute) * {{split}}, {{(long)before}})))) AS part
-            FROM {{Db}}.pattern_minutes WHERE minute >= {bfrom:DateTime64(9, 'UTC')} AND minute < {to:DateTime64(9, 'UTC')} AND pattern_id IN (SELECT toUInt64(arrayJoin({p:Array(String)})))
-            GROUP BY env, service, pattern_id, part
+            FROM {{Db}}.pattern_minutes WHERE minute >= {bfrom:DateTime64(9, 'UTC')} AND minute < {to:DateTime64(9, 'UTC')} AND {{Mine(a)}} AND pattern_id IN (SELECT toUInt64(arrayJoin({p:Array(String)})))
+            GROUP BY project, env, service, pattern_id, part
             """, a, ct);
-        static string Key(string env, string service, string id) => $"{env}|{service}|{id}";
+        static string Key(JsonElement e) => $"{Str(e, "project")}|{Str(e, "env")}|{Str(e, "service")}|{Str(e, "pattern_id")}";
         var by = new Dictionary<string, long[]>();
         foreach (var r in rows)
         {
-            var k = Key(Str(r, "env"), Str(r, "service"), Str(r, "pattern_id"));
+            var k = Key(r);
             if (!by.TryGetValue(k, out var v)) by[k] = v = new long[parts];
             v[(int)Num(r, "part")] += (long)Num(r, "n");
         }
 
         foreach (var (o, p) in list.Zip(patterns))
         {
-            o["trend"] = JsonSerializer.SerializeToNode(by.GetValueOrDefault(Key(Str(p, "env"), Str(p, "service"), Str(p, "pattern_id"))) ?? new long[parts]);
+            o["trend"] = JsonSerializer.SerializeToNode(by.GetValueOrDefault(Key(p)) ?? new long[parts]);
             o["split"] = split;
         }
 
@@ -235,16 +255,16 @@ public sealed class LogQueries(ClickHouse ch)
         if (patterns.Count == 0) return [];
         var a = Range(from, to);
         a["p"] = patterns.Select(p => p.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
-        const string In = "pattern_id IN (SELECT toUInt64(arrayJoin({p:Array(String)})))";
-        var time = _ch.Query($"SELECT service, pattern_id, least({parts - 1}, greatest(0, intDiv(dateDiff('second', {{from:DateTime64(9, 'UTC')}}, minute) * {parts}, {Math.Max(60, (long)(to - from).TotalSeconds)}))) AS part, sum(count) AS n FROM {Db}.pattern_minutes WHERE {InMinutes} AND {In} GROUP BY service, pattern_id, part", a, ct);
-        var hosts = _ch.Query($"SELECT service, pattern_id, host, count() AS n FROM {Db}.logs WHERE {InRange} AND {In} GROUP BY service, pattern_id, host ORDER BY n DESC LIMIT 5 BY service, pattern_id", a, ct);
-        var all = _ch.Query($"SELECT service, uniqExact(host) AS n FROM {Db}.logs WHERE {InRange} AND service IN (SELECT DISTINCT service FROM {Db}.pattern_minutes WHERE {InMinutes} AND {In}) GROUP BY service", a, ct);
-        var values = _ch.Query($"SELECT service, pattern_id, attrs FROM {Db}.logs WHERE {InRange} AND {In} ORDER BY ts DESC LIMIT 200 BY service, pattern_id", a, ct);
+        var In = "pattern_id IN (SELECT toUInt64(arrayJoin({p:Array(String)}))) AND " + Mine(a);
+        var time = _ch.Query($"SELECT project, service, pattern_id, least({parts - 1}, greatest(0, intDiv(dateDiff('second', {{from:DateTime64(9, 'UTC')}}, minute) * {parts}, {Math.Max(60, (long)(to - from).TotalSeconds)}))) AS part, sum(count) AS n FROM {Db}.pattern_minutes WHERE {InMinutes} AND {In} GROUP BY project, service, pattern_id, part", a, ct);
+        var hosts = _ch.Query($"SELECT project, service, pattern_id, host, count() AS n FROM {Db}.logs WHERE {InRange} AND {In} GROUP BY project, service, pattern_id, host ORDER BY n DESC LIMIT 5 BY project, service, pattern_id", a, ct);
+        var all = _ch.Query($"SELECT project, service, uniqExact(host) AS n FROM {Db}.logs WHERE {InRange} AND (project, service) IN (SELECT DISTINCT project, service FROM {Db}.pattern_minutes WHERE {InMinutes} AND {In}) GROUP BY project, service", a, ct);
+        var values = _ch.Query($"SELECT project, service, pattern_id, attrs FROM {Db}.logs WHERE {InRange} AND {In} ORDER BY ts DESC LIMIT 200 BY project, service, pattern_id", a, ct);
         var r = new Dictionary<string, Spread>();
-        Spread At(JsonElement e) { var k = Str(e, "service") + "|" + Str(e, "pattern_id"); if (!r.TryGetValue(k, out var s)) r[k] = s = new(new long[parts], [], []); return s; }
+        Spread At(JsonElement e) { var k = SpreadKey(e); if (!r.TryGetValue(k, out var s)) r[k] = s = new(new long[parts], [], []); return s; }
         foreach (var e in await time) At(e).Parts[(int)Num(e, "part")] = (long)Num(e, "n");
         foreach (var e in await hosts) At(e).Hosts.Add((Str(e, "host"), (long)Num(e, "n")));
-        var total = (await all).ToDictionary(e => Str(e, "service"), e => (int)Num(e, "n"));
+        var total = (await all).ToDictionary(e => Str(e, "project") + "|" + Str(e, "service"), e => (int)Num(e, "n"));
         foreach (var g in (await values).GroupBy(At))
         {
             var rows = g.ToList();
@@ -257,13 +277,16 @@ public sealed class LogQueries(ClickHouse ch)
         return r;
     }
 
+    public static string SpreadKey(JsonElement e) => Str(e, "project") + "|" + Str(e, "service") + "|" + Str(e, "pattern_id");
+
     /// <summary>Kalıptan en yeni örnekler; istek zinciri olanlar öne alınır.</summary>
-    public Task<List<JsonElement>> Samples(ulong pattern, string? service, DateTime from, DateTime to, int n, CancellationToken ct)
+    public Task<List<JsonElement>> Samples(ulong pattern, string? service, DateTime from, DateTime to, int n, CancellationToken ct, string? project = null)
     {
         var a = Range(from, to);
         a["p"] = pattern;
-        var w = "";
-        if (!string.IsNullOrEmpty(service)) { a["s"] = service; w = " AND service = {s:String}"; }
+        var w = " AND " + Mine(a);
+        if (project is not null) { a["pr"] = project; w += " AND project = {pr:String}"; }
+        if (!string.IsNullOrEmpty(service)) { a["s"] = service; w += " AND service = {s:String}"; }
         return _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE {InRange} AND pattern_id = {{p:UInt64}}{w} ORDER BY trace_id != '' DESC, ts DESC LIMIT {n}", a, ct);
     }
 
@@ -273,20 +296,20 @@ public sealed class LogQueries(ClickHouse ch)
         var a = Range(from, to);
         a["service"] = service ?? "";
         var auto = _ch.Query($$"""
-            SELECT env, service, version, first_seen, commit, prev_version, prev_commit FROM (
-              SELECT env, service, version, first_seen, commit, lagInFrame(version) OVER w AS prev_version, lagInFrame(commit) OVER w AS prev_commit FROM (
-                SELECT env, service, version, min(v.first_seen) AS first_seen, max(v.commit) AS commit FROM {{Db}}.versions AS v GROUP BY env, service, version)
-              WINDOW w AS (PARTITION BY env, service ORDER BY first_seen, version ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING))
+            SELECT project, env, service, version, first_seen, commit, prev_version, prev_commit FROM (
+              SELECT project, env, service, version, first_seen, commit, lagInFrame(version) OVER w AS prev_version, lagInFrame(commit) OVER w AS prev_commit FROM (
+                SELECT project, env, service, version, min(v.first_seen) AS first_seen, max(v.commit) AS commit FROM {{Db}}.versions AS v WHERE {{Mine(a)}} GROUP BY project, env, service, version)
+              WINDOW w AS (PARTITION BY project, env, service ORDER BY first_seen, version ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING))
             WHERE prev_version != '' AND first_seen >= {from:DateTime64(9, 'UTC')} AND first_seen < {to:DateTime64(9, 'UTC')} AND ({service:String} = '' OR service = {service:String})
             ORDER BY first_seen DESC LIMIT 200
             """, a, ct);
         var manual = _ch.Query($"SELECT value FROM {Db}.meta FINAL WHERE kind = 'deploy' AND deleted = 0 ORDER BY updated DESC LIMIT 1000", null, ct);
-        var list = (await auto).Select(r => new Deploy(Str(r, "service"), Str(r, "env"), Str(r, "version"), Str(r, "commit"), Str(r, "prev_version"), Str(r, "prev_commit"), Time(r, "first_seen"), "auto", "", "", [])).ToList();
+        var list = (await auto).Select(r => new Deploy(Str(r, "service"), Str(r, "env"), Str(r, "version"), Str(r, "commit"), Str(r, "prev_version"), Str(r, "prev_commit"), Time(r, "first_seen"), "auto", "", "", [], Str(r, "project"))).ToList();
         foreach (var m in (await manual).Select(r => JsonSerializer.Deserialize<Deploy>(Str(r, "value"), Json.Relaxed)!))
         {
-            if (m.Time < from || m.Time >= to || (!string.IsNullOrEmpty(service) && m.Service != service)) continue;
+            if (!_scope.Allows(m.Project, m.Service) || m.Time < from || m.Time >= to || (!string.IsNullOrEmpty(service) && m.Service != service)) continue;
             // Aynı sürüm hem bildirildi hem loglarda görüldüyse tek kayda iner; bildirilen kaydın commit bilgisi korunur
-            var i = list.FindIndex(d => d.Service == m.Service && d.Version == m.Version && (m.Env.Length == 0 || d.Env == m.Env));
+            var i = list.FindIndex(d => d.Project == m.Project && d.Service == m.Service && d.Version == m.Version && (m.Env.Length == 0 || d.Env == m.Env));
             if (i >= 0) list[i] = m with { Env = list[i].Env, PreviousVersion = Or(m.PreviousVersion, list[i].PreviousVersion), PreviousCommit = Or(m.PreviousCommit, list[i].PreviousCommit), Commit = Or(m.Commit, list[i].Commit) };
             else list.Add(m);
         }
@@ -296,12 +319,17 @@ public sealed class LogQueries(ClickHouse ch)
 
     private static string Or(string a, string b) => a.Length > 0 ? a : b;
 
-    public Task<List<JsonElement>> Services(DateTime from, DateTime to, CancellationToken ct) => _ch.Query($"""
-        SELECT c.service AS service, c.env AS env, c.total AS total, c.errors AS errors, c.warnings AS warnings, d.p50 AS p50, d.p95 AS p95, d.p99 AS p99, d.requests AS requests
-        FROM (SELECT service, env, sum(count) AS total, sumIf(count, level IN ('error', 'fatal')) AS errors, sumIf(count, level = 'warn') AS warnings FROM {Db}.pattern_minutes WHERE {InMinutes} GROUP BY service, env) AS c
-        LEFT JOIN (SELECT service, env, sum(count) AS requests, quantilesTDigestMerge(0.5, 0.95, 0.99)(q) AS qs, qs[1] AS p50, qs[2] AS p95, qs[3] AS p99 FROM {Db}.durations WHERE {InMinutes} GROUP BY service, env) AS d USING (service, env)
+    public Task<List<JsonElement>> Services(DateTime from, DateTime to, CancellationToken ct)
+    {
+        var a = Range(from, to);
+        var mine = Mine(a);
+        return _ch.Query($"""
+        SELECT c.project AS project, c.service AS service, c.env AS env, c.total AS total, c.errors AS errors, c.warnings AS warnings, d.p50 AS p50, d.p95 AS p95, d.p99 AS p99, d.requests AS requests
+        FROM (SELECT project, service, env, sum(count) AS total, sumIf(count, level IN ('error', 'fatal')) AS errors, sumIf(count, level = 'warn') AS warnings FROM {Db}.pattern_minutes WHERE {InMinutes} AND {mine} GROUP BY project, service, env) AS c
+        LEFT JOIN (SELECT project, service, env, sum(count) AS requests, quantilesTDigestMerge(0.5, 0.95, 0.99)(q) AS qs, qs[1] AS p50, qs[2] AS p95, qs[3] AS p99 FROM {Db}.durations WHERE {InMinutes} AND {mine} GROUP BY project, service, env) AS d USING (project, service, env)
         ORDER BY errors DESC, total DESC LIMIT 500
-        """, Range(from, to), ct);
+        """, a, ct);
+    }
 
     /// <summary>Loglardan çıkan zaman serisi: sayı, hata, süre.</summary>
     public async Task<(int Step, List<JsonElement> Counts, List<JsonElement> Durations)> Series(string service, string? env, DateTime from, DateTime to, CancellationToken ct)
@@ -309,14 +337,17 @@ public sealed class LogQueries(ClickHouse ch)
         var a = Range(from, to);
         a["s"] = service; a["e"] = env ?? "";
         var step = Math.Max(60, Step(to - from, 90));
-        var w = $"{InMinutes} AND service = {{s:String}} AND ({{e:String}} = '' OR env = {{e:String}})";
+        var w = $"{InMinutes} AND {Mine(a)} AND service = {{s:String}} AND ({{e:String}} = '' OR env = {{e:String}})";
         var c = _ch.Query($"SELECT toStartOfInterval(minute, INTERVAL {step} SECOND) AS t, sum(count) AS total, sumIf(count, level IN ('error', 'fatal')) AS errors FROM {Db}.pattern_minutes WHERE {w} GROUP BY t ORDER BY t", a, ct);
         var d = _ch.Query($"SELECT toStartOfInterval(minute, INTERVAL {step} SECOND) AS t, quantilesTDigestMerge(0.5, 0.95, 0.99)(q) AS q FROM {Db}.durations WHERE {w} GROUP BY t ORDER BY t", a, ct);
         return (step, await c, await d);
     }
 
-    public Task<List<JsonElement>> MetricNames(DateTime from, DateTime to, CancellationToken ct) =>
-        _ch.Query($"SELECT name, service, anyLast(kind) AS kind, anyLast(unit) AS unit, max(ts) AS last_seen FROM {Db}.metrics WHERE {InRange} GROUP BY name, service ORDER BY service, name LIMIT 1000", Range(from, to), ct);
+    public Task<List<JsonElement>> MetricNames(DateTime from, DateTime to, CancellationToken ct)
+    {
+        var a = Range(from, to);
+        return _ch.Query($"SELECT name, project, service, anyLast(kind) AS kind, anyLast(unit) AS unit, max(ts) AS last_seen FROM {Db}.metrics WHERE {InRange} AND {Mine(a)} GROUP BY name, project, service ORDER BY service, name LIMIT 1000", a, ct);
+    }
 
     /// <summary>
     /// Bir metriğin zaman serisi. Ölçerde ortalama, sayaçta dakikadaki artış, histogramda ölçüm başına ortalama döner.
@@ -336,8 +367,8 @@ public sealed class LogQueries(ClickHouse ch)
                      multiIf(kind = 'histogram_delta', toFloat64(count), n = 1, 0, value >= pv AND count >= pc, toFloat64(count) - toFloat64(pc), toFloat64(count)) AS dc
               FROM (
                 SELECT ts, kind, value, count, row_number() OVER w AS n, lagInFrame(value) OVER w AS pv, lagInFrame(count) OVER w AS pc
-                FROM {Db}.metrics WHERE {InRange} AND name = {"{n:String}"} AND service = {"{s:String}"}
-                WINDOW w AS (PARTITION BY env, host, kind, cityHash64(mapKeys(attrs), mapValues(attrs)) ORDER BY ts ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
+                FROM {Db}.metrics WHERE {InRange} AND name = {"{n:String}"} AND service = {"{s:String}"} AND {Mine(a)}
+                WINDOW w AS (PARTITION BY project, env, host, kind, cityHash64(mapKeys(attrs), mapValues(attrs)) ORDER BY ts ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
               )
             ) GROUP BY t HAVING isNotNull(value) ORDER BY t
             """, a, ct);
@@ -351,7 +382,7 @@ public sealed class LogQueries(ClickHouse ch)
     public static DateTime Time(JsonElement e, string name) => DateTime.Parse(Str(e, name), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal);
 }
 
-public sealed record Deploy(string Service, string Env, string Version, string Commit, string PreviousVersion, string PreviousCommit, DateTime Time, string Source, string Url, string Message, string[] Files);
+public sealed record Deploy(string Service, string Env, string Version, string Commit, string PreviousVersion, string PreviousCommit, DateTime Time, string Source, string Url, string Message, string[] Files, string Project = "");
 
 /// <summary>Bir kalıbın zaman, sunucu ve değer dağılımı.</summary>
 public sealed record Spread(long[] Parts, List<(string Host, long Count)> Hosts, List<(string Name, string Value, int Percent)> Values) { public int ServiceHosts { get; set; } }

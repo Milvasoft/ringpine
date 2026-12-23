@@ -9,8 +9,9 @@ namespace LogServer.Alerts;
 
 public sealed record NoticePattern(string Id, string Template, long Count, string Version, string ExceptionType);
 
+/// <param name="Project">Boş: hazır proje, "*": birden çok projeyi ilgilendiren bildirim.</param>
 /// <param name="Problem">Sunucu sorunlarında: database, queue, rejected, channel.</param>
-public sealed record NoticeData(string Rule, string Kind, string Service = "", string Env = "", string Query = "", long Count = 0, long Threshold = 0, int Minutes = 0, NoticePattern[]? Patterns = null, string Sample = "", string Problem = "", string Host = "", string Detail = "", DateTime? From = null, DateTime? To = null, string[]? Channels = null);
+public sealed record NoticeData(string Rule, string Kind, string Service = "", string Env = "", string Query = "", long Count = 0, long Threshold = 0, int Minutes = 0, NoticePattern[]? Patterns = null, string Sample = "", string Problem = "", string Host = "", string Detail = "", DateTime? From = null, DateTime? To = null, string[]? Channels = null, string Project = "");
 
 /// <param name="Kind">alert ya da system</param>
 /// <param name="Status">firing, resolved ya da event (tek seferlik)</param>
@@ -30,20 +31,24 @@ public sealed class Notices(ClickHouse ch, ILogger<Notices> log)
     {
         while (_waiting.TryPeek(out var n))
         {
-            var row = JsonSerializer.Serialize(new { id = n.Id, ts = n.Ts.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture), rule = n.RuleId, kind = n.Kind, status = n.Status, data = JsonSerializer.Serialize(n.Data, Web) }, Json.Relaxed);
-            try { await _ch.Execute($"INSERT INTO {_ch.Db}.notices (id, ts, rule, kind, status, data) FORMAT JSONEachRow\n{row}"); _waiting.TryDequeue(out _); }
+            var row = JsonSerializer.Serialize(new { id = n.Id, ts = n.Ts.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture), rule = n.RuleId, kind = n.Kind, status = n.Status, project = n.Kind == "system" ? "*" : n.Data.Project, service = n.Data.Service, data = JsonSerializer.Serialize(n.Data, Web) }, Json.Relaxed);
+            try { await _ch.Execute($"INSERT INTO {_ch.Db}.notices (id, ts, rule, kind, status, project, service, data) FORMAT JSONEachRow\n{row}"); _waiting.TryDequeue(out _); }
             catch (Exception e) when (e is ClickHouseException or HttpRequestException or TaskCanceledException) { _log.LogWarning("Notice waits for the database: {Error}", e.Message.Split('\n')[0]); while (_waiting.Count > 500) _waiting.TryDequeue(out _); return; }
         }
     }
 
-    public async Task<List<object>> List(string[] kinds, DateTime? before, int limit, CancellationToken ct)
+    public async Task<List<object>> List(string[] kinds, Scope scope, DateTime? before, int limit, CancellationToken ct)
     {
-        var rows = await _ch.Query($"SELECT id, ts, rule, kind, status, data FROM {_ch.Db}.notices FINAL WHERE kind IN {{k:Array(String)}} AND ts < {{b:DateTime64(3, 'UTC')}} ORDER BY ts DESC, id DESC LIMIT {Math.Clamp(limit, 1, 200)}", new Dictionary<string, object> { ["k"] = kinds, ["b"] = before ?? DateTime.UtcNow.AddMinutes(1) }, ct);
+        var a = new Dictionary<string, object> { ["k"] = kinds, ["b"] = before ?? DateTime.UtcNow.AddMinutes(1) };
+        var rows = await _ch.Query($"SELECT id, ts, rule, kind, status, data FROM {_ch.Db}.notices FINAL WHERE kind IN {{k:Array(String)}} AND {scope.Sql(a)} AND ts < {{b:DateTime64(3, 'UTC')}} ORDER BY ts DESC, id DESC LIMIT {Math.Clamp(limit, 1, 200)}", a, ct);
         return rows.Select(r => (object)new { id = LogQueries.Str(r, "id"), ts = r.GetProperty("ts"), rule = LogQueries.Str(r, "rule"), kind = LogQueries.Str(r, "kind"), status = LogQueries.Str(r, "status"), data = JsonSerializer.Deserialize<JsonElement>(LogQueries.Str(r, "data")) }).ToList();
     }
 
-    public async Task<long> Unread(string[] kinds, DateTime since, CancellationToken ct) =>
-        (long)LogQueries.Num((await _ch.Query($"SELECT count() AS n FROM {_ch.Db}.notices FINAL WHERE kind IN {{k:Array(String)}} AND status != 'resolved' AND ts > {{s:DateTime64(3, 'UTC')}}", new Dictionary<string, object> { ["k"] = kinds, ["s"] = since }, ct))[0], "n");
+    public async Task<long> Unread(string[] kinds, Scope scope, DateTime since, CancellationToken ct)
+    {
+        var a = new Dictionary<string, object> { ["k"] = kinds, ["s"] = since };
+        return (long)LogQueries.Num((await _ch.Query($"SELECT count() AS n FROM {_ch.Db}.notices FINAL WHERE kind IN {{k:Array(String)}} AND {scope.Sql(a)} AND status != 'resolved' AND ts > {{s:DateTime64(3, 'UTC')}}", a, ct))[0], "n");
+    }
 
     /// <summary>Kural başına son durum ve zamanı.</summary>
     public async Task<Dictionary<string, (string Status, DateTime Ts)>> States(CancellationToken ct) =>
@@ -53,6 +58,6 @@ public sealed class Notices(ClickHouse ch, ILogger<Notices> log)
     public async Task<HashSet<string>> Told(string rule, DateTime since, CancellationToken ct)
     {
         var rows = await _ch.Query($"SELECT data FROM {_ch.Db}.notices WHERE rule = {{r:String}} AND ts > {{s:DateTime64(3, 'UTC')}}", new Dictionary<string, object> { ["r"] = rule, ["s"] = since }, ct);
-        return [.. rows.Select(r => JsonSerializer.Deserialize<NoticeData>(LogQueries.Str(r, "data"), Web)!).SelectMany(d => (d.Patterns ?? []).Select(p => $"{d.Env}|{d.Service}|{p.Id}"))];
+        return [.. rows.Select(r => JsonSerializer.Deserialize<NoticeData>(LogQueries.Str(r, "data"), Web)!).SelectMany(d => (d.Patterns ?? []).Select(p => $"{d.Project}|{d.Env}|{d.Service}|{p.Id}"))];
     }
 }

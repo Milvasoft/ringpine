@@ -22,13 +22,13 @@ public sealed partial class QueryLang
     public static readonly string[] Levels = ["trace", "debug", "info", "warn", "error", "fatal"];
     private static readonly Dictionary<string, string> Fields = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["level"] = "level", ["@l"] = "level", ["service"] = "service", ["env"] = "env", ["environment"] = "env", ["host"] = "host", ["version"] = "version", ["commit"] = "commit",
+        ["level"] = "level", ["@l"] = "level", ["service"] = "service", ["project"] = "project", ["env"] = "env", ["environment"] = "env", ["host"] = "host", ["version"] = "version", ["commit"] = "commit",
         ["message"] = "message", ["@m"] = "message", ["template"] = "template", ["@mt"] = "template", ["trace"] = "trace_id", ["trace_id"] = "trace_id", ["traceid"] = "trace_id", ["@tr"] = "trace_id",
         ["span"] = "span_id", ["span_id"] = "span_id", ["exception"] = "exception", ["@x"] = "exception", ["exception_type"] = "exception_type", ["file"] = "source_file", ["function"] = "source_function",
         ["pattern"] = "pattern_id", ["pattern_id"] = "pattern_id", ["id"] = "id", ["line"] = "source_line", ["duration"] = "duration_ms", ["duration_ms"] = "duration_ms",
     };
     private static readonly HashSet<string> Numeric = ["pattern_id", "id", "source_line", "duration_ms"];
-    private static readonly HashSet<string> Summary = ["level", "service", "env", "version", "pattern_id"];
+    private static readonly HashSet<string> Summary = ["level", "project", "service", "env", "version", "pattern_id"];
 
     [GeneratedRegex(@"^[\p{L}_@][\p{L}\p{N}_.\-@/]*$")] private static partial Regex FieldName();
 
@@ -232,6 +232,7 @@ public sealed partial class QueryLang
 
         if (op is "=" or "!=")
         {
+            if (col == "project") v = Access.Project.Stored(v);
             if (col is not null) return $"{col} {op} {P(v, "String")}";
             var eq = $"attrs[{P(name, "String")}] = {P(v, "String")}";
             var tokens = Tokens(v);

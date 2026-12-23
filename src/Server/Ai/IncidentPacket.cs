@@ -7,7 +7,7 @@ using static LogServer.Query.LogQueries;
 
 namespace LogServer.Ai;
 
-public sealed record PacketRequest(DateTime? From, DateTime? To, string? Service, string? Env, string? DeployVersion, int? MaxTokens);
+public sealed record PacketRequest(DateTime? From, DateTime? To, string? Service, string? Env, string? DeployVersion, int? MaxTokens, string? Project = null);
 
 /// <summary>
 /// Olay paketi: bir hatayı anlamak için gereken en küçük kanıt kümesi. AI kullanmadan, sabit kurallarla üretilir.
@@ -15,11 +15,12 @@ public sealed record PacketRequest(DateTime? From, DateTime? To, string? Service
 /// </summary>
 public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
 {
-    private readonly LogQueries _logs = logs;
+    private readonly LogQueries _all = logs;
     private readonly MetaStore _meta = meta;
 
     public async Task<(string Text, JsonElement Data)> Build(PacketRequest r, CancellationToken ct)
     {
+        var _logs = _all.Within(r.Project);
         var budget = Math.Clamp(r.MaxTokens ?? 3000, 600, 10_000);
         var to = r.To ?? DateTime.UtcNow;
         var deploys = await _logs.Deploys(to.AddDays(-14), to, r.Service, ct);
@@ -39,13 +40,13 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
         var resolutionsTask = _meta.List("resolution", ct);
         var changedTask = _logs.Patterns(from, to, baseFrom, from, r.Service, r.Env, null, 1000, "change", ct, gone: true);
         var patterns = await patternsTask;
-        var before = (await beforeTask).ToDictionary(s => Str(s, "service") + "|" + Str(s, "env"));
-        var now = (await servicesTask).ToDictionary(s => Str(s, "service") + "|" + Str(s, "env"));
+        var before = (await beforeTask).ToDictionary(Place);
+        var now = (await servicesTask).ToDictionary(Place);
 
         // Trafik iki katına çıkınca olağan uyarılar da çıkar. Artış, servisin hata olmayan satırlarındaki artışa göre ölçülür.
         double Traffic(JsonElement p)
         {
-            var k = Str(p, "service") + "|" + Str(p, "env");
+            var k = Place(p);
             double Calm(Dictionary<string, JsonElement> d) => d.TryGetValue(k, out var s) ? Num(s, "total") - Num(s, "errors") - Num(s, "warnings") : 0;
             var old = Calm(before) / bspan.TotalHours;
             return old < 10 ? 1 : Math.Max(1, Calm(now) / span.TotalHours / old);
@@ -60,11 +61,11 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
 
         // En şüpheli kalıplardan birer örnek ve onun istek zinciri
         var top = suspicious.Take(6).ToList();
-        var samples = await Task.WhenAll(top.Select(p => _logs.Samples(ulong.Parse(Str(p, "pattern_id")), Str(p, "service"), from, to, 1, ct)));
+        var samples = await Task.WhenAll(top.Select(p => _logs.Samples(ulong.Parse(Str(p, "pattern_id")), Str(p, "service"), from, to, 1, ct, Str(p, "project"))));
         var traceId = samples.SelectMany(s => s).Select(s => Str(s, "trace_id")).FirstOrDefault(t => t.Length > 0);
         var chain = traceId is null ? [] : await _logs.Trace(traceId, 200, ct);
         var resolutions = await resolutionsTask;
-        var similar = Similar(top, resolutions);
+        var similar = Similar(top, [.. resolutions.Where(x => _logs.Sees(x.Value))]);
         // Satır pencerenin ortasında da kesilebilir: son görülmesinden bu yana, kendi hızına göre kaç kez daha gelmeliydi?
         double Missing(JsonElement p)
         {
@@ -77,11 +78,11 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
         var spreads = await _logs.Spreads(suspicious.Take(10).Select(p => ulong.Parse(Str(p, "pattern_id"))).ToHashSet(), from, to, Parts, ct);
 
         // Hata olmayan ama yeni başlayan veya kesilen satırlar: elle başlatılan iş, duran görev. Neden çoğu kez buradadır.
-        var troubled = suspicious.Select(p => Str(p, "service")).ToHashSet();
+        var troubled = suspicious.Select(Svc).ToHashSet();
         var changed = (await changedTask).Where(p => Str(p, "level") is not ("warn" or "error" or "fatal") && !NoHistory(p)).ToList();
-        var started = changed.Where(p => IsNew(p) && Num(p, "count") >= 1).OrderByDescending(p => troubled.Contains(Str(p, "service"))).ThenByDescending(p => Num(p, "count")).Take(5).ToList();
-        var stopped = changed.Select(p => (Line: p, Missing: Missing(p))).Where(x => x.Missing >= 10).OrderByDescending(x => troubled.Contains(Str(x.Line, "service"))).ThenByDescending(x => x.Missing).Take(5).ToList();
-        var startedSamples = await Task.WhenAll(started.Select(p => _logs.Samples(ulong.Parse(Str(p, "pattern_id")), Str(p, "service"), from, to, 1, ct)));
+        var started = changed.Where(p => IsNew(p) && Num(p, "count") >= 1).OrderByDescending(p => troubled.Contains(Svc(p))).ThenByDescending(p => Num(p, "count")).Take(5).ToList();
+        var stopped = changed.Select(p => (Line: p, Missing: Missing(p))).Where(x => x.Missing >= 10).OrderByDescending(x => troubled.Contains(Svc(x.Line))).ThenByDescending(x => x.Missing).Take(5).ToList();
+        var startedSamples = await Task.WhenAll(started.Select(p => _logs.Samples(ulong.Parse(Str(p, "pattern_id")), Str(p, "service"), from, to, 1, ct, Str(p, "project"))));
         var services = now.Values.Where(s => (r.Service is null or "" || Str(s, "service") == r.Service) && (r.Env is null or "" || Str(s, "env") == r.Env)).ToList();
 
         var b = new PacketWriter(budget);
@@ -93,9 +94,9 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
         b.Line("service,env,logs_per_h,before_logs_per_h,errors_per_h,before_errors_per_h,p95_ms,before_p95_ms");
         foreach (var s in services.OrderByDescending(s => Num(s, "errors")).Take(10))
         {
-            before.TryGetValue(Str(s, "service") + "|" + Str(s, "env"), out var o);
+            before.TryGetValue(Place(s), out var o);
             var has = o.ValueKind == JsonValueKind.Object;
-            b.Line($"{Str(s, "service")},{Str(s, "env")},{Math.Round(Num(s, "total") / span.TotalHours)},{(has ? Math.Round(Num(o, "total") / bspan.TotalHours) : 0)},{F(Num(s, "errors") / span.TotalHours)},{F(has ? Num(o, "errors") / bspan.TotalHours : 0)},{Ms(s, "p95")},{(has ? Ms(o, "p95") : "")}");
+            b.Line($"{Svc(s)},{Str(s, "env")},{Math.Round(Num(s, "total") / span.TotalHours)},{(has ? Math.Round(Num(o, "total") / bspan.TotalHours) : 0)},{F(Num(s, "errors") / span.TotalHours)},{F(has ? Num(o, "errors") / bspan.TotalHours : 0)},{Ms(s, "p95")},{(has ? Ms(o, "p95") : "")}");
         }
 
         if (services.Count > 10) b.Line($"({services.Count - 10} more services omitted)");
@@ -105,7 +106,7 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
         if (windowDeploys.Count == 0) b.Line("(none seen)");
         foreach (var d in windowDeploys)
         {
-            b.Line($"- {T(d.Time)} {d.Service} {d.Env} {d.PreviousVersion} -> {d.Version}{(d.Commit.Length > 0 ? $" commit {Short(d.Commit)}" : "")}{(d.PreviousCommit.Length > 0 && d.Commit.Length > 0 ? $" (range {Short(d.PreviousCommit)}..{Short(d.Commit)})" : "")}{(d.Message.Length > 0 ? $" \"{One(d.Message, 120)}\"" : "")}{(d.Url.Length > 0 ? " " + d.Url : "")}");
+            b.Line($"- {T(d.Time)} {(d.Project.Length > 0 ? d.Project + "/" : "")}{d.Service} {d.Env} {d.PreviousVersion} -> {d.Version}{(d.Commit.Length > 0 ? $" commit {Short(d.Commit)}" : "")}{(d.PreviousCommit.Length > 0 && d.Commit.Length > 0 ? $" (range {Short(d.PreviousCommit)}..{Short(d.Commit)})" : "")}{(d.Message.Length > 0 ? $" \"{One(d.Message, 120)}\"" : "")}{(d.Url.Length > 0 ? " " + d.Url : "")}");
             if (d.Files.Length > 0) b.Line($"  changed: {string.Join(", ", d.Files.Take(12))}{(d.Files.Length > 12 ? $" (+{d.Files.Length - 12})" : "")}");
         }
 
@@ -116,10 +117,10 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
         foreach (var (p, i) in suspicious.Select((p, i) => (p, i)))
         {
             var id = Str(p, "pattern_id");
-            var head = $"{i + 1}. [{Str(p, "level")}] {Str(p, "service")}: {One(Str(p, "template"), 220)}\n   {(IsNew(p) ? $"NEW, first seen {T(Time(p, "first_seen"))}{(Str(p, "first_version").Length > 0 ? " in " + Str(p, "first_version") : "")}" : NoHistory(p) ? "NO HISTORY: this service sent its first logs in this window, so nothing can be compared" : $"GREW, expected {Str(p, "expected")}{(Traffic(p) > 1.2 ? $" (service traffic x{F(Traffic(p))})" : "")}")}, count {Str(p, "count")}, pattern_id {id}";
+            var head = $"{i + 1}. [{Str(p, "level")}] {Svc(p)}: {One(Str(p, "template"), 220)}\n   {(IsNew(p) ? $"NEW, first seen {T(Time(p, "first_seen"))}{(Str(p, "first_version").Length > 0 ? " in " + Str(p, "first_version") : "")}" : NoHistory(p) ? "NO HISTORY: this service sent its first logs in this window, so nothing can be compared" : $"GREW, expected {Str(p, "expected")}{(Traffic(p) > 1.2 ? $" (service traffic x{F(Traffic(p))})" : "")}")}, count {Str(p, "count")}, pattern_id {id}";
             var code = Code(p);
             if (code.Length > 0) head += "\n   code: " + code + Suspect(p, windowDeploys);
-            if (spreads.TryGetValue(Str(p, "service") + "|" + id, out var sp)) head += Where(sp, Num(p, "count"));
+            if (spreads.TryGetValue(SpreadKey(p), out var sp)) head += Where(sp, Num(p, "count"));
             if (i < samples.Length && samples[i].Count > 0) head += Sample(samples[i][0]);
             if (!b.Try(head)) break;
             shown++;
@@ -132,20 +133,20 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
             b.Section($"Request chain of one sample (trace {traceId})");
             var t0 = Time(chain[0], "ts");
             var lines = chain.Count <= 14 ? chain : chain.Where((x, i) => i < 4 || Str(x, "level") is "warn" or "error" or "fatal" || i >= chain.Count - 2).Take(14).ToList();
-            foreach (var x in lines) if (!b.Try($"+{(Time(x, "ts") - t0).TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture)}ms {Str(x, "service")} {Str(x, "level")} {One(Str(x, "message"), 160)}")) break;
+            foreach (var x in lines) if (!b.Try($"+{(Time(x, "ts") - t0).TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture)}ms {Svc(x)} {Str(x, "level")} {One(Str(x, "message"), 160)}")) break;
             if (lines.Count < chain.Count) b.Try($"({chain.Count - lines.Count} info lines omitted; use get_trace)");
         }
 
         if (started.Count > 0)
         {
             b.Section("Ordinary lines that appeared for the first time in the window (not errors; may show what else began)");
-            foreach (var (p, i) in started.Select((p, i) => (p, i))) b.Try($"- {T(Time(p, "first_seen"))} {Str(p, "service")} {Str(p, "level")}: {One(startedSamples[i].Count > 0 ? Str(startedSamples[i][0], "message") : Str(p, "template"), 200)} (count {Str(p, "count")})");
+            foreach (var (p, i) in started.Select((p, i) => (p, i))) b.Try($"- {T(Time(p, "first_seen"))} {Svc(p)} {Str(p, "level")}: {One(startedSamples[i].Count > 0 ? Str(startedSamples[i][0], "message") : Str(p, "template"), 200)} (count {Str(p, "count")})");
         }
 
         if (stopped.Count > 0)
         {
             b.Section("Ordinary lines that stopped (work that no longer happens leaves no error)");
-            foreach (var (p, missing) in stopped) b.Try($"- {Str(p, "service")}: {One(Str(p, "template"), 160)} (last seen {T(Time(p, "last_seen"))}, about {missing} more were expected since)");
+            foreach (var (p, missing) in stopped) b.Try($"- {Svc(p)}: {One(Str(p, "template"), 160)} (last seen {T(Time(p, "last_seen"))}, about {missing} more were expected since)");
         }
 
         if (similar.Count > 0)
@@ -157,7 +158,7 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
         if (quiet.Count > 0)
         {
             b.Section("Errors that did NOT change more than traffic (usual noise, probably unrelated)");
-            foreach (var p in quiet.Take(5)) b.Try($"- {Str(p, "service")}: {One(Str(p, "template"), 120)} (count {Str(p, "count")}, expected {Str(p, "expected")})");
+            foreach (var p in quiet.Take(5)) b.Try($"- {Svc(p)}: {One(Str(p, "template"), 120)} (count {Str(p, "count")}, expected {Str(p, "expected")})");
         }
 
         var listed = suspicious.Take(20).ToList();
@@ -165,7 +166,7 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
         var data = JsonSerializer.SerializeToElement(new
         {
             from, to, baseFrom, tokens = b.Tokens, deploys = windowDeploys, traceId,
-            services = services.Take(10), patterns = listed.Select((p, i) => new { pattern = trends[i], isNew = IsNew(p), noHistory = NoHistory(p), spread = spreads.GetValueOrDefault(Str(p, "service") + "|" + Str(p, "pattern_id")) is { } sp ? new { parts = sp.Parts, hosts = sp.Hosts.Select(h => new { host = h.Host, count = h.Count }), sp.ServiceHosts, values = sp.Values.Select(v => new { name = v.Name, value = v.Value, percent = v.Percent }) } : null, sample = i < samples.Length && samples[i].Count > 0 ? samples[i][0] : (JsonElement?)null }),
+            services = services.Take(10), patterns = listed.Select((p, i) => new { pattern = trends[i], isNew = IsNew(p), noHistory = NoHistory(p), spread = spreads.GetValueOrDefault(SpreadKey(p)) is { } sp ? new { parts = sp.Parts, hosts = sp.Hosts.Select(h => new { host = h.Host, count = h.Count }), sp.ServiceHosts, values = sp.Values.Select(v => new { name = v.Name, value = v.Value, percent = v.Percent }) } : null, sample = i < samples.Length && samples[i].Count > 0 ? samples[i][0] : (JsonElement?)null }),
             started = started.Select((p, i) => new { pattern = p, message = startedSamples[i].Count > 0 ? Str(startedSamples[i][0], "message") : "" }), stopped = stopped.Select(x => x.Line),
             similar = similar.Select(s => new { resolution = s.Item1, why = s.Item2 }), quiet = quiet.Take(5),
         }, Json.Relaxed);
@@ -175,7 +176,7 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
     /// <summary>Hatanın ilk görüldüğü sürüm penceredeki bir deploy ise ve değişen dosyalar arasında hata satırının dosyası varsa bunu söyler.</summary>
     private static string Suspect(JsonElement p, List<Deploy> deploys)
     {
-        var d = deploys.FirstOrDefault(d => d.Service == Str(p, "service") && d.Version == Str(p, "first_version"));
+        var d = deploys.FirstOrDefault(d => d.Project == Str(p, "project") && d.Service == Str(p, "service") && d.Version == Str(p, "first_version"));
         if (d is null || Num(p, "is_new") == 0) return "";
         var file = Str(p, "source_file").Replace('\\', '/');
         var hit = d.Files.FirstOrDefault(f => file.EndsWith(f.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase) || f.EndsWith("/" + Path.GetFileName(file), StringComparison.OrdinalIgnoreCase));
@@ -196,6 +197,10 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
 
         return l.OrderBy(x => x.Item2 == "same pattern" ? 0 : 1).Take(3).ToList();
     }
+
+    /// <summary>Servisin görünen adı; hazır proje dışındakilerde projesiyle birlikte.</summary>
+    internal static string Svc(JsonElement e) => Str(e, "project") is { Length: > 0 } p ? p + "/" + Str(e, "service") : Str(e, "service");
+    private static string Place(JsonElement e) => Str(e, "project") + "|" + Str(e, "service") + "|" + Str(e, "env");
 
     private const int Parts = 12;
 

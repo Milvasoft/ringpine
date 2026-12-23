@@ -7,7 +7,17 @@ using LogServer.Alerts;
 
 namespace LogServer.Storage;
 
-public sealed record ApiKey(string Id, string Name, string Scope, string Hash, string Hint, DateTime Created, string By = "", DateTime? Expires = null);
+/// <param name="Project">Gönderen anahtarda null ya da boş: hazır proje. Okuyan anahtarda null: bütün projeler.</param>
+public sealed record ApiKey(string Id, string Name, string Scope, string Hash, string Hint, DateTime Created, string By = "", DateTime? Expires = null, string? Project = null, string Service = "", int PerMinute = 0, int DailyMb = 0);
+
+/// <summary>Log gönderen anahtarın bağlı olduğu yer ve sınırları.</summary>
+/// <param name="Service">Boş değilse gelen her satır bu servise yazılır; tarayıcıya konan anahtar başka servis adına log yazamaz.</param>
+/// <param name="PerMinute">Dakikada en çok satır; 0 sınırsız.</param>
+/// <param name="DailyMb">Günde en çok MB; 0 sınırsız.</param>
+public sealed record IngestKey(string Id, string Name, string Project = "", string Service = "", int PerMinute = 0, int DailyMb = 0)
+{
+    public static readonly IngestKey Open = new("open", "OPEN_INGEST"), Env = new("env", "INGEST_KEY");
+}
 
 /// <param name="PublicUrl">Tarayıcıdan görülen adres; SSO dönüş adresi ve bildirimlerdeki bağlantılar bundan üretilir.</param>
 /// <param name="PasswordLogin">Kapalıysa yalnızca SSO ile girilir. İlk yönetici hesabı her zaman parolayla girebilir.</param>
@@ -19,7 +29,7 @@ public sealed record General(string PublicUrl = "", bool PasswordLogin = true, s
 /// </summary>
 public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStore> log)
 {
-    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules);
+    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null);
     /// <summary>Kurulumdaki ilk hesap. Parolası ortam değişkeninden verilebilir ve silinemez; böylece SSO bozulsa da içeri girilir.</summary>
     public const string FirstUser = "admin";
 
@@ -43,6 +53,8 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     public General General => _snap?.General ?? new();
     public IReadOnlyList<Channel> Channels => _snap?.Channels ?? [];
     public IReadOnlyList<Rule> Rules => _snap?.Rules ?? [];
+    /// <summary>İlk sırada hazır proje durur; adı değiştirilebilir, silinemez.</summary>
+    public IReadOnlyList<Project> Projects => [_snap?.Projects?.FirstOrDefault(p => p.Id == "") ?? new("", "Default", "", default), .. (_snap?.Projects ?? []).Where(p => p.Id != "").OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)];
 
     public void LoadCache()
     {
@@ -53,12 +65,12 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
 
     public async Task Refresh(CancellationToken ct)
     {
-        var rows = (await _ch.Query($"SELECT kind, key, value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind IN ('key', 'secret', 'user', 'role', 'sso', 'setting', 'channel', 'rule') ORDER BY kind, key", null, ct))
+        var rows = (await _ch.Query($"SELECT kind, key, value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind IN ('key', 'secret', 'user', 'role', 'sso', 'setting', 'channel', 'rule', 'project') ORDER BY kind, key", null, ct))
             .Select(r => (Kind: r.GetProperty("kind").GetString()!, Key: r.GetProperty("key").GetString()!, Value: r.GetProperty("value").GetString()!)).ToList();
         string Secret(string name) => rows.FirstOrDefault(r => r.Kind == "secret" && r.Key == name).Value ?? "";
         List<T> All<T>(string kind) => rows.Where(r => r.Kind == kind).Select(r => JsonSerializer.Deserialize<T>(r.Value)!).ToList();
         var general = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "general").Value;
-        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"));
+        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"));
         if (snap.SigningKey.Length == 0 || snap.MaskKey.Length == 0)
         {
             if (snap.SigningKey.Length == 0) await Put("secret", "signing", Schema.NewSecret(), ct);
@@ -112,10 +124,10 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
         return rows.Count == 0 ? null : JsonSerializer.Deserialize<JsonElement>(rows[0].GetProperty("value").GetString()!);
     }
 
-    public async Task<(ApiKey Key, string Secret)> CreateKey(string name, string scope, string by, DateTime? expires, CancellationToken ct)
+    public async Task<(ApiKey Key, string Secret)> CreateKey(ApiKey k, CancellationToken ct)
     {
-        var secret = $"{Settings.Brand.ToLowerInvariant()[..2]}_{(scope == "ingest" ? "in" : "rd")}_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(20));
-        var k = new ApiKey(Guid.NewGuid().ToString("N")[..12], name, scope, Hash(secret), secret[..9] + "…" + secret[^4..], DateTime.UtcNow, by, expires);
+        var secret = $"{Settings.Brand.ToLowerInvariant()[..2]}_{(k.Scope == "ingest" ? "in" : "rd")}_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(20));
+        k = k with { Id = Guid.NewGuid().ToString("N")[..12], Hash = Hash(secret), Hint = secret[..9] + "…" + secret[^4..], Created = DateTime.UtcNow };
         await Put("key", k.Id, JsonSerializer.Serialize(k), ct);
         await Refresh(ct);
         return (k, secret);
@@ -123,15 +135,25 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
 
     public async Task DeleteKey(string id, CancellationToken ct) { await Put("key", id, "{}", ct, deleted: true); await Refresh(ct); }
 
-    /// <summary>Anahtarın kapsamını döndürür ("ingest", "read"); geçersizse null.</summary>
-    public string? Scope(string secret)
+    /// <summary>Log gönderebilen anahtar; değilse null.</summary>
+    public IngestKey? Ingest(string secret)
     {
         if (secret.Length is 0 or > 200) return null;
-        if (_s.IngestKey.Length > 0 && Same(secret, _s.IngestKey)) return "ingest";
-        return Find(secret)?.Scope;
+        if (_s.IngestKey.Length > 0 && Same(secret, _s.IngestKey)) return IngestKey.Env;
+        return Find(secret) is { Scope: "ingest" } k ? new(k.Id, k.Name, k.Project ?? "", k.Service, k.PerMinute, k.DailyMb) : null;
     }
 
-    public Actor? KeyActor(string secret) => Find(secret) is { } k ? new("key:" + k.Id, k.Name, k.Scope == "read" ? Perm.ReadKey : Perm.IngestKey, null) : Scope(secret) == "ingest" ? new("key:env", "INGEST_KEY", Perm.IngestKey, null) : null;
+    public Actor? KeyActor(string secret)
+    {
+        if (Find(secret) is { Scope: "read" } k)
+        {
+            Limit[]? limits = k.Project is null && k.Service.Length == 0 ? null : [new(k.Project ?? "*", k.Service.Length > 0 ? [k.Service] : [])];
+            var can = limits is null ? Perm.ReadKey : [.. Perm.ReadKey.Where(p => !Perm.Whole.Contains(p))];
+            return new("key:" + k.Id, k.Name, can, null, [new(can, limits)]);
+        }
+
+        return Ingest(secret) is { } i ? new("key:" + i.Id, i.Name, Perm.IngestKey, null, [new(Perm.IngestKey, [new(i.Project, i.Service.Length > 0 ? [i.Service] : [])])]) : null;
+    }
 
     private ApiKey? Find(string secret)
     {
@@ -174,7 +196,13 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
         return Users.FirstOrDefault(x => x.Id == id) is { Active: true } u && Same(sig, Sign(id + "." + exp, u)) ? u : null;
     }
 
-    public Actor ActorOf(User u) => new(u.Id, u.Name.Length > 0 ? u.Name : u.UserName, Roles.Where(r => u.Roles.Contains(r.Id)).SelectMany(r => r.Permissions).ToHashSet(), u);
+    public Actor ActorOf(User u)
+    {
+        var roles = Roles.Where(r => u.Roles.Contains(r.Id)).ToList();
+        return new(u.Id, u.Name.Length > 0 ? u.Name : u.UserName, roles.SelectMany(r => r.Permissions).ToHashSet(), u, Grants(roles));
+    }
+
+    public static Grant[] Grants(IEnumerable<Role> roles) => [.. roles.Select(r => new Grant(r.Permissions.ToHashSet(), r.Limits))];
 
     /// <summary>Kısa ömürlü imzalı değer (SSO durum çerezi).</summary>
     public string Seal(string v) => Convert.ToBase64String(Encoding.UTF8.GetBytes(v)) + "." + Mac("seal:" + v);

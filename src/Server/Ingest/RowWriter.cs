@@ -10,7 +10,10 @@ namespace LogServer.Ingest;
 /// </summary>
 public static class RowWriter
 {
-    public const string Columns = "id,ts,level,service,env,host,version,commit,pattern_id,template,message,trace_id,span_id,exception_type,exception,source_file,source_line,source_function,duration_ms,attrs";
+    /// <summary>Kuyruk dosyasının adındaki biçim numarası. Eski sürümün kuyrukta bıraktığı dosyalar kendi sütunlarıyla yazılır.</summary>
+    public const string Format = "2";
+    private const string First = "id,ts,level,service,env,host,version,commit,pattern_id,template,message,trace_id,span_id,exception_type,exception,source_file,source_line,source_function,duration_ms,attrs";
+    public static string Columns(string format) => format == Format ? First + ",project" : First;
 
     public static void Write(IBufferWriter<byte> w, LogEvent e, string template)
     {
@@ -24,6 +27,7 @@ public static class RowWriter
         s = w.GetSpan(8); BinaryPrimitives.WriteDoubleLittleEndian(s, e.DurationMs); w.Advance(8);
         Len(w, e.Attributes.Count);
         foreach (var a in e.Attributes) { Str(w, a.Key); Str(w, a.Value); }
+        Str(w, e.Project);
     }
 
     private static void U64(IBufferWriter<byte> w, ulong v) { BinaryPrimitives.WriteUInt64LittleEndian(w.GetSpan(8), v); w.Advance(8); }

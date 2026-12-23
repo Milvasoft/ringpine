@@ -32,7 +32,7 @@ public sealed class Shipper(DiskQueue queue, ClickHouse ch, Settings settings, I
             try
             {
                 using var content = new SegmentContent(seg.Path);
-                await _ch.Insert("logs", RowWriter.Columns, content, _queue.NodeId + ":" + Path.GetFileNameWithoutExtension(seg.Path), stop);
+                await _ch.Insert("logs", RowWriter.Columns(seg.Format), content, _queue.NodeId + ":" + seg.Name, stop);
                 _queue.Complete(seg);
                 Interlocked.Add(ref _stats.Shipped, seg.Rows);
                 _stats.LastShipped = DateTime.UtcNow;

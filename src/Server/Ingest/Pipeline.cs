@@ -7,19 +7,20 @@ namespace LogServer.Ingest;
 /// <summary>Sayaçlar: kabul edilen, reddedilen, bozuk, maskelenen. Hepsi arayüzde görünür; sessiz kayıp olmaz.</summary>
 public sealed class IngestStats
 {
-    public long Accepted, AcceptedBytes, RejectedBusy, RejectedBad, RejectedAuth, Truncated, ClockSkew, Shipped, ShipErrors, RejectedByDb, Repeated;
+    public long Accepted, AcceptedBytes, RejectedBusy, RejectedBad, RejectedAuth, RejectedQuota, Truncated, ClockSkew, Shipped, ShipErrors, RejectedByDb, Repeated;
     public string LastShipError = "";
     public DateTime LastShipped = DateTime.MinValue;
     public readonly DateTime Started = DateTime.UtcNow;
 }
 
 /// <summary>Ayrıştırılmış kayıtları maskeler, kalıba bağlar ve diske yazar. Dönüş, kaydın kalıcı olduğu anlamına gelir.</summary>
-public sealed class Pipeline(DiskQueue queue, Settings settings, MetaStore meta, IngestStats stats)
+public sealed class Pipeline(DiskQueue queue, Settings settings, MetaStore meta, IngestStats stats, Usage usage)
 {
     private readonly DiskQueue _queue = queue;
     private readonly Settings _s = settings;
     private readonly MetaStore _meta = meta;
     private readonly IngestStats _stats = stats;
+    private readonly Usage _usage = usage;
     private readonly PatternLimiter _limiter = new(settings.PatternsPerService);
     private readonly ulong _node = (ulong)RandomNumberGenerator.GetInt32(1 << 10);
     private long _seq;
@@ -47,7 +48,7 @@ public sealed class Pipeline(DiskQueue queue, Settings settings, MetaStore meta,
         return (ms << 24) | (_node << 14) | ((ulong)Interlocked.Increment(ref _seq) & 0x3fff);
     }
 
-    public async Task Accept(List<LogEvent> events, UInt128 batch, CancellationToken ct)
+    public async Task Accept(List<LogEvent> events, UInt128 batch, IngestKey key, CancellationToken ct)
     {
         if (events.Count == 0) return;
         if (_queue.Full(0) is { } why) throw new QueueFullException(why);
@@ -56,10 +57,12 @@ public sealed class Pipeline(DiskQueue queue, Settings settings, MetaStore meta,
         var now = DateTime.UtcNow;
         foreach (var e in events)
         {
+            e.Project = key.Project;
+            if (key.Service.Length > 0) e.Service = key.Service;
             Clean(e, now);
             Masker.Mask(e);
             var template = PatternExtractor.Apply(e);
-            if (!_limiter.Admit(e.Service, e.PatternId)) { e.PatternId = PatternLimiter.OtherId; template = "(other: pattern limit reached)"; }
+            if (!_limiter.Admit(e.Project, e.Service, e.PatternId)) { e.PatternId = PatternLimiter.OtherId; template = "(other: pattern limit reached)"; }
             e.Id = NextId();
             RowWriter.Write(buf, e, template);
         }
@@ -67,6 +70,7 @@ public sealed class Pipeline(DiskQueue queue, Settings settings, MetaStore meta,
         if (!await _queue.AppendAsync(buf.WrittenMemory, events.Count, batch, ct)) { Interlocked.Add(ref _stats.Repeated, events.Count); return; }
         Interlocked.Add(ref _stats.Accepted, events.Count);
         Interlocked.Add(ref _stats.AcceptedBytes, buf.WrittenMemory.Length);
+        _usage.Add(key, events.Count, buf.WrittenMemory.Length);
     }
 
     private void Clean(LogEvent e, DateTime now)

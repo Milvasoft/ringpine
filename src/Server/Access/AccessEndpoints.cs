@@ -14,7 +14,7 @@ public static class AccessEndpoints
     public sealed record PasswordRequest(string? Current, string? Password);
     public sealed record CodeRequest(string? Code, string? Password);
     public sealed record UserRequest(string? UserName, string? Name, string? Email, string[]? Roles, string? Password, bool? Active);
-    public sealed record RoleRequest(string? Name, string? Description, string[]? Permissions);
+    public sealed record RoleRequest(string? Name, string? Description, string[]? Permissions, Limit[]? Limits = null);
     public sealed record SsoRequest(string? Kind, string? Name, bool Enabled, string? Authority, string? ClientId, string? Secret, string? Scopes, string? GroupsClaim, bool AutoCreate, string? DefaultRole, string[]? Domains, GroupRole[]? Map, string? BaseDn, string? UserFilter);
 
     /// <summary>Aynı adres ve kullanıcı adı için 5, aynı adresten toplam 40 yanlış deneme; sonra 5 dakika beklenir. Ofisteki tek kişi herkesi kilitlemez.</summary>
@@ -290,19 +290,23 @@ public static class AccessEndpoints
     private static User Target(HttpContext c, MetaStore m, string id)
     {
         var u = m.Users.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException();
-        Grantable(c, m.ActorOf(u).Permissions);
+        Grantable(c, m.ActorOf(u).Grants);
         return u;
     }
 
-    /// <summary>Kimse kendinde olmayan yetkiyi veremez.</summary>
-    private static void Grantable(HttpContext c, IEnumerable<string> permissions) { if (!permissions.All(c.Actor().Can)) throw new ArgumentException("more_than_you"); }
+    /// <summary>Kimse kendinde olmayan yetkiyi veremez, kendi gördüğünden geniş bir yeri de açamaz.</summary>
+    private static void Grantable(HttpContext c, IEnumerable<Grant> grants)
+    {
+        foreach (var g in grants) if (!g.Permissions.All(p => c.Actor().Can(p) && c.Actor().Scope(p).Covers(new(g.Limits)))) throw new ArgumentException("more_than_you");
+    }
+    private static Grant Of(Role r) => new(r.Permissions.ToHashSet(), r.Limits);
 
     private static string[] RoleIds(HttpContext c, MetaStore m, string[]? roles)
     {
         var ids = (roles ?? []).Distinct().ToArray();
         if (ids.Length == 0) throw new ArgumentException("role_required");
         if (ids.Any(i => m.Roles.All(r => r.Id != i))) throw new ArgumentException("role_unknown");
-        Grantable(c, Permissions(m, ids));
+        Grantable(c, MetaStore.Grants(m.Roles.Where(r => ids.Contains(r.Id))));
         return ids;
     }
 
@@ -311,13 +315,13 @@ public static class AccessEndpoints
     private static void Roles(WebApplication app)
     {
         var api = app.MapGroup("/api/roles").Need(Perm.Users);
-        api.MapGet("", (MetaStore m) => Results.Json(new { permissions = Perm.All, roles = m.Roles.Select(r => new { r.Id, r.Name, r.Description, r.Permissions, builtIn = Role.Defaults.Any(d => d.Id == r.Id), fixedRole = r.Id == "admin", users = m.Users.Count(u => u.Roles.Contains(r.Id)) }) }));
+        api.MapGet("", (MetaStore m) => Results.Json(new { permissions = Perm.All, whole = Perm.Whole, roles = m.Roles.Select(r => new { r.Id, r.Name, r.Description, r.Permissions, limits = r.Limits?.Select(l => new { project = l.Project == "*" ? "*" : Project.Shown(l.Project), l.Services }), builtIn = Role.Defaults.Any(d => d.Id == r.Id), fixedRole = r.Id == "admin", users = m.Users.Count(u => u.Roles.Contains(r.Id)) }) }));
         api.MapPost("", (HttpContext c, MetaStore m, Activity log, RoleRequest r, CancellationToken ct) => SaveRole(c, m, log, Guid.NewGuid().ToString("N")[..12], r, "role.create", ct));
         api.MapPut("/{id}", (HttpContext c, MetaStore m, Activity log, string id, RoleRequest r, CancellationToken ct) =>
         {
             if (id == "admin") throw new ArgumentException("role_fixed");
             var old = m.Roles.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException();
-            Grantable(c, old.Permissions);
+            Grantable(c, [Of(old)]);
             if (c.Actor().User is { } me && me.Roles.Contains(id) && !Permissions(m, me.Roles.Where(x => x != id)).Union(r.Permissions ?? []).Contains(Perm.Users)) throw new ArgumentException("not_yourself");
             return SaveRole(c, m, log, id, r, "role.update", ct);
         });
@@ -325,7 +329,7 @@ public static class AccessEndpoints
         {
             var role = m.Roles.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException();
             if (Role.Defaults.Any(d => d.Id == id)) throw new ArgumentException("role_fixed");
-            Grantable(c, role.Permissions);
+            Grantable(c, [Of(role)]);
             if (m.Users.Any(u => u.Roles.Contains(id)) || m.Sso.Any(p => p.DefaultRole == id || p.Map.Any(x => x.Role == id))) throw new ArgumentException("role_used");
             await m.Delete("role", id, ct);
             await log.Add(c, "role.delete", role.Name);
@@ -338,10 +342,15 @@ public static class AccessEndpoints
         var name = Required(Text(r.Name, 60), "name_required");
         var perms = Perm.All.Where(p => r.Permissions?.Contains(p) == true).ToArray();
         if (perms.Length == 0) throw new ArgumentException("permission_required");
-        Grantable(c, perms);
+        // Boş liste "hiçbir yer" değil, seçilmemiş demektir; yanlışlıkla her yeri açmasın diye reddedilir
+        if (r.Limits is { Length: 0 }) throw new ArgumentException("limit_required");
+        var limits = r.Limits?.Take(200).Select(l => new Limit(l.Project == "*" ? "*" : m.Projects.FirstOrDefault(p => p.Id == Project.Stored(l.Project ?? ""))?.Id ?? throw new ArgumentException("project_unknown"), [.. (l.Services ?? []).Select(v => Text(v, 200)).Where(v => v.Length > 0).Distinct().Take(200)])).ToArray();
+        if (limits is not null && perms.Any(Perm.Whole.Contains)) throw new ArgumentException("limit_whole");
+        var role = new Role(id, name, Text(r.Description, 200), perms, limits);
+        Grantable(c, [Of(role)]);
         if (m.Roles.Any(x => x.Id != id && x.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("role_exists");
-        await m.Save("role", id, new Role(id, name, Text(r.Description, 200), perms), ct);
-        await log.Add(c, action, name, string.Join(", ", perms));
+        await m.Save("role", id, role, ct);
+        await log.Add(c, action, name, string.Join(", ", perms) + (limits is null ? "" : " @ " + string.Join("; ", limits.Select(l => (l.Project == "*" ? "*" : Project.Shown(l.Project)) + (l.Services.Length > 0 ? "/" + string.Join(",", l.Services) : "")))));
         return Results.Json(new { id }, statusCode: action == "role.create" ? 201 : 200);
     }
 

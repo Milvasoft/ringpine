@@ -129,7 +129,7 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
     {
         var d = n.Data;
         string L(string en, string tr) => g.Language == "tr" ? tr : en;
-        var where = d.Service + (d.Env.Length > 0 ? $" ({d.Env})" : "");
+        var where = (d.Project is "" or "*" ? "" : d.Project + "/") + d.Service + (d.Env.Length > 0 ? $" ({d.Env})" : "");
         var lines = new List<string>();
         string title, path = "";
         static string Q(params (string, string)[] p) => string.Join('&', p.Where(x => x.Item2.Length > 0).Select(x => x.Item1 + "=" + Uri.EscapeDataString(x.Item2)));
@@ -141,14 +141,14 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                 title = ps.Length == 1 ? L($"New error in {where}", $"Yeni hata: {where}") : L($"{ps.Length} new errors in {where}", $"{ps.Length} yeni hata: {where}");
                 foreach (var p in ps.Take(5)) lines.Add($"{(p.ExceptionType.Length > 0 ? p.ExceptionType + ": " : "")}{(p.Template.Length > 300 ? p.Template[..300] + "…" : p.Template)} (×{p.Count}{(p.Version.Length > 0 ? ", " + p.Version : "")})");
                 if (ps.Length > 5) lines.Add(L($"and {ps.Length - 5} more", $"ve {ps.Length - 5} tane daha"));
-                path = ps.Length == 1 ? "/patterns/" + ps[0].Id : "/incident?" + Q(("service", d.Service), ("env", d.Env), ("from", At(d.From)), ("to", At(d.To)));
+                path = ps.Length == 1 ? "/patterns/" + ps[0].Id + (d.Project.Length > 0 ? "?project=" + d.Project : "") : "/incident?" + Q(("project", d.Project == "*" ? "" : Project.Shown(d.Project)), ("service", d.Service), ("env", d.Env), ("from", At(d.From)), ("to", At(d.To)));
                 break;
             case "above" or "below":
                 title = n.Status == "resolved" ? L($"Back to normal: {d.Rule}", $"Normale döndü: {d.Rule}") : d.Rule;
                 lines.Add(d.Kind == "above" ? L($"{d.Count} lines in the last {d.Minutes} minutes, limit {d.Threshold}", $"Son {d.Minutes} dakikada {d.Count} satır, sınır {d.Threshold}") : L($"Only {d.Count} lines in the last {d.Minutes} minutes, expected at least {d.Threshold}", $"Son {d.Minutes} dakikada yalnızca {d.Count} satır, en az {d.Threshold} bekleniyordu"));
                 if (d.Query.Length > 0) lines.Add(L("Search: ", "Arama: ") + d.Query);
                 if (d.Sample.Length > 0 && n.Status != "resolved") lines.Add(L("Last line: ", "Son satır: ") + d.Sample);
-                path = "/logs?" + Q(("q", d.Query), ("from", At(d.From)), ("to", At(d.To)));
+                path = "/logs?" + Q(("project", d.Project == "*" ? "" : Project.Shown(d.Project)), ("q", d.Service.Length > 0 ? $"service = \"{d.Service}\"" + (d.Query.Length > 0 ? $" and ({d.Query})" : "") : d.Query), ("from", At(d.From)), ("to", At(d.To)));
                 break;
             case "test":
                 title = L($"Test message from {Settings.Brand}", $"{Settings.Brand} deneme mesajı");
@@ -162,12 +162,14 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                     ("database", _) => L("The log database is not reachable", "Log veritabanına ulaşılamıyor"),
                     ("queue", "resolved") => L("The log queue is back to normal", "Log kuyruğu normale döndü"),
                     ("queue", _) => L("The log queue is filling up", "Log kuyruğu doluyor"),
+                    ("quota", _) => L($"The API key {d.Detail} reached its limit", $"{d.Detail} anahtarı sınırına ulaştı"),
                     ("rejected", _) => L("The database refused some lines", "Veritabanı bazı satırları kabul etmedi"),
                     _ => L($"A notification could not be sent: {d.Rule}", $"Bildirim gönderilemedi: {d.Rule}"),
                 };
                 if (d.Host.Length > 0) lines.Add(L("Server: ", "Sunucu: ") + d.Host);
                 if (d.Problem == "database" && n.Status != "resolved") lines.Add(L("New lines are kept in the disk queue.", "Yeni satırlar disk kuyruğunda tutuluyor."));
-                if (d.Detail.Length > 0 && n.Status != "resolved") lines.Add(d.Detail);
+                if (d.Problem == "quota") lines.Add(d.Query == "day" ? L($"{d.Threshold} MB per day. Lines sent with this key are refused until midnight UTC.", $"Günde {d.Threshold} MB. Bu anahtarla gönderilen satırlar gece yarısına (UTC) kadar kabul edilmiyor.") : L($"{d.Threshold} lines per minute. Lines above it are refused for the rest of the minute.", $"Dakikada {d.Threshold} satır. Fazlası dakikanın sonuna kadar kabul edilmiyor."));
+                else if (d.Detail.Length > 0 && n.Status != "resolved") lines.Add(d.Detail);
                 path = "/system";
                 break;
         }

@@ -94,7 +94,7 @@ public class AlertTextTests
 {
     private static Notice N(NoticeData d, string status = "firing") => new("n1", new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), "r1", "alert", status, d);
     private static General G(string lang = "en", string url = "https://logs.example.com") => new() { Language = lang, PublicUrl = url };
-    private static readonly NoticeData Above = new("Checkout errors", "above", Query: "service = checkout & x", Count: 40, Threshold: 20, Minutes: 5, Sample: "<b>boom</b>", From: new DateTime(2026, 1, 2, 3, 0, 0, DateTimeKind.Utc), To: new DateTime(2026, 1, 2, 3, 5, 0, DateTimeKind.Utc));
+    private static readonly NoticeData Above = new("Checkout errors", "above", Project: "*", Query: "service = checkout & x", Count: 40, Threshold: 20, Minutes: 5, Sample: "<b>boom</b>", From: new DateTime(2026, 1, 2, 3, 0, 0, DateTimeKind.Utc), To: new DateTime(2026, 1, 2, 3, 5, 0, DateTimeKind.Utc));
 
     [Fact]
     public void Threshold_message_links_to_the_same_search()

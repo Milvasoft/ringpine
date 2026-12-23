@@ -10,9 +10,9 @@ namespace LogServer.Query;
 /// <summary>Arayüzün ve betiklerin kullandığı JSON API.</summary>
 public static class ApiEndpoints
 {
-    public sealed record DeployRequest(string? Service, string? Version, string? Env, string? Commit, string? PreviousVersion, string? PreviousCommit, DateTime? Time, string? Url, string? Message, string[]? Files);
+    public sealed record DeployRequest(string? Service, string? Version, string? Env, string? Commit, string? PreviousVersion, string? PreviousCommit, DateTime? Time, string? Url, string? Message, string[]? Files, string? Project = null);
     public sealed record ResolutionRequest(string PatternId, string Cause, string Fix, string? Commit);
-    public sealed record KeyRequest(string Name, string Scope, int? Days = null);
+    public sealed record KeyRequest(string? Name, string? Scope, int? Days = null, string? Project = null, string? Service = null, int PerMinute = 0, int DailyMb = 0);
 
     public static void Map(WebApplication app)
     {
@@ -48,14 +48,15 @@ public static class ApiEndpoints
             var rows = await q.Patterns(f, t, f - (t - f), f, service, env, level, Math.Clamp(limit ?? 200, 1, 1000), sort ?? "score", ct);
             return Results.Json(await q.WithTrend(rows, f - (t - f), f, t, ct));
         });
-        api.MapGet("/patterns/{id}", async (LogQueries q, MetaStore m, ulong id, string? service, string? from, string? to, CancellationToken ct) =>
+        api.MapGet("/patterns/{id}", async (LogQueries all, MetaStore m, ulong id, string? service, string? within, string? from, string? to, CancellationToken ct) =>
         {
+            var q = all.Within(within);
             var p = await q.Pattern(id, ct);
             if (p.Count == 0) return Results.NotFound();
             var (f, t) = TimeArg.Range(from, to, "24h");
             var samples = q.Samples(id, service, f, t, 20, ct);
             var histogram = q.Histogram($"pattern = {id}", f, t, 80, ct);
-            var res = (await m.List("resolution", ct)).Select(r => r.Value).ToList();
+            var res = (await m.List("resolution", ct)).Select(r => r.Value).Where(q.Sees).ToList();
             var match = IncidentPacketBuilder.Similar(p, res.Select(r => ("", r)).ToList()).Select(x => new { resolution = x.Item1, why = x.Item2 });
             return Results.Json(new { patterns = p, samples = await samples, histogram = await histogram, from = f, to = t, step = Step(t - f, 80), resolutions = match });
         });
@@ -71,11 +72,12 @@ public static class ApiEndpoints
         api.MapGet("/metrics/series", async (LogQueries q, string name, string service, string? from, string? to, CancellationToken ct) => { var (f, t) = TimeArg.Range(from, to); return Results.Json(new { from = f, to = t, step = Step(t - f, 90), rows = await q.Metric(name, service, f, t, ct) }); });
 
         api.MapGet("/deploys", async (LogQueries q, string? service, string? from, string? to, CancellationToken ct) => { var (f, t) = TimeArg.Range(from, to, "14d"); return Results.Json(await q.Deploys(f, t, service, ct)); });
-        free.MapPost("/deploys", async (MetaStore m, DeployRequest r, CancellationToken ct) =>
+        free.MapPost("/deploys", async (HttpContext c, MetaStore m, DeployRequest r, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(r.Service) || string.IsNullOrWhiteSpace(r.Version)) throw new ArgumentException("service and version are required");
-            var d = new Deploy(r.Service.Trim(), r.Env ?? "", r.Version.Trim(), r.Commit ?? "", r.PreviousVersion ?? "", r.PreviousCommit ?? "", (r.Time ?? DateTime.UtcNow).ToUniversalTime(), "api", r.Url ?? "", r.Message ?? "", (r.Files ?? []).Take(300).ToArray());
-            await m.Put("deploy", $"{d.Service}|{d.Env}|{d.Version}", JsonSerializer.Serialize(d, Json.Relaxed), ct);
+            var d = new Deploy(r.Service.Trim(), r.Env ?? "", r.Version.Trim(), r.Commit ?? "", r.PreviousVersion ?? "", r.PreviousCommit ?? "", (r.Time ?? DateTime.UtcNow).ToUniversalTime(), "api", r.Url ?? "", r.Message ?? "", (r.Files ?? []).Take(300).ToArray(), c.ProjectFor(Perm.Deploys, r.Project));
+            c.Require(Perm.Deploys, d.Project, d.Service);
+            await m.Put("deploy", $"{(d.Project.Length > 0 ? d.Project + "/" : "")}{d.Service}|{d.Env}|{d.Version}", JsonSerializer.Serialize(d, Json.Relaxed), ct);
             return Results.Json(d, statusCode: 201);
         }).Need(Perm.Deploys);
 
@@ -85,21 +87,90 @@ public static class ApiEndpoints
             var (text, data) = await b.Build(new(TimeArg.Parse(from, now), TimeArg.Parse(to, now), service, env, version, maxTokens), ct);
             return Results.Json(new { text = p.Masker.Output(text), data });
         });
-        api.MapGet("/resolutions", async (MetaStore m, CancellationToken ct) => Results.Json((await m.List("resolution", ct)).Select(r => r.Value)));
-        free.MapPost("/resolutions", async (HttpContext c, LogQueries q, MetaStore m, Pipeline p, Activity log, ResolutionRequest r, CancellationToken ct) => { var id = await Resolutions.Save(q, m, p.Masker, r.PatternId, r.Cause, r.Fix, r.Commit ?? "", c.Actor().Name, ct); await log.Add(c, "fix.create", r.PatternId); return Results.Json(new { id }, statusCode: 201); }).Need(Perm.Fixes);
-        free.MapDelete("/resolutions/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { await m.Put("resolution", id, "{}", ct, deleted: true); await log.Add(c, "fix.delete", id); return Results.NoContent(); }).Need(Perm.Fixes);
+        api.MapGet("/resolutions", async (LogQueries q, MetaStore m, CancellationToken ct) => Results.Json((await m.List("resolution", ct)).Select(r => r.Value).Where(q.Sees)));
+        free.MapPost("/resolutions", async (HttpContext c, ClickHouse ch, MetaStore m, Pipeline p, Activity log, ResolutionRequest r, CancellationToken ct) => { var id = await Resolutions.Save(new LogQueries(ch, c.Actor().Scope(Perm.Fixes)).Within(c.Items["project"] as string is { } x ? Project.Shown(x) : null), m, p.Masker, r.PatternId, r.Cause, r.Fix, r.Commit ?? "", c.Actor().Name, ct); await log.Add(c, "fix.create", r.PatternId); return Results.Json(new { id }, statusCode: 201); }).Need(Perm.Fixes);
+        free.MapDelete("/resolutions/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { if (await m.Get("resolution", id, ct) is not { } r) return Results.NotFound(); c.Require(Perm.Fixes, Str(r, "project"), Str(r, "service")); await m.Put("resolution", id, "{}", ct, deleted: true); await log.Add(c, "fix.delete", id); return Results.NoContent(); }).Need(Perm.Fixes);
 
-        free.MapGet("/keys", (MetaStore m) => Results.Json(m.Keys.Select(k => new { k.Id, k.Name, k.Scope, k.Hint, k.Created, k.By, k.Expires }))).Need(Perm.Keys);
+        Keys(free);
+        Projects(free);
+        free.MapGet("/system", System_).Need(Perm.System);
+    }
+
+    /// <summary>Anahtarın geçtiği yer. Kimse kendi kapsamından geniş anahtar oluşturamaz, göremez ve silemez.</summary>
+    private static Scope Of(ApiKey k) => k.Scope == "read" && k.Project is null && k.Service.Length == 0 ? Scope.All : new([new(k.Scope == "read" ? k.Project ?? "*" : k.Project ?? "", k.Service.Length > 0 ? [k.Service] : [])]);
+
+    private static void Keys(RouteGroupBuilder free)
+    {
+        static object View(ApiKey k, long today = 0, (long Lines, long Bytes) month = default, string? secret = null) => new { k.Id, k.Name, k.Scope, k.Hint, k.Created, k.By, k.Expires, project = k.Project is null ? k.Scope == "read" ? null : Project.DefaultName : Project.Shown(k.Project), k.Service, k.PerMinute, k.DailyMb, bytesToday = today, lines = month.Lines, bytes = month.Bytes, secret };
+        static (int, int) Quota(KeyRequest r) => r.PerMinute is < 0 or > 100_000_000 || r.DailyMb is < 0 or > 100_000_000 ? throw new ArgumentException("quota_invalid") : (r.PerMinute, r.DailyMb);
+        free.MapGet("/keys", async (HttpContext c, MetaStore m, Usage u, CancellationToken ct) =>
+        {
+            var month = await u.Month(ct);
+            var mine = c.Actor().Scope(Perm.Keys);
+            return Results.Json(m.Keys.Where(k => mine.Covers(Of(k))).Select(k => View(k, u.Today(k.Id), month.GetValueOrDefault(k.Id))));
+        }).Need(Perm.Keys);
         free.MapPost("/keys", async (HttpContext c, MetaStore m, Activity log, KeyRequest r, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(r.Name) || r.Name.Length > 80 || r.Scope is not ("ingest" or "read")) throw new ArgumentException("name and scope (ingest or read) are required");
             if (r.Days is < 1 or > 3650) throw new ArgumentException("days must be between 1 and 3650");
-            var (k, secret) = await m.CreateKey(r.Name.Trim(), r.Scope, c.Actor().Name, r.Days is { } d ? DateTime.UtcNow.AddDays(d) : null, ct);
-            await log.Add(c, "key.create", k.Name, k.Scope);
-            return Results.Json(new { k.Id, k.Name, k.Scope, k.Hint, k.Created, k.By, k.Expires, secret }, statusCode: 201);
+            var (perMinute, dailyMb) = r.Scope == "ingest" ? Quota(r) : (0, 0);
+            var project = r.Scope == "read" && string.IsNullOrEmpty(r.Project) ? null : c.ProjectFor(Perm.Keys, r.Project);
+            if (project is not null && m.Projects.All(p => p.Id != project)) throw new ArgumentException("project_unknown");
+            var k = new ApiKey("", r.Name.Trim(), r.Scope, "", "", default, c.Actor().Name, r.Days is { } d ? DateTime.UtcNow.AddDays(d) : null, project, AccessEndpoints.Text(r.Service, 200), perMinute, dailyMb);
+            if (!c.Actor().Scope(Perm.Keys).Covers(Of(k))) throw new ArgumentException("out_of_scope");
+            var (made, secret) = await m.CreateKey(k, ct);
+            await log.Add(c, "key.create", made.Name, string.Join(" ", new[] { made.Scope, made.Project ?? "", made.Service }.Where(x => x.Length > 0)));
+            return Results.Json(View(made, secret: secret), statusCode: 201);
         }).Need(Perm.Keys);
-        free.MapDelete("/keys/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { var k = m.Keys.FirstOrDefault(x => x.Id == id); if (k is null) return Results.NotFound(); await m.DeleteKey(id, ct); await log.Add(c, "key.delete", k.Name); return Results.NoContent(); }).Need(Perm.Keys);
-        free.MapGet("/system", System_).Need(Perm.System);
+        ApiKey Mine(HttpContext c, MetaStore m, string id) => m.Keys.FirstOrDefault(x => x.Id == id && c.Actor().Scope(Perm.Keys).Covers(Of(x))) ?? throw new KeyNotFoundException();
+        // Ad ve sınırlar sonradan değişebilir; yer ve kapsam değişmez, çünkü anahtar zaten dağıtılmıştır
+        free.MapPut("/keys/{id}", async (HttpContext c, MetaStore m, Activity log, string id, KeyRequest r, CancellationToken ct) =>
+        {
+            var k = Mine(c, m, id);
+            var (perMinute, dailyMb) = k.Scope == "ingest" ? Quota(r) : (0, 0);
+            await m.Save("key", id, k with { Name = AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), PerMinute = perMinute, DailyMb = dailyMb }, ct);
+            await log.Add(c, "key.update", k.Name, k.Scope == "ingest" ? $"{perMinute}/min {dailyMb} MB/day" : "");
+            return Results.NoContent();
+        }).Need(Perm.Keys);
+        free.MapDelete("/keys/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { var k = Mine(c, m, id); await m.DeleteKey(id, ct); await log.Add(c, "key.delete", k.Name); return Results.NoContent(); }).Need(Perm.Keys);
+    }
+
+    public sealed record ProjectRequest(string? Id, string? Name, string? Description);
+    private static void Projects(RouteGroupBuilder free)
+    {
+        // Seçim listesi: kişi yalnızca loglarını okuyabildiği ya da anahtarını yönetebildiği projeleri görür
+        free.MapGet("/projects", (HttpContext c, MetaStore m) =>
+        {
+            var limits = c.Actor().Grants.Select(g => g.Limits).ToList();
+            return Results.Json(m.Projects.Where(p => limits.Any(l => l is null || l.Any(x => x.Project == "*" || x.Project == p.Id))).Select(p => new { id = Project.Shown(p.Id), p.Name, p.Description, p.Created, isDefault = p.Id.Length == 0, keys = m.Keys.Count(k => (k.Project ?? (k.Scope == "read" ? "*" : "")) == p.Id), roles = m.Roles.Count(r => r.Limits?.Any(l => l.Project == p.Id) == true) }));
+        }).Need(null);
+        free.MapPost("/projects", async (HttpContext c, MetaStore m, Activity log, ProjectRequest r, CancellationToken ct) =>
+        {
+            var id = r.Id?.Trim().ToLowerInvariant() ?? "";
+            if (!Project.IdFormat().IsMatch(id)) throw new ArgumentException("project_id_invalid");
+            if (id == Project.DefaultName || m.Projects.Any(p => p.Id == id)) throw new ArgumentException("project_exists");
+            await m.Save("project", id, new Project(id, AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), AccessEndpoints.Text(r.Description, 300), DateTime.UtcNow), ct);
+            await log.Add(c, "project.create", id);
+            return Results.Json(new { id }, statusCode: 201);
+        }).Need(Perm.Projects);
+        free.MapPut("/projects/{id}", async (HttpContext c, MetaStore m, Activity log, string id, ProjectRequest r, CancellationToken ct) =>
+        {
+            var p = m.Projects.FirstOrDefault(x => x.Id == Project.Stored(id)) ?? throw new KeyNotFoundException();
+            await m.Save("project", id, p with { Name = AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), Description = AccessEndpoints.Text(r.Description, 300) }, ct);
+            await log.Add(c, "project.update", id);
+            return Results.NoContent();
+        }).Need(Perm.Projects);
+        // Kullanılan ya da içinde log duran proje silinmez: loglar sahipsiz kalmasın
+        free.MapDelete("/projects/{id}", async (HttpContext c, ClickHouse ch, MetaStore m, Activity log, string id, CancellationToken ct) =>
+        {
+            if (id == Project.DefaultName) throw new ArgumentException("project_default");
+            var p = m.Projects.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException();
+            if (m.Keys.Any(k => k.Project == id) || m.Roles.Any(r => r.Limits?.Any(l => l.Project == id) == true) || m.Rules.Any(r => r.Project == id)) throw new ArgumentException("project_used");
+            if ((await ch.Query($"SELECT 1 AS x FROM {ch.Db}.logs WHERE project = {{p:String}} LIMIT 1", new Dictionary<string, object> { ["p"] = id }, ct)).Count > 0) throw new ArgumentException("project_has_logs");
+            await m.Delete("project", id, ct);
+            await log.Add(c, "project.delete", p.Name);
+            return Results.NoContent();
+        }).Need(Perm.Projects);
     }
 
     private static async Task<IResult> System_(LogQueries q, IngestStats st, DiskQueue dq, Pipeline p, Bootstrap b, Settings s, CancellationToken ct)
@@ -109,7 +180,7 @@ public static class ApiEndpoints
         return Results.Json(new
         {
             version = typeof(Settings).Assembly.GetName().Version!.ToString(3), database = b.DatabaseUp, started = st.Started, role = s.Role, retentionDays = s.RetentionDays, maskPersonal = s.MaskPersonal,
-            ingest = new { st.Accepted, st.AcceptedBytes, st.Shipped, st.RejectedBusy, st.RejectedBad, st.RejectedAuth, st.RejectedByDb, st.Truncated, st.ClockSkew, st.Repeated, st.ShipErrors, st.LastShipError, lastShipped = st.LastShipped == DateTime.MinValue ? (DateTime?)null : st.LastShipped, masked = p.Masked, patternOverflow = p.PatternOverflow },
+            ingest = new { st.Accepted, st.AcceptedBytes, st.Shipped, st.RejectedBusy, st.RejectedBad, st.RejectedAuth, st.RejectedQuota, st.RejectedByDb, st.Truncated, st.ClockSkew, st.Repeated, st.ShipErrors, st.LastShipError, lastShipped = st.LastShipped == DateTime.MinValue ? (DateTime?)null : st.LastShipped, masked = p.Masked, patternOverflow = p.PatternOverflow },
             queue = new { rows = dq.Rows, bytes = dq.Bytes, max = s.QueueMaxBytes, full = dq.Full(0) }, storage,
         });
     }

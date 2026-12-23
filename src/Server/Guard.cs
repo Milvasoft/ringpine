@@ -39,6 +39,10 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> l
             var need = c.GetEndpoint()?.Metadata.GetMetadata<Need>();
             if (need is null || (need.Permission is { } p && !actor.Can(p))) { await Fail(c, 403, new { error = "forbidden", permission = need?.Permission }); return; }
             c.Items["actor"] = actor;
+            var project = c.Request.Headers["X-Project"].ToString() is { Length: > 0 } h ? h : c.Request.Query["project"].ToString();
+            var reads = actor.Scope(Perm.Logs);
+            if (project.Length > 0) { c.Items["project"] = project = Project.Stored(project); reads = reads.Within(project); }
+            c.Items["scope"] = reads;
         }
 
         try { await _next(c); }
@@ -63,6 +67,17 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> l
     {
         var a = r.Headers.Authorization.ToString();
         if (a.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return a[7..].Trim();
+        // Elasticsearch istemcileri "ApiKey base64(ad:anahtar)", Loki ve Filebeat "Basic base64(ad:anahtar)" gönderir
+        foreach (var kind in (ReadOnlySpan<string>)["ApiKey ", "Basic "])
+        {
+            if (!a.StartsWith(kind, StringComparison.OrdinalIgnoreCase)) continue;
+            var v = a[kind.Length..].Trim();
+            var buf = new byte[v.Length];
+            if (!Convert.TryFromBase64String(v, buf, out var n)) return v;
+            var text = System.Text.Encoding.UTF8.GetString(buf, 0, n);
+            return text.IndexOf(':') is >= 0 and var i ? text[(i + 1)..] : v;
+        }
+
         foreach (var h in (ReadOnlySpan<string>)["X-Api-Key", "X-Seq-ApiKey"]) if (r.Headers[h].ToString() is { Length: > 0 } v) return v;
         return null;
     }

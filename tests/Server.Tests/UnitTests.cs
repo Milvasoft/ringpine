@@ -1,3 +1,4 @@
+using LogServer.Storage;
 using System.Buffers;
 using System.Text;
 using LogServer;
@@ -67,7 +68,7 @@ public class PatternTests
     public void Limiter_counts_overflow()
     {
         var l = new PatternLimiter(2);
-        Assert.True(l.Admit("s", 1)); Assert.True(l.Admit("s", 2)); Assert.False(l.Admit("s", 3)); Assert.True(l.Admit("s", 1)); Assert.True(l.Admit("other", 3));
+        Assert.True(l.Admit("", "s", 1)); Assert.True(l.Admit("", "s", 2)); Assert.False(l.Admit("", "s", 3)); Assert.True(l.Admit("", "s", 1)); Assert.True(l.Admit("", "other", 3));
         Assert.Equal(1, l.Overflow);
     }
 
@@ -205,13 +206,14 @@ public class ParserTests
     [Fact]
     public void Otlp_json_metrics()
     {
-        var (rows, n) = OtlpMetrics.ParseJson(Encoding.UTF8.GetBytes("""{"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"a"}}]},"scopeMetrics":[{"metrics":[{"name":"cpu","gauge":{"dataPoints":[{"timeUnixNano":"1766361600000000000","asDouble":0.5}]}},{"name":"req","sum":{"isMonotonic":true,"aggregationTemporality":2,"dataPoints":[{"asInt":"7"}]}},{"name":"lat","unit":"ms","histogram":{"aggregationTemporality":1,"dataPoints":[{"count":"4","sum":10}]}}]}]}]}"""));
+        var (rows, n) = OtlpMetrics.ParseJson(Encoding.UTF8.GetBytes("""{"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"a"}}]},"scopeMetrics":[{"metrics":[{"name":"cpu","gauge":{"dataPoints":[{"timeUnixNano":"1766361600000000000","asDouble":0.5}]}},{"name":"req","sum":{"isMonotonic":true,"aggregationTemporality":2,"dataPoints":[{"asInt":"7"}]}},{"name":"lat","unit":"ms","histogram":{"aggregationTemporality":1,"dataPoints":[{"count":"4","sum":10}]}}]}]}]}"""), new("k", "k", "shop"));
+        Assert.Contains("\"project\":\"shop\"", rows);
         Assert.Equal(3, n);
         Assert.Contains("\"value\":0.5", rows);
         Assert.Contains("\"value\":7", rows);
         Assert.Contains("\"kind\":\"counter\"", rows);
         Assert.Contains("\"kind\":\"histogram_delta\",\"unit\":\"ms\",\"value\":10,\"count\":4", rows);
-        Assert.Throws<BadPayloadException>(() => OtlpMetrics.ParseJson("{oops"u8.ToArray()));
+        Assert.Throws<BadPayloadException>(() => OtlpMetrics.ParseJson("{oops"u8.ToArray(), IngestKey.Env));
     }
 
     private static List<LogEvent> P(string s) => ClefParser.Parse(new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(s)));
@@ -243,7 +245,7 @@ public class ParserTests
             var b = new byte[r.Next(1, 200)];
             r.NextBytes(b);
             if (i % 2 == 0) b[0] = 10;
-            try { OtlpParser.ParseProtobuf(b); OtlpMetrics.Parse(b); } catch (BadPayloadException) { }
+            try { OtlpParser.ParseProtobuf(b); OtlpMetrics.Parse(b, IngestKey.Env); } catch (BadPayloadException) { }
         }
     }
 }
