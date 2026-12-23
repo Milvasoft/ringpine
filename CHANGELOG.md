@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.5.0
 
 - Alert channels for Crewhall and Notifike. Notifike sends e-mail, SMS, mobile push and WhatsApp.
 - A webhook can send your own text and headers to any service, with ready bodies for Gotify, Pushover, Rocket.Chat, Webex, Feishu (Lark), DingTalk and WeCom.
