@@ -1,6 +1,6 @@
 // Özellik denemelerinin ortak parçaları: tek ClickHouse kapsayıcısı, her bölüm için ayrı veritabanı ve ayrı sunucu.
 import { execFileSync, spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,12 +8,25 @@ import { fileURLToPath } from 'node:url'
 
 export const root = fileURLToPath(new URL('../../', import.meta.url)), brand = JSON.parse(readFileSync(join(root, 'brand.json')))
 export const P = brand.envPrefix + '_', N = brand.slug + '-features', CH = 18140, dbPassword = randomBytes(12).toString('hex')
+export const S3 = 18144, s3Key = 'testkey', s3Secret = randomBytes(16).toString('hex'), s3 = (bucket) => `http://host.docker.internal:${S3}/${bucket}`
 export const tmp = mkdtempSync(join(tmpdir(), N))
 export const docker = (...a) => execFileSync('docker', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 export const until = async (f, ms = 40e3, every = 250) => { const end = Date.now() + ms; for (;;) { try { const v = await f(); if (v) return v } catch { /* henüz hazır değil */ } if (Date.now() > end) return null; await sleep(every) } }
-export const sql = async (q) => { const r = await fetch(`http://localhost:${CH}/`, { method: 'POST', headers: { 'X-ClickHouse-User': 'logs', 'X-ClickHouse-Key': dbPassword }, body: q }), t = await r.text(); if (!r.ok) throw new Error(t); return t.trim() }
+export const sql = async (q, port = CH) => { const r = await fetch(`http://localhost:${port}/`, { method: 'POST', headers: { 'X-ClickHouse-User': 'logs', 'X-ClickHouse-Key': dbPassword }, body: q }), t = await r.text(); if (!r.ok) throw new Error(t); return t.trim() }
 export const cleanup = () => { try { rmSync(tmp, { recursive: true, force: true }) } catch { /* Windows dosyayı geç bırakabilir */ } }
+
+/** Soğuk depolu ayrı veritabanı: depo adresi açılışta gerektiği için ortak olanla karışmaz. */
+export const COLD = 18145
+export const cold = () => docker('run', '-d', '--name', `${N}-cold`, '-p', `${COLD}:8123`, '--add-host', 'host.docker.internal:host-gateway', '-v', `${join(root, 'deploy/clickhouse-cold.xml')}:/etc/clickhouse-server/config.d/cold.xml:ro`, '-e', `COLD_S3_URL=${s3('cold')}/logs/`, '-e', `COLD_S3_KEY=${s3Key}`, '-e', `COLD_S3_SECRET=${s3Secret}`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, 'clickhouse/clickhouse-server:26.8')
+/** Kovayı imzalı istekle oluşturur. */
+export async function bucket(name) {
+  const h = (k, v) => createHmac('sha256', k).update(v).digest(), sha = (v) => createHash('sha256').update(v).digest('hex')
+  const t = new Date().toISOString().replace(/[-:]|\.\d+/g, ''), d = t.slice(0, 8), host = `localhost:${S3}`, scope = `${d}/us-east-1/s3/aws4_request`
+  const canon = `PUT\n/${name}\n\nhost:${host}\nx-amz-content-sha256:${sha('')}\nx-amz-date:${t}\n\nhost;x-amz-content-sha256;x-amz-date\n${sha('')}`
+  const sig = createHmac('sha256', h(h(h(h('AWS4' + s3Secret, d), 'us-east-1'), 's3'), 'aws4_request')).update(`AWS4-HMAC-SHA256\n${t}\n${scope}\n${sha(canon)}`).digest('hex')
+  if (!(await until(async () => { const r = await fetch(`http://${host}/${name}`, { method: 'PUT', headers: { 'x-amz-date': t, 'x-amz-content-sha256': sha(''), authorization: `AWS4-HMAC-SHA256 Credential=${s3Key}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${sig}` } }); return r.ok || r.status === 409 }))) throw new Error('bucket was not created')
+}
 
 /** Bir denemenin sonuçları. */
 export function report(part) {

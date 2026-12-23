@@ -20,6 +20,11 @@ services:
       RINGPINE_AI_KEY: ${AI_KEY:-}
       RINGPINE_SECRET_KEY: ${SECRET_KEY:-}
       RINGPINE_TRUST_PROXY: ${TRUST_PROXY:-}
+      # Backups to an S3 compatible store, e.g. https://s3.example.com/bucket/folder
+      RINGPINE_BACKUP_S3_URL: ${BACKUP_S3_URL:-}
+      RINGPINE_BACKUP_S3_KEY: ${BACKUP_S3_KEY:-}
+      RINGPINE_BACKUP_S3_SECRET: ${BACKUP_S3_SECRET:-}
+      RINGPINE_BACKUP_S3_REGION: ${BACKUP_S3_REGION:-us-east-1}
     volumes: [queue:/data]
   database:
     image: clickhouse/clickhouse-server:26.8

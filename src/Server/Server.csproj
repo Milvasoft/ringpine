@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup><InternalsVisibleTo Include="Server.Tests" /></ItemGroup>
   <ItemGroup>
+    <PackageReference Include="AWSSDK.S3" Version="4.1.100.2" />
     <PackageReference Include="Anthropic" Version="13.25.0" />
     <PackageReference Include="MailKit" Version="5.2.0" />
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.25.0" />

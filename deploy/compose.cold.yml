@@ -1,0 +1,10 @@
+# Old logs move to an S3 compatible store and stay searchable.
+#   COLD_S3_URL=https://s3.example.com/bucket/logs/ COLD_S3_KEY=… COLD_S3_SECRET=…
+#   docker compose -f docker-compose.yml -f deploy/compose.cold.yml up -d
+services:
+  database:
+    environment:
+      COLD_S3_URL: ${COLD_S3_URL:?}
+      COLD_S3_KEY: ${COLD_S3_KEY:?}
+      COLD_S3_SECRET: ${COLD_S3_SECRET:?}
+    volumes: ["./deploy/clickhouse-cold.xml:/etc/clickhouse-server/config.d/cold.xml:ro"]

@@ -1,0 +1,13 @@
+# Backups to a Docker volume (or a folder: set BACKUP_VOLUME to its path).
+#   docker compose -f docker-compose.yml -f deploy/compose.backup-folder.yml up -d
+services:
+  server:
+    environment: { RINGPINE_BACKUP_DIR: /backups }
+    # The database writes the files; its group may read and delete them.
+    group_add: ["101"]
+    volumes: ["${BACKUP_VOLUME:-backups}:/backups"]
+  database:
+    volumes:
+      - "${BACKUP_VOLUME:-backups}:/backups"
+      - ./deploy/clickhouse-backup.xml:/etc/clickhouse-server/config.d/backup.xml:ro
+volumes: { backups: {} }

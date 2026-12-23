@@ -39,6 +39,9 @@ public sealed class Settings
     public int AlertSeconds = 30;
     public int JanitorSeconds = 15;
 
+    /// <summary>Yedeklerin gideceği yer: S3 uyumlu depo ya da veritabanıyla ortak klasör. İkisi de boşsa yedek kapalıdır.</summary>
+    public string BackupS3Url = "", BackupS3Key = "", BackupS3Secret = "", BackupS3Region = "us-east-1", BackupDir = "";
+
     public bool Ingests => Role is "all" or "ingest";
     public bool Queries => Role is "all" or "query";
 
@@ -74,6 +77,11 @@ public sealed class Settings
         x.SecretKey = S("SECRET_KEY", "");
         x.TrustProxy = B("TRUST_PROXY", false);
         x.AlertSeconds = (int)Math.Clamp(L("ALERT_SECONDS", x.AlertSeconds), 2, 3600);
+        x.BackupS3Url = S("BACKUP_S3_URL", "");
+        x.BackupS3Key = S("BACKUP_S3_KEY", "");
+        x.BackupS3Secret = S("BACKUP_S3_SECRET", "");
+        x.BackupS3Region = S("BACKUP_S3_REGION", x.BackupS3Region);
+        x.BackupDir = S("BACKUP_DIR", "");
         x.JanitorSeconds = (int)Math.Clamp(L("JANITOR_SECONDS", x.JanitorSeconds), 1, 3600);
         if (!System.Text.RegularExpressions.Regex.IsMatch(x.Database, "^[A-Za-z_][A-Za-z0-9_]*$")) throw new InvalidOperationException("invalid database name");
         if (x.Role is not ("all" or "ingest" or "query")) throw new InvalidOperationException($"{Prefix}ROLE must be all, ingest or query");

@@ -1,16 +1,22 @@
 // Ürün özelliklerinin uçtan uca denemesi.
 //   dotnet build src/Server && node tests/features/run.mjs [bölüm …]        Docker ister. Kendi açtığı her şeyi sonunda kaldırır.
 import { readdirSync } from 'node:fs'
-import { CH, N, cleanup, dbPassword, docker, report, sql, until } from './lib.mjs'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { CH, N, S3, cleanup, cold, dbPassword, docker, report, root, s3Key, s3Secret, sql, tmp, until } from './lib.mjs'
 
 const all = readdirSync(new URL('.', import.meta.url)).filter((f) => f.endsWith('.test.mjs')).map((f) => f.slice(0, -9))
 const want = process.argv.slice(2).length ? process.argv.slice(2) : all
-const clean = () => { try { docker('rm', '-fv', `${N}-ch`) } catch { /* yoktu */ } }
+const clean = () => { for (const c of ['ch', 's3', 'cold']) try { docker('rm', '-fv', `${N}-${c}`) } catch { /* yoktu */ } }
 let bad = 0, n = 0
 clean()
 try {
-  docker('run', '-d', '--name', `${N}-ch`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, '--ulimit', 'nofile=262144', 'clickhouse/clickhouse-server:26.8')
+  // S3 uyumlu depo; hem bu bilgisayardan hem kapsayıcıdan aynı adla ulaşılır
+  docker('run', '-d', '--name', `${N}-s3`, '-p', `${S3}:8333`, '-e', `AWS_ACCESS_KEY_ID=${s3Key}`, '-e', `AWS_SECRET_ACCESS_KEY=${s3Secret}`, 'chrislusf/seaweedfs:4.54', 'server', '-dir=/data', '-s3', '-volume.max=50', '-master.volumeSizeLimitMB=128')
+  mkdirSync(join(tmp, 'backups'))
+  docker('run', '-d', '--name', `${N}-ch`, '--add-host', 'host.docker.internal:host-gateway', '-v', `${join(tmp, 'backups')}:/backups`, '-v', `${join(root, 'deploy/clickhouse-backup.xml')}:/etc/clickhouse-server/config.d/backup.xml:ro`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, '--ulimit', 'nofile=262144', 'clickhouse/clickhouse-server:26.8')
   if (!(await until(async () => (await sql('SELECT 1')) === '1'))) throw new Error('database did not start')
+  if (want.includes('cold')) cold()
   // Bölümler ayrı veritabanı ve ayrı kapıda çalışır, o yüzden aynı anda yürür
   await Promise.all(want.map(async (name) => {
     const r = report(name), opened = []

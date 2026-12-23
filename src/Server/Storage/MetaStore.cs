@@ -40,6 +40,10 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     private volatile Snapshot? _snap;
     private readonly ConcurrentDictionary<string, (ApiKey Key, Snapshot Of)> _checked = new();
 
+    /// <summary>Geri yükleme tabloları değiştirirken veritabanına kimse yazmasın diye konan süreli işaret.</summary>
+    public bool Paused => _pause > DateTime.UtcNow;
+    private DateTime _pause;
+
     public bool Ready => _snap is not null;
     public string SigningKey => _snap!.SigningKey;
     public byte[] MaskKeyBytes => Encoding.UTF8.GetBytes(_s.MaskKey.Length > 0 ? _s.MaskKey : _snap!.MaskKey);
@@ -70,6 +74,7 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     {
         var rows = (await _ch.Query($"SELECT kind, key, value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind IN ('key', 'secret', 'user', 'role', 'sso', 'setting', 'channel', 'rule', 'project') ORDER BY kind, key", null, ct))
             .Select(r => (Kind: r.GetProperty("kind").GetString()!, Key: r.GetProperty("key").GetString()!, Value: r.GetProperty("value").GetString()!)).ToList();
+        _pause = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "pause").Value is { } p ? JsonSerializer.Deserialize<DateTime>(p).ToUniversalTime() : default;
         string Secret(string name) => rows.FirstOrDefault(r => r.Kind == "secret" && r.Key == name).Value ?? "";
         List<T> All<T>(string kind) => rows.Where(r => r.Kind == kind).Select(r => JsonSerializer.Deserialize<T>(r.Value)!).ToList();
         var general = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "general").Value;

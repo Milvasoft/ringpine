@@ -75,7 +75,7 @@ public sealed class Janitor(ClickHouse ch, MetaStore meta, Bootstrap boot, Setti
             {
                 try
                 {
-                    if (_boot.DatabaseUp && await _meta.Lease("janitor", TimeSpan.FromMinutes(5), stop))
+                    if (_boot.Works && await _meta.Lease("janitor", TimeSpan.FromMinutes(5), stop))
                     {
                         await Purges(stop);
                         var r = _meta.Retention;
@@ -113,18 +113,19 @@ public sealed class Janitor(ClickHouse ch, MetaStore meta, Bootstrap boot, Setti
         }
     }
 
-    /// <summary>Yerel diskteki toplam boyut sınırı aşıyorsa en eski günler atılır. Bugün hiçbir zaman atılmaz.</summary>
+    /// <summary>Yerel diskteki toplam boyut sınırı aşıyorsa en eski günler soğuk depoya taşınır, soğuk depo yoksa atılır. Bugün hiçbir zaman atılmaz.</summary>
     private async Task Shrink(Retention r, CancellationToken ct)
     {
         if (r.MaxGb == 0) return;
         var parts = new List<(string Table, DateTime Day, long Bytes)>();
         foreach (var t in Daily) parts.AddRange((await Partitions(t, ct)).Select(p => (t, p.Day, p.Bytes)));
         var total = parts.Sum(p => p.Bytes);
-        foreach (var day in parts.Where(p => p.Day < DateTime.UtcNow.Date).GroupBy(p => p.Day).OrderBy(g => g.Key))
+        var cold = await Schema.HasCold(_ch, ct);
+        foreach (var day in parts.Where(p => p.Bytes > 0 && p.Day < DateTime.UtcNow.Date).GroupBy(p => p.Day).OrderBy(g => g.Key))
         {
             if (total <= r.MaxGb * (1L << 30)) return;
-            _log.LogWarning("Size limit of {Max} GB is exceeded; dropping {Day}", r.MaxGb, Day(day.Key));
-            foreach (var p in day) { await _ch.Execute($"ALTER TABLE {_ch.Db}.{p.Table} DROP PARTITION '{Day(p.Day)}'", ct); total -= p.Bytes; }
+            _log.LogWarning("Size limit of {Max} GB is exceeded; {What} {Day}", r.MaxGb, cold ? "moving to cold storage:" : "dropping", Day(day.Key));
+            foreach (var p in day) { await _ch.Execute($"ALTER TABLE {_ch.Db}.{p.Table} {(cold ? "MOVE" : "DROP")} PARTITION '{Day(p.Day)}'{(cold ? " TO VOLUME 'cold'" : "")}", ct); total -= p.Bytes; }
         }
     }
 

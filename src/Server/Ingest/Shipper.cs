@@ -29,6 +29,7 @@ public sealed class Shipper(DiskQueue queue, ClickHouse ch, Settings settings, I
     {
         for (var attempt = 0; ; attempt++)
         {
+            while (_boot.Paused) await Task.Delay(500, stop);
             try
             {
                 using var content = new SegmentContent(seg.Path);
@@ -74,6 +75,9 @@ public sealed class Bootstrap(ClickHouse ch, MetaStore meta, Settings settings, 
 
     public Task SchemaReady => _ready.Task;
     public bool DatabaseUp { get; private set; }
+    public bool Paused => _meta.Paused;
+    /// <summary>Arka plan işleri yalnızca bu doğruyken veritabanına dokunur.</summary>
+    public bool Works => DatabaseUp && !_meta.Paused;
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {

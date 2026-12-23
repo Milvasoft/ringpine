@@ -34,8 +34,9 @@ builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaSto
 builder.Services.AddHttpContextAccessor().AddScoped<IncidentPacketBuilder>().AddScoped(p => new LogQueries(p.GetRequiredService<ClickHouse>(), p.GetRequiredService<IHttpContextAccessor>().HttpContext?.Items["scope"] as Scope ?? throw new InvalidOperationException("log queries need a scope")));
 builder.Services.AddSingleton<Bootstrap>().AddHostedService(p => p.GetRequiredService<Bootstrap>());
 if (s.Ingests) builder.Services.AddHostedService<Shipper>().AddHostedService(p => p.GetRequiredService<Usage>());
-builder.Services.AddHostedService<AlertWorker>();
-if (s.Queries) builder.Services.AddHostedService<Janitor>();
+builder.Services.AddSingleton<AlertWorker>().AddHostedService(p => p.GetRequiredService<AlertWorker>());
+builder.Services.AddSingleton<Backups>();
+if (s.Queries) builder.Services.AddHostedService<Janitor>().AddHostedService(p => p.GetRequiredService<Backups>());
 if (s.TrustProxy) builder.Services.Configure<ForwardedHeadersOptions>(o => { o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost; o.KnownIPNetworks.Clear(); o.KnownProxies.Clear(); });
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(20));
@@ -46,6 +47,7 @@ if (s.Queries) builder.Services.AddMcpServer(o =>
 }).WithHttpTransport(o => o.Stateless = true).WithTools<McpTools>();
 
 var app = builder.Build();
+if (args.Length > 0 && args[0] is "--backup" or "--backups" or "--restore") return await app.Services.GetRequiredService<Backups>().Cli(args);
 if (s.TrustProxy) app.UseForwardedHeaders();
 app.UseMiddleware<Guard>();
 app.UseResponseCompression();
@@ -58,6 +60,7 @@ if (s.Queries)
     AccessEndpoints.Map(app);
     AlertEndpoints.Map(app);
     RetentionEndpoints.Map(app);
+    Backups.Map(app);
     Explain.Map(app);
     app.MapMcp("/mcp").Need(Perm.Logs);
     app.MapFallback("/api/{**path}", () => Results.StatusCode(404)).Need(null);

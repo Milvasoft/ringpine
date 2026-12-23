@@ -38,7 +38,7 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
                 try
                 {
                     await Server();
-                    if (_boot.DatabaseUp)
+                    if (_boot.Works)
                     {
                         await _notices.Flush();
                         if (_s.Queries && await _meta.Lease("alerts", TimeSpan.FromSeconds(_s.AlertSeconds * 3 + 10), stop)) await Rules(stop);
@@ -93,9 +93,9 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
     {
         if (_meta.Rules.FirstOrDefault(r => r.Kind == "system" && r.Enabled) is not { } rule) { _trouble.Clear(); return; }
         var now = DateTime.UtcNow;
-        _downSince = _boot.DatabaseUp ? null : _downSince ?? now;
+        _downSince = _boot.Works ? null : _downSince ?? now;
         await Switch("database", _downSince is { } d && now - d > TimeSpan.FromMinutes(1), _stats.LastShipError.Split('\n')[0]);
-        if (_boot.DatabaseUp && _s.Queries && _meta.Retention.DiskPercent is > 0 and var limit)
+        if (_boot.Works && _s.Queries && _meta.Retention.DiskPercent is > 0 and var limit)
         {
             // Her sunucu değil, kirayı alan haber verir; veritabanı diski ortaktır
             var full = (await RetentionEndpoints.Disks(_ch, default)).Select(d => (Name: Str(d, "name"), Used: Num(d, "total") > 0 ? 100 - 100 * Num(d, "free") / Num(d, "total") : 0)).MaxBy(d => d.Used);
@@ -116,6 +116,12 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
             if (bad) _trouble.Add(problem); else _trouble.Remove(problem);
             await Tell(rule, bad ? "firing" : "resolved", new(rule.Name, "system", Problem: problem, Host: Environment.MachineName, Detail: detail.Length > 300 ? detail[..300] : detail));
         }
+    }
+
+    /// <summary>Başka bir işin tek seferlik sorunu; "sunucu sorunu" kuralı açıksa bildirilir.</summary>
+    public async Task Trouble(string problem, string detail)
+    {
+        if (_meta.Rules.FirstOrDefault(r => r.Kind == "system" && r.Enabled) is { } rule) await Tell(rule, "event", new(rule.Name, "system", Problem: problem, Host: Environment.MachineName, Detail: detail));
     }
 
     private async Task Tell(Rule r, string status, NoticeData data)
