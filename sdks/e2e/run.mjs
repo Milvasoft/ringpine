@@ -10,7 +10,8 @@ import { delimiter } from 'node:path'
 import { existsSync } from 'node:fs'
 
 const [url = 'http://localhost:18080', ingest = 'dev-ingest-key', read, ...only] = process.argv.slice(2)
-const root = fileURLToPath(new URL('..', import.meta.url)), N = 1200, exe = process.platform === 'win32' ? '.exe' : ''
+// SDKS_DIR: programs that use the published packages, see tools/try-registry.sh
+const root = process.env.SDKS_DIR ?? fileURLToPath(new URL('..', import.meta.url)), N = 1200, exe = process.platform === 'win32' ? '.exe' : ''
 if (!read) { console.error('a read key is needed'); process.exit(2) }
 const docker = (image, dir, ...cmd) => ['docker', ['run', '--rm', '--name', `ringpine-e2e-${dir}-${process.pid}`, '--add-host', 'host.docker.internal:host-gateway', '-v', `${root}${dir}:/app`, '-w', '/app', image, ...cmd]]
 const jars = (d) => `${root}java/target/classes${delimiter}${root}java/target/dependency/*`
@@ -23,7 +24,7 @@ const CASES = {
   pino: [(u, a) => ['node', [`${root}node/e2e.mjs`, 'pino', u, ...a]], 'TypeError', true],
   winston: [(u, a) => ['node', [`${root}node/e2e.mjs`, 'winston', u, ...a]], 'TypeError', true],
   python: [(u, a) => ['python', [`${root}python/e2e.py`, u, ...a]], 'ValueError', true],
-  go: [(u, a) => [`${root}../.dev/bin/e2e-go${exe}`, [u, ...a]], '*errors.errorString', true],
+  go: [(u, a) => [process.env.SDKS_DIR ? `${root}.dev/bin/e2e-go${exe}` : `${root}../.dev/bin/e2e-go${exe}`, [u, ...a]], '*errors.errorString', true],
   java: [(u, a) => ['java', ['-cp', jars(), 'com.milvasoft.ringpine.e2e.Main', 'logback', u, ...a]], 'IllegalStateException', true],
   log4j2: [(u, a) => ['java', ['-cp', jars(), 'com.milvasoft.ringpine.e2e.Main', 'log4j2', u, ...a]], 'IllegalStateException', true],
   php: [(u, a) => docker('php:8.3-cli', 'php', 'php', 'e2e.php', u, ...a), 'DomainException', true, true],

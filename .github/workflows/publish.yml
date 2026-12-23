@@ -79,7 +79,8 @@ jobs:
       - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1
         with: { ruby-version: '3.3' }
       - run: gem build ringpine-client.gemspec -o ringpine-client.gem
-      - uses: rubygems/configure-rubygems-credentials@bc6dd217f8a4f919d6835fcfefd470ef821f5c44 # v1.0.0
+      - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+        with: { owner: '256056' } # RubyGems account milvasoft, needed for the first push of a new gem
       - run: gem push ringpine-client.gem
 
   crates:
