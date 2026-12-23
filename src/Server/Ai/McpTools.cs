@@ -117,15 +117,16 @@ public sealed class McpTools(LogQueries logs, IncidentPacketBuilder packets, Met
             return sb.ToString();
         });
 
-    [McpServerTool(Name = "get_trace", ReadOnly = true), Description("All log lines of one request across services, in order.")]
+    [McpServerTool(Name = "get_trace", ReadOnly = true), Description("One request across services: its steps (spans) as a tree with durations, and all its log lines in order.")]
     public Task<string> Trace(string trace_id, int limit = 60, CancellationToken ct = default) =>
         Run(async () =>
         {
             limit = Math.Clamp(limit, 1, 200);
+            var spans = SpanTree.Text(await _logs.Spans(trace_id, 1000, ct), limit);
             var r = await _logs.Trace(trace_id, limit + 1, ct);
-            if (r.Count == 0) return "No logs carry this trace id.";
+            if (r.Count == 0) return spans.Length > 0 ? $"{Untrusted}\n{spans}\nNo logs carry this trace id." : "No logs or spans carry this trace id.";
             var t0 = Time(r[0], "ts");
-            return $"{Untrusted}\nstart {T(t0)} UTC\n" + Table(r, limit, "offset_ms,service,level,id,message", x => $"{(Time(x, "ts") - t0).TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture)},{Svc(x)},{Str(x, "level")},{Str(x, "id")},{Csv(One(Str(x, "message"), 200))}");
+            return $"{Untrusted}\n{(spans.Length > 0 ? spans + "\n\nLogs, " : "")}start {T(t0)} UTC\n" + Table(r, limit, "offset_ms,service,level,id,message", x => $"{(Time(x, "ts") - t0).TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture)},{Svc(x)},{Str(x, "level")},{Str(x, "id")},{Csv(One(Str(x, "message"), 200))}");
         });
 
     [McpServerTool(Name = "record_resolution", ReadOnly = false, Destructive = false), Description("After a fix is confirmed, stores the cause and fix for a pattern so the next similar incident shows it. Ask the user first.")]

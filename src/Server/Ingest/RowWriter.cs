@@ -30,6 +30,19 @@ public static class RowWriter
         Str(w, e.Project);
     }
 
+    /// <summary>Sütun sırası SpanQueue.Columns ile aynıdır.</summary>
+    public static void Write(IBufferWriter<byte> w, Span x)
+    {
+        var e = x.E;
+        I64(w, (e.Timestamp - DateTime.UnixEpoch).Ticks * 100);
+        Str(w, e.TraceId); Str(w, e.SpanId); Str(w, x.ParentId); Str(w, e.Message); Str(w, x.Kind); Str(w, e.Service); Str(w, e.Env); Str(w, e.Host); Str(w, e.Version);
+        var s = w.GetSpan(8); BinaryPrimitives.WriteDoubleLittleEndian(s, x.DurationMs); w.Advance(8);
+        Str(w, x.Status); Str(w, e.Exception);
+        Len(w, e.Attributes.Count);
+        foreach (var a in e.Attributes) { Str(w, a.Key); Str(w, a.Value); }
+        Str(w, x.Events); Str(w, e.Project);
+    }
+
     private static void U64(IBufferWriter<byte> w, ulong v) { BinaryPrimitives.WriteUInt64LittleEndian(w.GetSpan(8), v); w.Advance(8); }
     private static void I64(IBufferWriter<byte> w, long v) { BinaryPrimitives.WriteInt64LittleEndian(w.GetSpan(8), v); w.Advance(8); }
 

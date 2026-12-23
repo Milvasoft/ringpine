@@ -7,7 +7,7 @@ import { CH, N, S3, cleanup, cold, dbPassword, docker, report, root, s3Key, s3Se
 
 const all = readdirSync(new URL('.', import.meta.url)).filter((f) => f.endsWith('.test.mjs')).map((f) => f.slice(0, -9))
 const want = process.argv.slice(2).length ? process.argv.slice(2) : all
-const clean = () => { for (const c of ['ch', 's3', 'cold']) try { docker('rm', '-fv', `${N}-${c}`) } catch { /* yoktu */ } }
+const clean = () => { for (const c of ['ch', 's3', 'cold', 'fb']) try { docker('rm', '-fv', `${N}-${c}`) } catch { /* yoktu */ } }
 let bad = 0, n = 0
 clean()
 try {

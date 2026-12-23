@@ -29,11 +29,11 @@ builder.WebHost.ConfigureKestrel(k =>
     if (s.Ingests && grpcPort > 0) k.ListenAnyIP(grpcPort, o => o.Protocols = HttpProtocols.Http2);
 });
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Encoder = Json.Relaxed.Encoder);
-builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaStore>().AddSingleton<IngestStats>().AddSingleton<DiskQueue>().AddSingleton<Pipeline>().AddSingleton<Usage>().AddSingleton<Protector>().AddSingleton<Activity>().AddSingleton<Sso>().AddSingleton<Sender>().AddSingleton<Notices>();
+builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaStore>().AddSingleton<IngestStats>().AddSingleton<DiskQueue>().AddSingleton<SpanQueue>().AddSingleton<Pipeline>().AddSingleton<Usage>().AddSingleton<Protector>().AddSingleton<Activity>().AddSingleton<Sso>().AddSingleton<Sender>().AddSingleton<Notices>();
 // Okuma sorguları isteği yapanın kapsamıyla kurulur; kapsam belirlenmemişse sorgu nesnesi hiç oluşmaz
 builder.Services.AddHttpContextAccessor().AddScoped<IncidentPacketBuilder>().AddScoped(p => new LogQueries(p.GetRequiredService<ClickHouse>(), p.GetRequiredService<IHttpContextAccessor>().HttpContext?.Items["scope"] as Scope ?? throw new InvalidOperationException("log queries need a scope")));
 builder.Services.AddSingleton<Bootstrap>().AddHostedService(p => p.GetRequiredService<Bootstrap>());
-if (s.Ingests) builder.Services.AddHostedService<Shipper>().AddHostedService(p => p.GetRequiredService<Usage>());
+if (s.Ingests) builder.Services.AddHostedService<Shipper>().AddHostedService<GelfListener>().AddHostedService(p => p.GetRequiredService<Usage>());
 builder.Services.AddSingleton<AlertWorker>().AddHostedService(p => p.GetRequiredService<AlertWorker>());
 builder.Services.AddSingleton<Backups>().AddSingleton<Issues>();
 if (s.Queries) builder.Services.AddHostedService<Janitor>().AddHostedService(p => p.GetRequiredService<Backups>());
@@ -72,7 +72,7 @@ if (s.Queries)
 // Yetkisi yazılmamış uç zaten kapalıdır; unutulduğu ilk açılışta görülsün
 foreach (var e in ((IEndpointRouteBuilder)app).DataSources.SelectMany(x => x.Endpoints).OfType<RouteEndpoint>())
     if (e.RoutePattern.RawText is { } route && route.TrimStart('/').StartsWith("api/", StringComparison.Ordinal) && !route.Contains("api/events") && !route.Contains("api/auth") && e.Metadata.GetMetadata<Need>() is null) throw new InvalidOperationException($"no permission is set for {route}");
-app.MapGet("/health", (IServiceProvider sp) => s.Ingests && sp.GetRequiredService<DiskQueue>().Failed ? Results.Text("queue writer stopped", statusCode: 503) : Results.Text("ok"));
+app.MapGet("/health", (IServiceProvider sp) => s.Ingests && (sp.GetRequiredService<DiskQueue>().Failed || sp.GetRequiredService<SpanQueue>().Queue.Failed) ? Results.Text("queue writer stopped", statusCode: 503) : Results.Text("ok"));
 app.MapGet("/ready", (Bootstrap b, DiskQueue q, MetaStore m) => b.DatabaseUp || (m.Ready && s.Ingests && q.Full(0) is null) ? Results.Text("ready") : Results.StatusCode(503));
 app.Logger.LogInformation("{Brand} is listening on port {Port} (role {Role})", Settings.Brand, port, s.Role);
 await app.RunAsync();

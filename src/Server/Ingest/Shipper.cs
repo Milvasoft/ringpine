@@ -4,28 +4,28 @@ using LogServer.Storage;
 namespace LogServer.Ingest;
 
 /// <summary>Kapanan kuyruk dosyalarını veritabanına taşır. Başarısızlıkta bekleyip yeniden dener; dosya ancak yazıldıktan sonra silinir.</summary>
-public sealed class Shipper(DiskQueue queue, ClickHouse ch, Settings settings, IngestStats stats, Bootstrap boot, ILogger<Shipper> log) : BackgroundService
+public sealed class Shipper(DiskQueue queue, SpanQueue spans, ClickHouse ch, Settings settings, IngestStats stats, Bootstrap boot, ILogger<Shipper> log) : BackgroundService
 {
-    private readonly DiskQueue _queue = queue;
+    private readonly DiskQueue _queue = queue, _spans = spans.Queue;
     private readonly ClickHouse _ch = ch;
     private readonly Settings _s = settings;
     private readonly IngestStats _stats = stats;
     private readonly Bootstrap _boot = boot;
     private readonly ILogger<Shipper> _log = log;
 
-    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(Enumerable.Range(0, _s.Shippers).Select(_ => Task.Run(() => Loop(stop), stop)));
+    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(Enumerable.Range(0, _s.Shippers).Select(_ => Task.Run(() => Loop(_queue, "logs", RowWriter.Columns, stop), stop)).Append(Task.Run(() => Loop(_spans, "spans", _ => SpanQueue.Columns, stop), stop)));
 
-    private async Task Loop(CancellationToken stop)
+    private async Task Loop(DiskQueue queue, string table, Func<string, string> columns, CancellationToken stop)
     {
         try
         {
             await _boot.SchemaReady.WaitAsync(stop);
-            await foreach (var seg in _queue.Sealed.ReadAllAsync(stop)) await Ship(seg, stop);
+            await foreach (var seg in queue.Sealed.ReadAllAsync(stop)) await Ship(queue, table, columns(seg.Format), seg, stop);
         }
         catch (OperationCanceledException) { }
     }
 
-    private async Task Ship(DiskQueue.Segment seg, CancellationToken stop)
+    private async Task Ship(DiskQueue queue, string table, string columns, DiskQueue.Segment seg, CancellationToken stop)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -33,18 +33,18 @@ public sealed class Shipper(DiskQueue queue, ClickHouse ch, Settings settings, I
             try
             {
                 using var content = new SegmentContent(seg.Path);
-                await _ch.Insert("logs", RowWriter.Columns(seg.Format), content, _queue.NodeId + ":" + seg.Name, stop);
-                _queue.Complete(seg);
-                Interlocked.Add(ref _stats.Shipped, seg.Rows);
+                await _ch.Insert(table, columns, content, queue.NodeId + ":" + seg.Name, stop);
+                queue.Complete(seg);
+                if (queue == _queue) Interlocked.Add(ref _stats.Shipped, seg.Rows);
                 _stats.LastShipped = DateTime.UtcNow;
                 return;
             }
             catch (ClickHouseException e) when (e.Permanent)
             {
-                _log.LogError(e, "Database rejected a batch of {Rows} rows; moved to {Dir}", seg.Rows, _queue.RejectedDir);
+                _log.LogError(e, "Database rejected a batch of {Rows} rows; moved to {Dir}", seg.Rows, queue.RejectedDir);
                 Interlocked.Add(ref _stats.RejectedByDb, seg.Rows);
                 _stats.LastShipError = e.Message;
-                _queue.Reject(seg);
+                queue.Reject(seg);
                 return;
             }
             catch (Exception e) when (e is HttpRequestException or ClickHouseException or IOException or TaskCanceledException && !stop.IsCancellationRequested)

@@ -93,6 +93,18 @@ public static class Schema
             TTL toDateTime(ts) + INTERVAL {s.RetentionDays} DAY DELETE
             {Engine}, ttl_only_drop_parts = 1
             """;
+        // İz adımları: bir isteğin hangi serviste ne kadar sürdüğü
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.spans (
+              ts DateTime64(9, 'UTC') CODEC(Delta(8), ZSTD(1)), trace_id String CODEC(ZSTD(1)), span_id String CODEC(ZSTD(1)), parent_id String CODEC(ZSTD(1)),
+              name LowCardinality(String), kind LowCardinality(String), service LowCardinality(String), env LowCardinality(String), host LowCardinality(String), version LowCardinality(String),
+              duration_ms Float64 CODEC(ZSTD(1)), status LowCardinality(String), status_message String CODEC(ZSTD(1)),
+              attrs Map(LowCardinality(String), String) CODEC(ZSTD(1)), events String CODEC(ZSTD(1)), project LowCardinality(String),
+              INDEX i_trace trace_id TYPE bloom_filter(0.001) GRANULARITY 1
+            ) ENGINE = MergeTree PARTITION BY toDate(ts) ORDER BY (service, toStartOfFiveMinutes(ts), name, ts)
+            TTL toDateTime(ts) + INTERVAL {Math.Min(s.RetentionDays, 14)} DAY DELETE
+            {Engine}, ttl_only_drop_parts = 1
+            """;
         // Deploy, çözüm, anahtar, ayar: az sayıda kayıt, son yazılan geçerli
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.meta (
@@ -181,7 +193,7 @@ public static class Schema
     {
         var cold = await HasCold(ch, ct);
         var derived = Math.Max(r.Longest, 90);
-        foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", r.Longest), ("metrics", "toDateTime(ts)", r.MetricDays), ("pattern_minutes", "minute", derived), ("durations", "minute", derived), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
+        foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", r.Longest), ("metrics", "toDateTime(ts)", r.MetricDays), ("spans", "toDateTime(ts)", r.TraceDays), ("pattern_minutes", "minute", derived), ("durations", "minute", derived), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
         {
             var def = (await ch.Query("SELECT create_table_query AS q FROM system.tables WHERE database = {db:String} AND name = {t:String}", new Dictionary<string, object> { ["db"] = s.Database, ["t"] = table }, ct))[0].GetProperty("q").GetString()!;
             var move = cold && r.ColdDays > 0 && r.ColdDays < days && Janitor.Daily.Contains(table);

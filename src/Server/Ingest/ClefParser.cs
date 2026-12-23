@@ -31,7 +31,7 @@ public static class ClefParser
         return list;
     }
 
-    private static LogEvent ParseLine(ReadOnlySpan<byte> row)
+    internal static LogEvent ParseLine(ReadOnlySpan<byte> row)
     {
         var reader = new Utf8JsonReader(row);
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new JsonException("expected a JSON object");
@@ -44,10 +44,10 @@ public static class ClefParser
             reader.Read();
             switch (key)
             {
-                case "@t" or "timestamp" or "time" or "ts" or "@timestamp": e.Timestamp = ReadTime(ref reader); break;
+                case "@t" or "timestamp" or "time" or "ts" or "@timestamp": e.Timestamp = ReadTime(ref reader); e.TimeKnown = true; break;
                 case "@m" or "message" or "msg": e.Message = Text(ref reader); hasMessage = true; break;
                 case "@mt" or "messageTemplate" or "template": e.Template = Text(ref reader); break;
-                case "@l" or "level" or "severity" or "lvl": e.Level = LevelOf(ref reader); break;
+                case "@l" or "level" or "severity" or "lvl": e.Level = LevelOf(ref reader); e.LevelKnown = true; break;
                 case "@x" or "exception" or "stack" or "stacktrace": e.Exception = Text(ref reader); break;
                 case "@tr" or "traceId": e.TraceId = Text(ref reader); break;
                 case "@sp" or "spanId": e.SpanId = Text(ref reader); break;

@@ -121,6 +121,47 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
         return _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE trace_id = {{t:String}} AND {Mine(a)} ORDER BY ts, id LIMIT {limit}", a, ct);
     }
 
+    // Bir servise dışarıdan giren iş: izin başı ya da başka servisin çağırdığı adım. İç adımlar listeyi doldurmasın
+    private const string Entry = "(parent_id = '' OR kind IN ('server', 'consumer'))";
+
+    /// <summary>İz listesi. Süzgeçler girişlere uygulanır; bulunan izlerin adım, hata ve servis sayıları bütün izden hesaplanır.</summary>
+    public Task<List<JsonElement>> Traces(string? service, string? operation, string? text, bool errors, double minMs, bool slow, DateTime from, DateTime to, int limit, CancellationToken ct)
+    {
+        var a = Range(from, to);
+        var mine = Mine(a);
+        var w = $"{InRange} AND {mine} AND {Entry}";
+        if (!string.IsNullOrEmpty(service)) { a["s"] = service; w += " AND service = {s:String}"; }
+        if (!string.IsNullOrEmpty(operation)) { a["o"] = operation; w += " AND name = {o:String}"; }
+        if (!string.IsNullOrEmpty(text)) { a["q"] = "%" + text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%"; w += " AND (name ILIKE {q:String} OR trace_id = lower(trim(BOTH '%' FROM {q:String})) OR arrayExists(v -> v ILIKE {q:String}, mapValues(attrs)))"; }
+        if (errors) w += " AND status = 'error'";
+        if (minMs > 0) { a["ms"] = minMs; w += " AND duration_ms >= {ms:Float64}"; }
+        return _ch.Query($$"""
+            SELECT e.trace_id AS trace_id, e.ts AS ts, e.project AS project, e.service AS service, e.env AS env, e.name AS name, e.duration_ms AS duration_ms, e.status AS status, t.spans AS spans, t.errors AS errors, t.services AS services
+            FROM (SELECT * FROM (SELECT trace_id, ts, project, service, env, name, duration_ms, status FROM {{Db}}.spans WHERE {{w}} ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}} LIMIT {{limit * 4}}) ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}} LIMIT 1 BY trace_id LIMIT {{limit}}) AS e
+            LEFT JOIN (
+              SELECT trace_id, count() AS spans, countIf(status = 'error') AS errors, groupUniqArray(12)(service) AS services FROM {{Db}}.spans
+              WHERE ts >= {from:DateTime64(9, 'UTC')} - INTERVAL 1 HOUR AND ts < {to:DateTime64(9, 'UTC')} + INTERVAL 1 HOUR AND {{mine}}
+                AND trace_id IN (SELECT trace_id FROM {{Db}}.spans WHERE {{w}} ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}} LIMIT {{limit * 4}})
+              GROUP BY trace_id
+            ) AS t ON e.trace_id = t.trace_id ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}}
+            """, a, ct);
+    }
+
+    public Task<List<JsonElement>> Spans(string traceId, int limit, CancellationToken ct)
+    {
+        var a = new Dictionary<string, object> { ["t"] = traceId };
+        return _ch.Query($"SELECT ts, span_id, parent_id, name, kind, project, service, env, host, version, duration_ms, status, status_message, attrs, events FROM {Db}.spans WHERE trace_id = {{t:String}} AND {Mine(a)} ORDER BY ts, duration_ms DESC LIMIT {limit}", a, ct);
+    }
+
+    /// <summary>Servislere gelen işlerin adına göre sayı, hata ve süre dağılımı.</summary>
+    public Task<List<JsonElement>> Operations(string? service, DateTime from, DateTime to, CancellationToken ct)
+    {
+        var a = Range(from, to);
+        var w = $"{InRange} AND {Mine(a)} AND {Entry}";
+        if (!string.IsNullOrEmpty(service)) { a["s"] = service; w += " AND service = {s:String}"; }
+        return _ch.Query($"SELECT project, service, name, count() AS count, countIf(status = 'error') AS errors, quantilesTDigest(0.5, 0.95, 0.99)(duration_ms) AS q, max(duration_ms) AS slowest FROM {Db}.spans WHERE {w} GROUP BY project, service, name ORDER BY count * q[2] DESC LIMIT 300", a, ct);
+    }
+
     public Task<List<JsonElement>> Histogram(string? query, DateTime from, DateTime to, int buckets, CancellationToken ct)
     {
         var a = Range(from, to);

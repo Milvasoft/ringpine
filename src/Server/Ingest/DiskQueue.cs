@@ -45,11 +45,15 @@ public sealed class DiskQueue : IAsyncDisposable
     public ChannelReader<Segment> Sealed => _sealed.Reader;
     public string RejectedDir => Path.Combine(_dir, "rejected");
 
-    public DiskQueue(Settings settings, ILogger<DiskQueue> log)
+    private readonly string _format;
+    public DiskQueue(Settings settings, ILogger<DiskQueue> log) : this(settings, log, "queue", RowWriter.Format) { }
+
+    public DiskQueue(Settings settings, ILogger<DiskQueue> log, string folder, string format)
     {
+        _format = format;
         _s = settings;
         _log = log;
-        _dir = Path.Combine(settings.DataDir, "queue");
+        _dir = Path.Combine(settings.DataDir, folder);
         Directory.CreateDirectory(_dir);
         var idFile = Path.Combine(_dir, "node-id");
         if (!File.Exists(idFile)) File.WriteAllText(idFile, Guid.NewGuid().ToString("N")[..12]);
@@ -157,7 +161,7 @@ public sealed class DiskQueue : IAsyncDisposable
                 {
                     if (file is null)
                     {
-                        path = Path.Combine(_dir, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}-{_seq++ % 1_000_000:D6}.{RowWriter.Format}.wal");
+                        path = Path.Combine(_dir, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}-{_seq++ % 1_000_000:D6}.{_format}.wal");
                         file = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
                         length = 0;
                         opened = Environment.TickCount64;

@@ -7,16 +7,16 @@ namespace LogServer.Ingest;
 /// <summary>Sayaçlar: kabul edilen, reddedilen, bozuk, maskelenen. Hepsi arayüzde görünür; sessiz kayıp olmaz.</summary>
 public sealed class IngestStats
 {
-    public long Accepted, AcceptedBytes, RejectedBusy, RejectedBad, RejectedAuth, RejectedQuota, Truncated, ClockSkew, Shipped, ShipErrors, RejectedByDb, Repeated;
+    public long Accepted, AcceptedBytes, RejectedBusy, RejectedBad, RejectedAuth, RejectedQuota, Truncated, ClockSkew, Shipped, Spans, ShipErrors, RejectedByDb, Repeated;
     public string LastShipError = "";
     public DateTime LastShipped = DateTime.MinValue;
     public readonly DateTime Started = DateTime.UtcNow;
 }
 
 /// <summary>Ayrıştırılmış kayıtları maskeler, kalıba bağlar ve diske yazar. Dönüş, kaydın kalıcı olduğu anlamına gelir.</summary>
-public sealed class Pipeline(DiskQueue queue, Settings settings, MetaStore meta, IngestStats stats, Usage usage)
+public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings, MetaStore meta, IngestStats stats, Usage usage)
 {
-    private readonly DiskQueue _queue = queue;
+    private readonly DiskQueue _queue = queue, _spans = spans.Queue;
     private readonly Settings _s = settings;
     private readonly MetaStore _meta = meta;
     private readonly IngestStats _stats = stats;
@@ -71,6 +71,29 @@ public sealed class Pipeline(DiskQueue queue, Settings settings, MetaStore meta,
         Interlocked.Add(ref _stats.Accepted, events.Count);
         Interlocked.Add(ref _stats.AcceptedBytes, buf.WrittenMemory.Length);
         _usage.Add(key, events.Count, buf.WrittenMemory.Length);
+    }
+
+    /// <summary>İz adımlarını aynı kurallarla (anahtarın yeri, sınırlar, maskeleme) kendi kuyruğuna yazar.</summary>
+    public async Task Accept(List<Span> spans, UInt128 batch, IngestKey key, CancellationToken ct)
+    {
+        if (spans.Count == 0) return;
+        if (_spans.Full(0) is { } why) throw new QueueFullException(why);
+        using var buf = new PooledWriter(spans.Count * 512);
+        var now = DateTime.UtcNow;
+        foreach (var s in spans)
+        {
+            s.E.Project = key.Project;
+            if (key.Service.Length > 0) s.E.Service = key.Service;
+            Clean(s.E, now);
+            Masker.Mask(s.E);
+            s.E.Message = Short(s.E.Message);
+            if (s.Events.Length > 0) s.Events = Masker.Text(Cut(s.Events));
+            RowWriter.Write(buf, s);
+        }
+
+        if (!await _spans.AppendAsync(buf.WrittenMemory, spans.Count, batch, ct)) { Interlocked.Add(ref _stats.Repeated, spans.Count); return; }
+        Interlocked.Add(ref _stats.Spans, spans.Count);
+        _usage.Add(key, spans.Count, buf.WrittenMemory.Length);
     }
 
     private void Clean(LogEvent e, DateTime now)

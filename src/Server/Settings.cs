@@ -39,6 +39,10 @@ public sealed class Settings
     public int AlertSeconds = 30;
     public int JanitorSeconds = 15;
 
+    /// <summary>GELF için UDP ve TCP kapısı; 0 kapalı. Bu kapı anahtar sormaz.</summary>
+    public int GelfPort;
+    public string GelfProject = "";
+
     /// <summary>Yedeklerin gideceği yer: S3 uyumlu depo ya da veritabanıyla ortak klasör. İkisi de boşsa yedek kapalıdır.</summary>
     public string BackupS3Url = "", BackupS3Key = "", BackupS3Secret = "", BackupS3Region = "us-east-1", BackupDir = "";
 
@@ -77,6 +81,8 @@ public sealed class Settings
         x.SecretKey = S("SECRET_KEY", "");
         x.TrustProxy = B("TRUST_PROXY", false);
         x.AlertSeconds = (int)Math.Clamp(L("ALERT_SECONDS", x.AlertSeconds), 2, 3600);
+        x.GelfPort = (int)Math.Clamp(L("GELF_PORT", 0), 0, 65535);
+        x.GelfProject = S("GELF_PROJECT", "");
         x.BackupS3Url = S("BACKUP_S3_URL", "");
         x.BackupS3Key = S("BACKUP_S3_KEY", "");
         x.BackupS3Secret = S("BACKUP_S3_SECRET", "");

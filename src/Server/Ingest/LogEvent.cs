@@ -26,6 +26,9 @@ public sealed class LogEvent
     public double DurationMs = double.NaN;
     public readonly List<KeyValuePair<string, string>> Attributes = [];
 
+    /// <summary>Seviye ve zaman gönderenden mi geldi, yoksa varsayılan mı?</summary>
+    public bool LevelKnown, TimeKnown;
+
     public ulong Id;
     public ulong PatternId;
 
@@ -58,15 +61,16 @@ public sealed class LogEvent
             case "host.name" or "host" or "Host" or "MachineName" or "hostname": Host = value; return;
             case "service.version" or "version" or "Version" or "ApplicationVersion": Version = value; return;
             case "vcs.ref.head.revision" or "vcs.revision" or "commit" or "Commit" or "git.commit.sha": Commit = value; return;
-            case "exception.type": ExceptionType = value; return;
-            case "exception.stacktrace": Exception = Exception.Length == 0 || value.Contains(Exception, StringComparison.Ordinal) ? value : Exception + "\n" + value; return;
-            case "exception.message": if (Exception.Length == 0) Exception = value; else if (!Exception.Contains(value, StringComparison.Ordinal)) Exception = value + "\n" + Exception; return;
-            case "code.file.path" or "code.filepath" or "SourceFile": SourceFile = value; return;
-            case "code.line.number" or "code.lineno" or "SourceLine": _ = uint.TryParse(value, out SourceLine); return;
-            case "code.function.name" or "code.function": SourceFunction = value; return;
+            case "log.level": Level = NormalizeLevel(value); LevelKnown = true; return;
+            case "exception.type" or "error.type": ExceptionType = value; return;
+            case "exception.stacktrace" or "error.stack_trace": Exception = Exception.Length == 0 || value.Contains(Exception, StringComparison.Ordinal) ? value : Exception + "\n" + value; return;
+            case "exception.message" or "error.message": if (Exception.Length == 0) Exception = value; else if (!Exception.Contains(value, StringComparison.Ordinal)) Exception = value + "\n" + Exception; return;
+            case "code.file.path" or "code.filepath" or "SourceFile" or "log.origin.file.name": SourceFile = value; return;
+            case "code.line.number" or "code.lineno" or "SourceLine" or "log.origin.file.line": _ = uint.TryParse(value, out SourceLine); return;
+            case "code.function.name" or "code.function" or "log.origin.function": SourceFunction = value; return;
             case "message_template.text" or "{OriginalFormat}" or "log.template": Template = value; return;
-            case "TraceId" or "trace_id": TraceId = value; return;
-            case "SpanId" or "span_id": SpanId = value; return;
+            case "TraceId" or "trace_id" or "trace.id": TraceId = value; return;
+            case "SpanId" or "span_id" or "span.id": SpanId = value; return;
         }
 
         if (double.IsNaN(DurationMs) && key is "duration_ms" or "ElapsedMilliseconds" or "Elapsed" or "http.server.request.duration_ms" or "elapsed_ms"

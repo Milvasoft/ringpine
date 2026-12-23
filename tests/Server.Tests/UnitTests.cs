@@ -246,8 +246,39 @@ public class ParserTests
             r.NextBytes(b);
             if (i % 2 == 0) b[0] = 10;
             try { OtlpParser.ParseProtobuf(b); OtlpMetrics.Parse(b, IngestKey.Env); } catch (BadPayloadException) { }
+            try { OtlpTraces.ParseProtobuf(b); } catch (BadPayloadException) { }
+            try { LokiParser.ParseProtobuf(b, 1 << 20); } catch (BadPayloadException) { }
+            try { ElasticParser.Parse(b); } catch (BadPayloadException) { }
+            try { GelfParser.ParseLines(b); } catch (BadPayloadException) { }
         }
     }
+}
+
+public class ForeignTests
+{
+    [Fact]
+    public void Snappy_copies_can_overlap()
+    {
+        // "abab…": 2 baytlık parça, ardından iki geriden 8 bayt kopya
+        Assert.Equal("ababababab"u8.ToArray(), Snappy.Unpack([10, 1 << 2, (byte)'a', (byte)'b', (8 - 4) << 2 | 1, 2], 100));
+        Assert.Throws<BadPayloadException>(() => Snappy.Unpack([10, 1 << 2, (byte)'a', (byte)'b', (8 - 4) << 2 | 1, 3], 100)); // başlangıçtan öncesi
+        Assert.Throws<BadPayloadException>(() => Snappy.Unpack([0xff, 0xff, 0xff, 0xff, 7, 0], 100)); // yer ayırmadan reddedilir
+        Assert.Throws<BadPayloadException>(() => Snappy.Unpack([5, 0, (byte)'a'], 100));
+    }
+
+    [Theory]
+    [InlineData("2026-01-01 10:00 [ERROR] boom", "error")]
+    [InlineData("level=warn msg=x", "warn")]
+    [InlineData("I read about an error somewhere", "error")]
+    [InlineData("terrors and informations", "info")]
+    [InlineData("plain", "info")]
+    public void Level_is_read_from_the_text(string line, string level) => Assert.Equal(level, Foreign.Finish(new LogEvent { Message = line }).Level);
+
+    [Fact]
+    public void Json_that_is_data_stays_as_it_is() => Assert.Equal("{\"a\":1}", Foreign.Finish(new LogEvent { Message = "{\"a\":1}" }).Message);
+
+    [Fact]
+    public void Labels() => Assert.Equal([new("a", "x,}\"y"), new("b", "")], LokiParser.Labels("""{a="x,}\"y", b=""}"""));
 }
 
 public class QueueTests : IDisposable

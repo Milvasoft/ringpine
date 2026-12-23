@@ -10,18 +10,46 @@ namespace LogServer.Ingest;
 /// </summary>
 public static class IngestEndpoints
 {
-    private enum Format { Otlp, Clef, Metrics }
+    private enum Format { Otlp, Clef, Metrics, Traces, Elastic, Loki, Gelf }
 
     public static void Map(WebApplication app)
     {
         app.MapPost("/v1/logs", c => Handle(c, Format.Otlp));
         app.MapPost("/v1/metrics", c => Handle(c, Format.Metrics));
-        app.MapPost("/v1/traces", (HttpContext c) => { c.Response.ContentType = "application/x-protobuf"; return Task.CompletedTask; }); // iz verisi saklanmaz; OTel toplayıcısı hata almasın
+        app.MapPost("/v1/traces", c => Handle(c, Format.Traces));
+        app.MapPost("/opentelemetry.proto.collector.trace.v1.TraceService/Export", c => Grpc(c, Format.Traces));
+        app.MapPost("/loki/api/v1/push", c => Handle(c, Format.Loki));
+        app.MapPost("/gelf", c => Handle(c, Format.Gelf));
+        Elastic(app);
         foreach (var p in new[] { "/ingest", "/ingest/clef", "/api/events/raw", "/api/events/raw/" }.Distinct()) if (!p.EndsWith('/')) app.MapPost(p, c => Handle(c, Format.Clef));
         app.MapPost("/opentelemetry.proto.collector.logs.v1.LogsService/Export", c => Grpc(c, Format.Otlp));
         app.MapPost("/opentelemetry.proto.collector.metrics.v1.MetricsService/Export", c => Grpc(c, Format.Metrics));
         // Tarayıcı SDK'sı başka alan adından yazar
-        foreach (var p in new[] { "/v1/logs", "/ingest", "/ingest/clef" }) app.MapMethods(p, ["OPTIONS"], c => { Cors(c); c.Response.StatusCode = 204; return Task.CompletedTask; });
+        foreach (var p in new[] { "/v1/logs", "/v1/traces", "/v1/metrics", "/ingest", "/ingest/clef" }) app.MapMethods(p, ["OPTIONS"], c => { Cors(c); c.Response.StatusCode = 204; return Task.CompletedTask; });
+    }
+
+    /// <summary>
+    /// Elasticsearch'e yazan toplayıcılar (Filebeat, Logstash, Fluent Bit, Vector) adresi değiştirerek buraya yazar. Yalnızca _bulk loga dönüşür;
+    /// açılışta sordukları sürüm, lisans ve şablon istekleri sorun çıkarmasın diye olumlu cevaplanır.
+    /// </summary>
+    private static void Elastic(WebApplication app)
+    {
+        foreach (var p in new[] { "/elastic/_bulk", "/elastic/{index}/_bulk" }) app.MapMethods(p, ["POST", "PUT"], c => Handle(c, Format.Elastic));
+        app.Map("/elastic/{**path}", async (HttpContext c, string? path) =>
+        {
+            c.Response.Headers["X-Elastic-Product"] = "Elasticsearch";
+            var s = c.RequestServices.GetRequiredService<Settings>();
+            if (!s.OpenIngest && (Guard.Key(c.Request) is not { } key || c.RequestServices.GetRequiredService<MetaStore>().Ingest(key) is null)) { c.Response.StatusCode = 401; await c.Response.WriteAsJsonAsync(new { error = new { type = "security_exception", reason = "missing or invalid ingest key" }, status = 401 }); return; }
+            object body = path?.Trim('/') switch
+            {
+                null or "" => new { name = Settings.Brand.ToLowerInvariant(), cluster_name = Settings.Brand.ToLowerInvariant(), cluster_uuid = "log-server", version = new { number = "8.17.0", build_flavor = "default", build_type = "docker", build_hash = "0", build_date = "2024-12-11T12:08:05Z", build_snapshot = false, lucene_version = "9.12.0", minimum_wire_compatibility_version = "7.17.0", minimum_index_compatibility_version = "7.0.0" }, tagline = "You Know, for Search" },
+                "_license" => new { license = new { status = "active", uid = "log-server", type = "basic", mode = "basic" } },
+                "_xpack" => new { features = new { }, license = new { status = "active", type = "basic", mode = "basic" } },
+                _ when HttpMethods.IsGet(c.Request.Method) => new { },
+                _ => new { acknowledged = true },
+            };
+            if (!HttpMethods.IsHead(c.Request.Method)) await c.Response.WriteAsJsonAsync(body);
+        });
     }
 
     private static void Cors(HttpContext c)
@@ -38,7 +66,17 @@ public static class IngestEndpoints
         var (status, error) = await Process(c, format, c.Request.Headers.ContentEncoding.ToString(), grpc: false);
         c.Response.StatusCode = status;
         if (status is 429 or 503) c.Response.Headers.RetryAfter = c.Items["retry"] is int wait ? wait.ToString() : "2";
-        if (error is not null) { await c.Response.WriteAsJsonAsync(new { error }); return; }
+        if (format == Format.Elastic) c.Response.Headers["X-Elastic-Product"] = "Elasticsearch";
+        if (error is not null) { await c.Response.WriteAsJsonAsync(format == Format.Elastic ? new { error = new { type = status == 401 ? "security_exception" : "log_server_exception", reason = error }, status } : (object)new { error }); return; }
+        if (format is Format.Loki) { c.Response.StatusCode = 204; return; }
+        if (format is Format.Gelf) { c.Response.StatusCode = 202; return; }
+        if (format is Format.Elastic)
+        {
+            var r = (List<(string Action, string Error)>)c.Items["items"]!;
+            var index = c.Request.RouteValues["index"] as string ?? "logs";
+            await c.Response.WriteAsJsonAsync(new { took = 1, errors = r.Any(x => x.Error.Length > 0), items = r.Select(x => new Dictionary<string, object> { [x.Action] = x.Error.Length == 0 ? new { _index = index, _id = Guid.NewGuid().ToString("N"), _version = 1, result = "created", status = 201 } : new { _index = index, status = 400, error = new { type = "document_parsing_exception", reason = x.Error } } }) });
+            return;
+        }
         if (format == Format.Clef) { c.Response.StatusCode = 201; await c.Response.WriteAsync("{\"MinimumLevelAccepted\":null}"); return; }
         c.Response.ContentType = IsJson(c) ? "application/json" : "application/x-protobuf";
         if (IsJson(c)) await c.Response.WriteAsync("{}");
@@ -105,7 +143,14 @@ public static class IngestEndpoints
                     return (200, null);
                 }
 
-                var events = format == Format.Clef ? ClefParser.Parse(new ReadOnlySequence<byte>(data)) : IsJson(c) ? OtlpParser.ParseJson(new ReadOnlySequence<byte>(data)) : OtlpParser.ParseProtobuf(data.Span);
+                if (format == Format.Traces)
+                {
+                    await pipe.Accept(IsJson(c) ? OtlpTraces.ParseJson(data) : OtlpTraces.ParseProtobuf(data.Span), BatchId(c, key), who, c.RequestAborted);
+                    return (200, null);
+                }
+
+                var events = format == Format.Elastic ? Bulk(c, data.Span) : format == Format.Loki ? IsJson(c) ? LokiParser.ParseJson(data) : LokiParser.ParseProtobuf(data.Span, s.MaxBodyBytes * 4) : format == Format.Gelf ? GelfParser.ParseLines(data.Span)
+                    : format == Format.Clef ? ClefParser.Parse(new ReadOnlySequence<byte>(data)) : IsJson(c) ? OtlpParser.ParseJson(new ReadOnlySequence<byte>(data)) : OtlpParser.ParseProtobuf(data.Span);
                 await pipe.Accept(events, BatchId(c, key), who, c.RequestAborted);
                 return (200, null);
             }
@@ -119,6 +164,8 @@ public static class IngestEndpoints
         finally { pipe.Release(reserve); }
     }
 
+    private static List<LogEvent> Bulk(HttpContext c, ReadOnlySpan<byte> body) { var (events, results) = ElasticParser.Parse(body); c.Items["items"] = results; return events; }
+
     /// <summary>İstemcinin parti kimliği. Anahtarla birlikte özetlenir; bir uygulama başkasının partisini engelleyemez.</summary>
     private static UInt128 BatchId(HttpContext c, string? key) => c.Request.Headers["X-Batch-Id"].ToString() is { Length: > 0 and <= 100 } id ? System.IO.Hashing.XxHash128.HashToUInt128(System.Text.Encoding.UTF8.GetBytes(key + "\n" + id)) : default;
 
@@ -126,7 +173,7 @@ public static class IngestEndpoints
     {
         Stream src = encoding.ToLowerInvariant() switch
         {
-            "" or "identity" => c.Request.Body,
+            "" or "identity" or "snappy" => c.Request.Body, // Loki gövdesi kendi ayrıştırıcısında açılır
             "gzip" => new GZipStream(c.Request.Body, CompressionMode.Decompress),
             "deflate" => new ZLibStream(c.Request.Body, CompressionMode.Decompress),
             "br" => new BrotliStream(c.Request.Body, CompressionMode.Decompress),
