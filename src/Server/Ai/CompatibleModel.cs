@@ -56,7 +56,7 @@ public sealed class CompatibleModel(string address, string key, string model) : 
     {
         // Yeni OpenAI modelleri max_tokens alanını reddeder, diğer sunucular ise yenisini tanımaz
         var limit = _url.Host == "api.openai.com" || Azure(_url.Host) ? "max_completion_tokens" : "max_tokens";
-        var usage = true;
+        var (usage, resent) = (true, false);
         try
         {
             for (var attempt = 0; ; attempt++)
@@ -64,7 +64,11 @@ public sealed class CompatibleModel(string address, string key, string model) : 
                 using var q = new HttpRequestMessage(HttpMethod.Post, _url) { Content = new StringContent(Body(_model, r, limit, usage).ToJsonString(Json.Relaxed), Encoding.UTF8, "application/json") };
                 q.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
                 if (_key.Length > 0) { if (Azure(_url.Host)) q.Headers.TryAddWithoutValidation("api-key", _key); else q.Headers.TryAddWithoutValidation("Authorization", "Bearer " + _key); }
-                using var a = await Http.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, ct);
+                HttpResponseMessage a;
+                try { a = await Http.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, ct); }
+                // Karşı taraf boşta duran bağlantıyı tam o anda kapatmış olabilir: tek harf yanıt gelmeden kopan istek bir kez yinelenir
+                catch (HttpRequestException e) when (!resent && e.InnerException is IOException && e.HttpRequestError is HttpRequestError.Unknown or HttpRequestError.ResponseEnded) { resent = true; continue; }
+                using var _ = a;
                 await using var s = await a.Content.ReadAsStreamAsync(ct);
                 if (a.IsSuccessStatusCode) return a.Content.Headers.ContentType?.MediaType == "application/json" ? await Whole(s, text, ct) : await Read(s, text, ct);
                 var why = await Start(s, ct);

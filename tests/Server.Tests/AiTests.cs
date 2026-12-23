@@ -220,6 +220,32 @@ public class AiTests
         Assert.Equal(("all at once", "all at once", 2L), (r.Text, said, r.Output));
     }
 
+    [Theory]
+    [InlineData(1, "here")]
+    [InlineData(2, "")]
+    public async Task AConnectionThatDropsBeforeAnyAnswerIsTriedOnceMore(int drops, string expected)
+    {
+        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        var seen = 0;
+        var server = Task.Run(async () =>
+        {
+            while (true)
+            {
+                using var c = await l.AcceptTcpClientAsync();
+                var (s, buffer, text) = (c.GetStream(), new byte[8192], "");
+                while (!text.Contains("\"stream\":true", StringComparison.Ordinal)) text += Encoding.UTF8.GetString(buffer, 0, await s.ReadAsync(buffer));
+                if (++seen <= drops) continue;
+                var body = "{\"choices\":[{\"message\":{\"content\":\"here\"},\"finish_reason\":\"stop\"}]}";
+                await s.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"));
+            }
+        });
+        var ask = new CompatibleModel($"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}", "", "m").Ask(new("sys", [new(true, "hi")], null, 100), null, default);
+        if (expected.Length > 0) Assert.Equal(expected, (await ask).Text);
+        else Assert.Equal("ai_unreachable", (await Assert.ThrowsAsync<AiException>(() => ask)).Code);
+        Assert.Equal(2, seen);
+    }
+
     [Fact]
     public async Task AServerThatIsNotThereIsReportedAsSuch() => Assert.Equal("ai_unreachable", (await Assert.ThrowsAsync<AiException>(() => new CompatibleModel("http://127.0.0.1:9", "", "m").Ask(new("s", [new(true, "q")]), null, default))).Code);
 
