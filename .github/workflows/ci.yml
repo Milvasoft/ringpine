@@ -59,6 +59,7 @@ jobs:
       - run: helm template ringpine deploy/helm/ringpine -f deploy/helm/ringpine/examples/cluster.yaml > /dev/null
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      - run: docker build -t ghcr.io/milvasoft/ringpine:$(sed -n 's/^appVersion: "\(.*\)"/\1/p' deploy/helm/ringpine/Chart.yaml) .
+      - run: |
+          docker build -t ghcr.io/milvasoft/ringpine:$(sed -n 's/^appVersion: "\(.*\)"/\1/p' deploy/helm/ringpine/Chart.yaml) .
       - run: docker pull -q clickhouse/clickhouse-server:26.8 && docker pull -q clickhouse/clickhouse-keeper:26.8
       - run: node tests/chart/run.mjs
