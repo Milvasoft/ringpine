@@ -31,7 +31,7 @@ if has ruby; then
 fi
 if has rust; then
   mkdir -p "$S/rust/examples" "$S/rust/src"; cp sdks/rust/examples/e2e.rs "$S/rust/examples/"; touch "$S/rust/src/lib.rs"
-  { printf '[package]\nname = "try"\nversion = "0.0.0"\nedition = "2021"\n[workspace]\n[dependencies]\nringpine-client = "=%s"\n' "$V"; sed -n '/^\[dev-dependencies\]/,/^$/p' sdks/rust/Cargo.toml; } > "$S/rust/Cargo.toml"
+  { printf '[package]\nname = "try"\nversion = "0.0.0"\nedition = "2021"\n[workspace]\n[dependencies]\nringpine-client = "=%s"\ntracing-subscriber = "0.3"\n' "$V"; sed -n '/^\[dev-dependencies\]/,/^$/p' sdks/rust/Cargo.toml; } > "$S/rust/Cargo.toml"
   (cd "$S/rust" && cargo build --example e2e)
 fi
 if has java log4j2; then
