@@ -1,6 +1,6 @@
 // Every number, name and command on the site comes from here. Texts per language are in i18n/.
 // Sources: README.md, CHANGELOG.md, docs/operations.md and docs/measurements.md of the same version.
-export const VERSION = '0.4.0'
+export const VERSION = '0.5.0'
 
 /** Demo shop, 6 hours of tools/demo.mjs. The counts add up to 48,306 lines. */
 export const PATTERNS = [
@@ -81,7 +81,7 @@ export const SHIPPERS = [
   { name: 'Seq (CLEF)', from: 'Serilog', at: '/' },
   { name: 'Splunk HEC', from: 'Splunk forwarders, Docker, Kafka Connect', at: '/services/collector' },
 ]
-export const CHANNELS = ['Slack', 'Teams', 'Discord', 'Mattermost', 'Google Chat', 'Telegram', 'ntfy', 'PagerDuty', 'Webhook']
+export const CHANNELS = ['Slack', 'Teams', 'Discord', 'Mattermost', 'Google Chat', 'Telegram', 'ntfy', 'PagerDuty', 'Crewhall', 'Notifike', 'Webhook']
 
 /** Shown in this order; texts in i18n under `more.items`. Add an id here and its text there to extend the list. */
 export const MORE = ['masking', 'issues', 'projects', 'sso', 'audit', 'dashboards', 'retention', 'cold', 'backup', 'languages']
