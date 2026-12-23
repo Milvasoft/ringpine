@@ -29,7 +29,7 @@ public sealed record General(string PublicUrl = "", bool PasswordLogin = true, s
 /// </summary>
 public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStore> log)
 {
-    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null);
+    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null, Retention? Retention = null);
     /// <summary>Kurulumdaki ilk hesap. Parolası ortam değişkeninden verilebilir ve silinemez; böylece SSO bozulsa da içeri girilir.</summary>
     public const string FirstUser = "admin";
 
@@ -51,6 +51,9 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     public IReadOnlyList<Role> Roles => [.. Role.Defaults.Select(d => d.Id == "admin" ? d : _snap?.Roles?.FirstOrDefault(r => r.Id == d.Id) ?? d), .. (_snap?.Roles ?? []).Where(r => Role.Defaults.All(d => d.Id != r.Id))];
     public IReadOnlyList<SsoProvider> Sso => _snap?.Sso ?? [];
     public General General => _snap?.General ?? new();
+    public bool RetentionSaved => _snap?.Retention is not null;
+    /// <summary>Arayüzden kaydedilmediyse ortam değişkenindeki süre geçerlidir.</summary>
+    public Retention Retention => _snap?.Retention ?? Retention.Default(_s);
     public IReadOnlyList<Channel> Channels => _snap?.Channels ?? [];
     public IReadOnlyList<Rule> Rules => _snap?.Rules ?? [];
     /// <summary>İlk sırada hazır proje durur; adı değiştirilebilir, silinemez.</summary>
@@ -70,7 +73,7 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
         string Secret(string name) => rows.FirstOrDefault(r => r.Kind == "secret" && r.Key == name).Value ?? "";
         List<T> All<T>(string kind) => rows.Where(r => r.Kind == kind).Select(r => JsonSerializer.Deserialize<T>(r.Value)!).ToList();
         var general = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "general").Value;
-        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"));
+        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"), rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "retention").Value is { } ret ? JsonSerializer.Deserialize<Retention>(ret) : null);
         if (snap.SigningKey.Length == 0 || snap.MaskKey.Length == 0)
         {
             if (snap.SigningKey.Length == 0) await Put("secret", "signing", Schema.NewSecret(), ct);
@@ -122,6 +125,19 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
     {
         var rows = await _ch.Query($"SELECT value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind = {{k:String}} AND key = {{n:String}}", new Dictionary<string, object> { ["k"] = kind, ["n"] = key }, ct);
         return rows.Count == 0 ? null : JsonSerializer.Deserialize<JsonElement>(rows[0].GetProperty("value").GetString()!);
+    }
+
+    private readonly string _me = Guid.NewGuid().ToString("N");
+    /// <summary>Kira: aynı işi birden çok sunucu yapmasın diye. Süresi dolmuşsa yazılır, kısa süre sonra kimin yazısının kaldığına bakılır.</summary>
+    public async Task<bool> Lease(string name, TimeSpan hold, CancellationToken ct)
+    {
+        static (string Owner, DateTime Until) Read(JsonElement? v) => v is { } x ? (x.GetProperty("owner").GetString()!, x.GetProperty("until").GetDateTime().ToUniversalTime()) : ("", default);
+        var (owner, until) = Read(await Get("lease", name, ct));
+        if (owner != _me && until > DateTime.UtcNow) return false;
+        await Put("lease", name, JsonSerializer.Serialize(new { owner = _me, until = DateTime.UtcNow.Add(hold).ToString("O") }), ct);
+        if (owner == _me) return true;
+        await Task.Delay(1500, ct);
+        return Read(await Get("lease", name, ct)).Owner == _me;
     }
 
     public async Task<(ApiKey Key, string Secret)> CreateKey(ApiKey k, CancellationToken ct)

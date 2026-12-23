@@ -22,7 +22,6 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
     private readonly DiskQueue _queue = queue;
     private readonly Settings _s = settings;
     private readonly ILogger<AlertWorker> _log = log;
-    private readonly string _me = Guid.NewGuid().ToString("N");
     private readonly HashSet<string> _trouble = [];
     private DateTime? _downSince;
     private long _rejected;
@@ -42,7 +41,7 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
                     if (_boot.DatabaseUp)
                     {
                         await _notices.Flush();
-                        if (_s.Queries && await Lease(stop)) await Rules(stop);
+                        if (_s.Queries && await _meta.Lease("alerts", TimeSpan.FromSeconds(_s.AlertSeconds * 3 + 10), stop)) await Rules(stop);
                     }
                 }
                 catch (Exception e) when (!stop.IsCancellationRequested && e is ClickHouseException or HttpRequestException or TaskCanceledException or JsonException) { _log.LogWarning("Alert check failed, will retry: {Error}", e.Message.Split('\n')[0]); }
@@ -50,18 +49,6 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
             }
         }
         catch (OperationCanceledException) { }
-    }
-
-    /// <summary>Kira: süresi dolmuşsa yazılır, kısa süre sonra kimin yazısının kaldığına bakılır.</summary>
-    private async Task<bool> Lease(CancellationToken ct)
-    {
-        static (string Owner, DateTime Until) Read(JsonElement? v) => v is { } x ? (Str(x, "owner"), Time(x, "until")) : ("", default);
-        var (owner, until) = Read(await _meta.Get("lease", "alerts", ct));
-        if (owner != _me && until > DateTime.UtcNow) return false;
-        await _meta.Put("lease", "alerts", JsonSerializer.Serialize(new { owner = _me, until = DateTime.UtcNow.AddSeconds(_s.AlertSeconds * 3 + 10).ToString("O") }), ct);
-        if (owner == _me) return true;
-        await Task.Delay(1500, ct);
-        return Read(await _meta.Get("lease", "alerts", ct)).Owner == _me;
     }
 
     private async Task Rules(CancellationToken ct)
@@ -108,6 +95,13 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
         var now = DateTime.UtcNow;
         _downSince = _boot.DatabaseUp ? null : _downSince ?? now;
         await Switch("database", _downSince is { } d && now - d > TimeSpan.FromMinutes(1), _stats.LastShipError.Split('\n')[0]);
+        if (_boot.DatabaseUp && _s.Queries && _meta.Retention.DiskPercent is > 0 and var limit)
+        {
+            // Her sunucu değil, kirayı alan haber verir; veritabanı diski ortaktır
+            var full = (await RetentionEndpoints.Disks(_ch, default)).Select(d => (Name: Str(d, "name"), Used: Num(d, "total") > 0 ? 100 - 100 * Num(d, "free") / Num(d, "total") : 0)).MaxBy(d => d.Used);
+            if (_trouble.Contains("disk") || full.Used >= limit) if (await _meta.Lease("disk", TimeSpan.FromSeconds(_s.AlertSeconds * 3 + 10), default)) await Switch("disk", full.Used >= (_trouble.Contains("disk") ? limit - 3 : limit), $"{full.Used:0}%");
+        }
+
         if (!_s.Ingests) return;
         var share = _queue.Bytes / (double)_s.QueueMaxBytes;
         await Switch("queue", _queue.Full(0) is not null || share > (_trouble.Contains("queue") ? 0.6 : 0.8), $"{share:P0}");

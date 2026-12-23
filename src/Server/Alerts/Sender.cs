@@ -162,6 +162,8 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                     ("database", _) => L("The log database is not reachable", "Log veritabanına ulaşılamıyor"),
                     ("queue", "resolved") => L("The log queue is back to normal", "Log kuyruğu normale döndü"),
                     ("queue", _) => L("The log queue is filling up", "Log kuyruğu doluyor"),
+                    ("disk", "resolved") => L("The database disk has room again", "Veritabanı diskinde yeniden yer var"),
+                    ("disk", _) => L($"The database disk is {d.Detail} full", $"Veritabanı diski %{d.Detail.TrimEnd('%')} dolu"),
                     ("quota", _) => L($"The API key {d.Detail} reached its limit", $"{d.Detail} anahtarı sınırına ulaştı"),
                     ("rejected", _) => L("The database refused some lines", "Veritabanı bazı satırları kabul etmedi"),
                     _ => L($"A notification could not be sent: {d.Rule}", $"Bildirim gönderilemedi: {d.Rule}"),
@@ -169,7 +171,7 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                 if (d.Host.Length > 0) lines.Add(L("Server: ", "Sunucu: ") + d.Host);
                 if (d.Problem == "database" && n.Status != "resolved") lines.Add(L("New lines are kept in the disk queue.", "Yeni satırlar disk kuyruğunda tutuluyor."));
                 if (d.Problem == "quota") lines.Add(d.Query == "day" ? L($"{d.Threshold} MB per day. Lines sent with this key are refused until midnight UTC.", $"Günde {d.Threshold} MB. Bu anahtarla gönderilen satırlar gece yarısına (UTC) kadar kabul edilmiyor.") : L($"{d.Threshold} lines per minute. Lines above it are refused for the rest of the minute.", $"Dakikada {d.Threshold} satır. Fazlası dakikanın sonuna kadar kabul edilmiyor."));
-                else if (d.Detail.Length > 0 && n.Status != "resolved") lines.Add(d.Detail);
+                else if (d.Detail.Length > 0 && d.Problem != "disk" && n.Status != "resolved") lines.Add(d.Detail);
                 path = "/system";
                 break;
         }

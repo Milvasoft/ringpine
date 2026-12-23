@@ -17,7 +17,7 @@ export const cleanup = () => { try { rmSync(tmp, { recursive: true, force: true 
 
 /** Bir denemenin sonuçları. */
 export function report(part) {
-  const x = { part, n: 0, bad: 0, lines: [], ok(name, pass, got) { x.n++; if (!pass) x.bad++; x.lines.push(`${pass ? 'ok  ' : 'FAIL'} ${part}: ${name}${pass ? '' : '   → ' + JSON.stringify(got)?.slice(0, 500)}`) } }
+  const x = { n: 0, bad: 0, ok(name, pass, got) { x.n++; if (!pass) x.bad++; console.log(`${pass ? 'ok  ' : 'FAIL'} ${part}: ${name}${pass ? '' : '   → ' + JSON.stringify(got)?.slice(0, 500)}`) } }
   return x
 }
 

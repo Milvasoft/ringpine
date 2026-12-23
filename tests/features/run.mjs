@@ -14,9 +14,9 @@ try {
   // Bölümler ayrı veritabanı ve ayrı kapıda çalışır, o yüzden aynı anda yürür
   await Promise.all(want.map(async (name) => {
     const r = report(name), opened = []
-    try { await (await import(`./${name}.test.mjs`)).default(r.ok, { port: 18150 + all.indexOf(name) * 3, opened }) } catch (e) { r.bad++; r.lines.push(`FAIL ${name}: ${e.stack}`) }
-    for (const s of opened) { if (r.bad) r.lines.push(...s.out.split('\n').filter((l) => /warn|fail|crit|Exception/.test(l)).slice(-12).map((l) => `     ${name} server: ${l}`)); await s.stop() }
-    console.log(r.lines.join('\n')); bad += r.bad; n += r.n
+    try { await (await import(`./${name}.test.mjs`)).default(r.ok, { port: 18150 + all.indexOf(name) * 3, opened }) } catch (e) { r.bad++; console.log(`FAIL ${name}: ${e.stack}`) }
+    for (const s of opened) { if (r.bad) console.log(s.out.split('\n').filter((l) => /warn|fail|crit|Exception/.test(l)).slice(-12).map((l) => `     ${name} server: ${l}`).join('\n')); await s.stop() }
+    bad += r.bad; n += r.n
   }))
 } finally { clean(); cleanup() }
 console.log(bad ? `\n${bad} of ${n} checks failed` : `\nall ${n} checks passed`)

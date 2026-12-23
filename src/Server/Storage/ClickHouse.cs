@@ -39,9 +39,9 @@ public sealed class ClickHouse(Settings settings)
         throw new ClickHouseException(code, body.Length > 1000 ? body[..1000] : body);
     }
 
-    public async Task Execute(string sql, CancellationToken ct = default, string extra = "")
+    public async Task Execute(string sql, CancellationToken ct = default, string extra = "", IReadOnlyDictionary<string, object>? args = null)
     {
-        using var q = Request("wait_end_of_query=1" + extra, new StringContent(sql));
+        using var q = Request("wait_end_of_query=1" + extra + Args(args), new StringContent(sql));
         using var r = await _http.SendAsync(q, ct);
         await Check(r, ct);
     }
@@ -51,7 +51,7 @@ public sealed class ClickHouse(Settings settings)
     {
         var u = new StringBuilder("output_format_json_quote_64bit_integers=1&output_format_json_quote_denormals=0&date_time_output_format=iso&wait_end_of_query=1&enable_http_compression=1&readonly=2&cancel_http_readonly_queries_on_client_close=1");
         u.Append("&max_execution_time=").Append(seconds).Append("&max_memory_usage=2000000000&max_bytes_before_external_group_by=800000000&max_bytes_before_external_sort=800000000&priority=2");
-        if (args is not null) foreach (var (k, v) in args) u.Append("&param_").Append(k).Append('=').Append(Uri.EscapeDataString(Param(v)));
+        u.Append(Args(args));
         using var q = Request(u.ToString(), new StringContent(sql + " FORMAT JSON"));
         q.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("gzip"));
         using var r = await _http.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -59,6 +59,18 @@ public sealed class ClickHouse(Settings settings)
         await using var s = await r.Content.ReadAsStreamAsync(ct);
         using var doc = await JsonDocument.ParseAsync(s, cancellationToken: ct);
         return doc.RootElement.GetProperty("data").EnumerateArray().Select(e => e.Clone()).ToList();
+    }
+
+    private static string Args(IReadOnlyDictionary<string, object>? args) => args is null ? "" : string.Concat(args.Select(a => $"&param_{a.Key}={Uri.EscapeDataString(Param(a.Value))}"));
+
+    /// <summary>Büyük sonucu belleğe almadan karşıya aktarır. Akış ortasında çıkan hata, bağlantıyı yarıda keser.</summary>
+    public async Task Stream(string sql, IReadOnlyDictionary<string, object> args, Stream to, int seconds, CancellationToken ct)
+    {
+        using var q = Request($"readonly=2&output_format_json_quote_64bit_integers=1&output_format_json_quote_denormals=0&date_time_output_format=iso&http_write_exception_in_output_format=0&max_execution_time={seconds}&max_memory_usage=2000000000&priority=3&cancel_http_readonly_queries_on_client_close=1" + Args(args), new StringContent(sql));
+        using var r = await _http.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, ct);
+        await Check(r, ct);
+        await using var s = await r.Content.ReadAsStreamAsync(ct);
+        await s.CopyToAsync(to, ct);
     }
 
     private static string Param(object v) => v switch

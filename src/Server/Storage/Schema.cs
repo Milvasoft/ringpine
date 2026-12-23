@@ -169,11 +169,25 @@ public static class Schema
             else if (!old.TrimStart().StartsWith("SELECT project,", StringComparison.Ordinal)) await ch.Execute($"ALTER TABLE {s.Database}.{table}_mv MODIFY QUERY\n{query}", ct);
         }
 
-        // Süre ayarı değiştiyse mevcut tablolara uygulanır
-        foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", s.RetentionDays), ("metrics", "toDateTime(ts)", s.RetentionDays), ("pattern_minutes", "minute", Math.Max(s.RetentionDays, 90)), ("durations", "minute", Math.Max(s.RetentionDays, 90)), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
+        var saved = (await ch.Query($"SELECT value AS v FROM {s.Database}.meta FINAL WHERE kind = 'setting' AND key = 'retention' AND deleted = 0", null, ct)).FirstOrDefault();
+        await ApplyRetention(ch, s, saved.ValueKind == System.Text.Json.JsonValueKind.Object ? System.Text.Json.JsonSerializer.Deserialize<Retention>(saved.GetProperty("v").GetString()!)! : Retention.Default(s), ct);
+    }
+
+    /// <summary>Soğuk depo, veritabanında "tiered" adlı bir saklama düzeni tanımlıysa vardır.</summary>
+    public static async Task<bool> HasCold(ClickHouse ch, CancellationToken ct) => (await ch.Query("SELECT 1 AS x FROM system.storage_policies WHERE policy_name = 'tiered' AND volume_name = 'cold' LIMIT 1", null, ct)).Count > 0;
+
+    /// <summary>Süre ayarı değiştiyse mevcut tablolara uygulanır.</summary>
+    public static async Task ApplyRetention(ClickHouse ch, Settings s, Retention r, CancellationToken ct)
+    {
+        var cold = await HasCold(ch, ct);
+        var derived = Math.Max(r.Longest, 90);
+        foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", r.Longest), ("metrics", "toDateTime(ts)", r.MetricDays), ("pattern_minutes", "minute", derived), ("durations", "minute", derived), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
         {
             var def = (await ch.Query("SELECT create_table_query AS q FROM system.tables WHERE database = {db:String} AND name = {t:String}", new Dictionary<string, object> { ["db"] = s.Database, ["t"] = table }, ct))[0].GetProperty("q").GetString()!;
-            if (!def.Contains($"toIntervalDay({days})", StringComparison.Ordinal)) await ch.Execute($"ALTER TABLE {s.Database}.{table} MODIFY TTL {column} + INTERVAL {days} DAY DELETE", ct, "&materialize_ttl_after_modify=0");
+            var move = cold && r.ColdDays > 0 && r.ColdDays < days && Janitor.Daily.Contains(table);
+            if (cold && Janitor.Daily.Contains(table) && !def.Contains("storage_policy = 'tiered'", StringComparison.Ordinal)) await ch.Execute($"ALTER TABLE {s.Database}.{table} MODIFY SETTING storage_policy = 'tiered'", ct);
+            if (!def.Contains($"toIntervalDay({days})", StringComparison.Ordinal) || move != def.Contains("TO VOLUME 'cold'", StringComparison.Ordinal) || (move && !def.Contains($"toIntervalDay({r.ColdDays}) TO VOLUME", StringComparison.Ordinal)))
+                await ch.Execute($"ALTER TABLE {s.Database}.{table} MODIFY TTL {(move ? $"{column} + INTERVAL {r.ColdDays} DAY TO VOLUME 'cold', " : "")}{column} + INTERVAL {days} DAY DELETE", ct, "&materialize_ttl_after_modify=" + (move ? 1 : 0));
         }
     }
 

@@ -76,7 +76,7 @@ public sealed class Pipeline(DiskQueue queue, Settings settings, MetaStore meta,
     private void Clean(LogEvent e, DateTime now)
     {
         // Saati bozuk istemci: gelecekteki veya saklama süresinden eski kayıt sessizce silinmesin, şimdiye çekilsin
-        if (e.Timestamp > now.AddHours(1) || e.Timestamp < now.AddDays(-_s.RetentionDays))
+        if (e.Timestamp > now.AddHours(1) || e.Timestamp < now.AddDays(-_meta.Retention.Longest))
         {
             e.Attributes.Add(new("original_timestamp", e.Timestamp.ToString("O")));
             e.Timestamp = now;
