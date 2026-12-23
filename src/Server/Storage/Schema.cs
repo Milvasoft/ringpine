@@ -339,6 +339,8 @@ public static class Schema
                 }
                 else if (!old.TrimStart().StartsWith("SELECT project,", StringComparison.Ordinal)) await ch.Run(h, $"ALTER TABLE {s.Database}.{table}_mv MODIFY QUERY\n{query}", ct);
             }
+
+            h.Complete();
         }));
 
         await Shared(ch, s, s.Database, ct);

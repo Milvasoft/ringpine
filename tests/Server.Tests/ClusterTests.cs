@@ -4,6 +4,14 @@ namespace LogServer.Tests;
 
 public class ClusterTests
 {
+    [Theory]
+    [InlineData("Code: 60. DB::Exception: no table", "Code: 60. DB::Exception: no table")]
+    [InlineData("\r\n__exception__\r\nabcdef\r\nCode: 394. DB::Exception: cancelled\r\n", "Code: 394. DB::Exception: cancelled\r\n")]
+    [InlineData("{\"data\":[\"Code: 1\"\r\n__exception__\r\nx\r\nCode: 241. DB::Exception: memory", "Code: 241. DB::Exception: memory")]
+    [InlineData("\n upstream timed out", "upstream timed out")]
+    [InlineData("", "")]
+    public void TheReasonOfADatabaseErrorIsFound(string body, string expected) => Assert.Equal(expected, ClickHouse.Reason(body));
+
     private static ClickHouse Db(string url) => new(new Settings { ClickHouseUrl = url });
 
     [Fact]

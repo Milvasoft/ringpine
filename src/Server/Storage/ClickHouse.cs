@@ -28,6 +28,9 @@ public sealed class DbHost(int shard, int replica, string url)
     public int State = 2;
     /// <summary>Tablosu ya da görünümü eksik: diskini kaybetmiş ve henüz onarılmamış. Buraya yazılan satır sayaçlara geçmezdi, bu yüzden yazılmaz.</summary>
     public volatile bool Bare;
+    /// <summary>Tabloların kaç kez tamamlandığı.</summary>
+    public int Repaired;
+    public void Complete() { Interlocked.Increment(ref Repaired); Bare = false; }
     public string Error = "";
     public long Tried;
 }
@@ -104,7 +107,8 @@ public sealed class ClickHouse
     /// Kümedeki her sunucuya bakar. Geri gelen kopya, eksik satırları alana kadar kullanılmaz.
     /// Kapalıyken geri gelen ya da tablosu, görünümü eksik olan varsa doğru döner: <see cref="Schema.Apply"/> çalışmalıdır.
     /// </summary>
-    public async Task<bool> Watch(CancellationToken ct)
+    /// <param name="swapping">Geri yükleme sürüyor mu? Tablolar yer değiştirirken eksik görünür; bu, onarılacak bir kopya demek değildir.</param>
+    public async Task<bool> Watch(Func<bool> swapping, CancellationToken ct)
     {
         if (!Cluster) return false;
         var need = Schema.Names(_s);
@@ -114,10 +118,12 @@ public sealed class ClickHouse
             {
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 limit.CancelAfter(TimeSpan.FromSeconds(8));
+                var seen = Volatile.Read(ref h.Repaired);
                 var r = (await Read(h, "SELECT (SELECT count() FROM system.tables WHERE database = {db:String} AND name IN ({need:Array(String)})) AS n, max(absolute_delay) AS late, max(is_readonly OR is_session_expired) AS ro, sumIf(inserts_in_queue, table = 'meta') AS meta FROM system.replicas WHERE database = {db:String}", new Dictionary<string, object> { ["db"] = Db, ["need"] = need }, 6, limit.Token))[0];
                 double N(string k) => double.Parse(r.GetProperty(k).ToString(), CultureInfo.InvariantCulture);
                 var was = h.State;
-                h.Bare = N("n") < need.Length;
+                // Bakış sürerken kurulum bittiyse sayı eskidir
+                if (seen == Volatile.Read(ref h.Repaired)) h.Bare = N("n") < need.Length && !swapping();
                 if (N("ro") > 0) Mark(h, 1, "Keeper is not reachable, the server accepts no writes");
                 else if (h.Bare) Mark(h, 1, "tables are missing");
                 else if (was < 2 && N("late") > 10) Mark(h, 1, $"catching up, {N("late"):0} s behind");
@@ -149,7 +155,16 @@ public sealed class ClickHouse
         if (r.IsSuccessStatusCode) return;
         var body = await r.Content.ReadAsStringAsync(ct);
         var code = r.Headers.TryGetValues("X-ClickHouse-Exception-Code", out var h) && int.TryParse(h.First(), out var c) ? c : 0;
+        body = Reason(body);
         throw new ClickHouseException(code, body.Length > 1000 ? body[..1000] : body);
+    }
+
+    /// <summary>Yanıt başladıktan sonra çıkan hata, boş satır ve "__exception__" işaretiyle, bazen yarım verinin ardından gelir. İleti "Code: " ile başlayan yerdedir.</summary>
+    public static string Reason(string body)
+    {
+        var mark = body.IndexOf("__exception__", StringComparison.Ordinal);
+        var at = body.IndexOf("Code: ", mark < 0 ? 0 : mark, StringComparison.Ordinal);
+        return at >= 0 && (mark >= 0 || body[..at].Trim().Length == 0) ? body[at..] : body.TrimStart();
     }
 
     /// <summary>Tek sunucuda çalıştırır. <paramref name="slow"/> ise süre sınırı yoktur.</summary>

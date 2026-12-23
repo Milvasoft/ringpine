@@ -94,7 +94,7 @@ public sealed class Bootstrap(ClickHouse ch, MetaStore meta, Settings settings, 
                 if (!_ready.Task.IsCompleted) { await Schema.Apply(_ch, _s, stop); _log.LogInformation("Database schema is ready"); }
                 // Boş diskle geri gelen bir kopyanın tabloları yeniden kurulur, verisini diğer kopyadan alır
                 // Onarım yarıda kalırsa bitene kadar yinelenir; geri yükleme sürerken tablolara dokunulmaz
-                repair |= await _ch.Watch(stop);
+                repair |= await _ch.Watch(() => Paused, stop);
                 if (repair && !Paused) { await Schema.Apply(_ch, _s, stop); repair = false; }
                 await _meta.Refresh(stop);
                 DatabaseUp = true;

@@ -324,8 +324,22 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
                 await _ch.Run(h, "RENAME TABLE " + string.Join(", ", now.Where(x => !x.View).Select(x => $"{db}.{x.Name} TO {old}.{x.Name}").Concat((await Tables(h, next, ct)).Select(x => $"{next}.{x.Name} TO {db}.{x.Name}"))), ct);
             }
 
-            await Schema.Apply(_ch, _s, ct); // eski sürümün yedeği de güncel tablolara gelir
-            await _meta.Refresh(ct);
+            // Buradan dönüş yok: veri yerine geçti. Görünümler kurulmazsa sayaçlar boş kalırdı, bu yüzden geçici bir hata işi yarıda bırakmaz
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    await Schema.Apply(_ch, _s, ct); // eski sürümün yedeği de güncel tablolara gelir
+                    await _meta.Refresh(ct);
+                    break;
+                }
+                catch (Exception e) when (attempt < 10 && !ct.IsCancellationRequested && e is ClickHouseException or HttpRequestException or IOException or TaskCanceledException)
+                {
+                    _log.LogWarning("The restored tables are not ready yet, will retry: {Error}", Clean(e.Message));
+                    await Task.Delay(1000 * attempt, ct);
+                }
+            }
+
             if (fresh) await _ch.OnHosts($"DROP DATABASE IF EXISTS {old} SYNC", ct);
             await Clear();
             _log.LogInformation("Restored {Name}", name);
@@ -373,7 +387,7 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
         if (Store is null) { Console.Error.WriteLine($"No backup place is set. Use {Settings.Prefix}BACKUP_S3_URL or {Settings.Prefix}BACKUP_DIR."); return 2; }
         try
         {
-            if (args is not ["--backups"]) await _ch.Watch(default);
+            if (args is not ["--backups"]) await _ch.Watch(() => false, default);
             if (args is ["--backup"]) { await Schema.Apply(_ch, _s, default); await _meta.Refresh(default); var b = await Create(await Plan(default), "command line", default); Console.WriteLine(b.Name); return 0; }
             var all = await Store.List(default);
             if (args is ["--backups"]) { foreach (var b in all) Console.WriteLine($"{b.Name}  {b.Created:yyyy-MM-dd HH:mm} UTC  {b.Bytes / 1048576:0.0} MB  {(b.Base.Length > 0 ? "changes since " + b.Base : "full")}"); return 0; }
