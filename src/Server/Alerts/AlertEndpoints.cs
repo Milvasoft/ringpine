@@ -1,0 +1,110 @@
+using LogServer.Access;
+using LogServer.Query;
+using LogServer.Storage;
+using MimeKit;
+
+namespace LogServer.Alerts;
+
+/// <summary>Zil, uyarı kuralları ve bildirim kanalları.</summary>
+public static class AlertEndpoints
+{
+    public sealed record RuleRequest(string? Name, string? Kind, bool Enabled, string? Query, string? Service, string? Env, long Threshold, int Minutes, string[]? Channels);
+    public sealed record ChannelRequest(string? Kind, string? Name, bool Enabled, string? Target, string? Secret, string? Host, int Port, string? UserName, string? From, string? Security);
+
+    private static string[] Kinds(Actor a) => [.. new[] { "alert", "system" }.Where(k => (k != "system" || a.Can(Perm.System)) && a.User?.Hide?.Contains(k) != true)];
+
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/api/notices", async (HttpContext c, Notices n, DateTime? before, int? limit, CancellationToken ct) => Results.Json(await n.List(Kinds(c.Actor()), before?.ToUniversalTime(), limit ?? 50, ct))).Need(Perm.Logs);
+        app.MapGet("/api/notices/unread", async (HttpContext c, Notices n, MetaStore m, CancellationToken ct) => Results.Json(new { count = await n.Unread(Kinds(c.Actor()), await ReadAt(m, c.Me(), ct), ct), since = await ReadAt(m, c.Me(), ct) })).Need(Perm.Logs);
+        app.MapPost("/api/notices/read", async (HttpContext c, MetaStore m, CancellationToken ct) => { await m.Put("read", c.Me().Id, $"\"{DateTime.UtcNow:O}\"", ct); return Results.NoContent(); }).Need(Perm.Logs);
+
+        app.MapGet("/api/rules", async (MetaStore m, Notices n, CancellationToken ct) => { var s = await n.States(ct); return Results.Json(m.Rules.Select(r => new { r.Id, r.Name, r.Kind, r.Enabled, r.Query, r.Service, r.Env, r.Threshold, r.Minutes, r.Channels, status = s.GetValueOrDefault(r.Id).Status, last = s.TryGetValue(r.Id, out var x) ? x.Ts : (DateTime?)null })); }).Need(Perm.Logs);
+        var rules = app.MapGroup("/api/rules").Need(Perm.Alerts);
+        rules.MapPost("", async (HttpContext c, MetaStore m, Activity log, RuleRequest r, CancellationToken ct) => { var x = Build(m, Guid.NewGuid().ToString("N")[..12], r); await m.Save("rule", x.Id, x, ct); await log.Add(c, "rule.create", x.Name, x.Kind); return Results.Json(new { x.Id }, statusCode: 201); });
+        rules.MapPut("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, RuleRequest r, CancellationToken ct) => { var old = m.Rules.FirstOrDefault(x => x.Id == id) ?? throw new KeyNotFoundException(); var x = Build(m, id, r); await m.Save("rule", id, x, ct); await log.Add(c, "rule.update", x.Name, x.Enabled == old.Enabled ? "" : x.Enabled ? "enabled" : "disabled"); return Results.NoContent(); });
+        rules.MapDelete("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { var x = m.Rules.FirstOrDefault(r => r.Id == id) ?? throw new KeyNotFoundException(); await m.Delete("rule", id, ct); await log.Add(c, "rule.delete", x.Name); return Results.NoContent(); });
+        // Eşik seçerken yol gösterir: şu anki sayı ve son bir gündeki en yüksek/en düşük pencere
+        rules.MapPost("/preview", async (MetaStore m, LogQueries q, RuleRequest r, CancellationToken ct) =>
+        {
+            var x = Build(m, "", r with { Name = "-" });
+            var now = DateTime.UtcNow;
+            var (n, _) = await q.Count(x.Query, now.AddMinutes(-x.Minutes), now, ct);
+            var (min, max) = await q.Extremes(x.Query, x.Minutes, ct);
+            return Results.Json(new { now = n, min, max });
+        });
+
+        app.MapGet("/api/channels", async (HttpContext c, MetaStore m, CancellationToken ct) =>
+        {
+            if (!c.Actor().Can(Perm.Settings)) return Results.Json(m.Channels.Select(x => new { x.Id, x.Name, x.Kind, x.Enabled }));
+            var last = (await m.List("chstat", ct)).ToDictionary(x => x.Key, x => x.Value);
+            var prot = c.RequestServices.GetRequiredService<Protector>();
+            // Webhook adresleri sırdır, yalnızca sunucu adı gösterilir
+            return Results.Json(m.Channels.Select(x => new { x.Id, x.Name, x.Kind, x.Enabled, target = x.Kind is "email" or "telegram" ? x.Target : "", hint = x.Kind is "email" or "telegram" ? "" : Uri.TryCreate(prot.Reveal(x.Target), UriKind.Absolute, out var u) ? u.Host : "", hasSecret = x.Secret.Length > 0, x.Host, x.Port, x.UserName, x.From, x.Security, last = last.TryGetValue(x.Id, out var l) ? l : (object?)null, rules = m.Rules.Count(r => r.Channels.Contains(x.Id)) }));
+        }).Need(Perm.Alerts);
+        var ch = app.MapGroup("/api/channels").Need(Perm.Settings);
+        ch.MapPost("", async (HttpContext c, MetaStore m, Protector p, Activity log, ChannelRequest r, CancellationToken ct) => { var x = Build(p, null, r); await m.Save("channel", x.Id, x, ct); await log.Add(c, "channel.create", x.Name, x.Kind); return Results.Json(new { x.Id }, statusCode: 201); });
+        ch.MapPut("/{id}", async (HttpContext c, MetaStore m, Protector p, Activity log, string id, ChannelRequest r, CancellationToken ct) => { var x = Build(p, m.Channels.FirstOrDefault(v => v.Id == id) ?? throw new KeyNotFoundException(), r); await m.Save("channel", id, x, ct); await log.Add(c, "channel.update", x.Name, x.Enabled ? "" : "disabled"); return Results.NoContent(); });
+        ch.MapDelete("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) =>
+        {
+            var x = m.Channels.FirstOrDefault(v => v.Id == id) ?? throw new KeyNotFoundException();
+            foreach (var r in m.Rules.Where(r => r.Channels.Contains(id)).ToList()) await m.Put("rule", r.Id, System.Text.Json.JsonSerializer.Serialize(r with { Channels = [.. r.Channels.Where(v => v != id)] }), ct);
+            await m.Delete("channel", id, ct);
+            await log.Add(c, "channel.delete", x.Name);
+            return Results.NoContent();
+        });
+        ch.MapPost("/test", async (HttpContext c, MetaStore m, Protector p, Sender s, Activity log, string? id, ChannelRequest r) =>
+        {
+            var x = Build(p, m.Channels.FirstOrDefault(v => v.Id == id), r);
+            await log.Add(c, "channel.test", x.Name, x.Kind);
+            return Results.Json(new { error = await s.Try(x, Sender.Render(new("test", DateTime.UtcNow, "", "system", "event", new(x.Name, "test")), m.General)) });
+        });
+    }
+
+    private static async Task<DateTime> ReadAt(MetaStore m, User u, CancellationToken ct) => await m.Get("read", u.Id, ct) is { } v && v.TryGetDateTime(out var t) ? t.ToUniversalTime() : u.Created;
+
+    private static Rule Build(MetaStore m, string id, RuleRequest r)
+    {
+        if (r.Kind is not ("new_error" or "above" or "below" or "system")) throw new ArgumentException("kind must be new_error, above, below or system");
+        if (r.Kind == "system" && m.Rules.Any(x => x.Id != id && x.Kind == "system")) throw new ArgumentException("rule_system_one");
+        var count = r.Kind is "above" or "below";
+        var query = count ? AccessEndpoints.Text(r.Query, 2000) : "";
+        QueryLang.Compile(query, []); // yazım hatası varsa konumuyla döner
+        if (count && r.Minutes is < 1 or > 1440) throw new ArgumentException("rule_minutes");
+        if (r.Kind == "above" && r.Threshold < 0 || r.Kind == "below" && r.Threshold < 1) throw new ArgumentException("rule_threshold");
+        return new(id, AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 100), "name_required"), r.Kind, r.Enabled, query, r.Kind == "new_error" ? AccessEndpoints.Text(r.Service, 200) : "", r.Kind == "new_error" ? AccessEndpoints.Text(r.Env, 200) : "", count ? r.Threshold : 0, count ? r.Minutes : 5, [.. (r.Channels ?? []).Where(c => m.Channels.Any(x => x.Id == c)).Distinct()]);
+    }
+
+    private static Channel Build(Protector p, Channel? old, ChannelRequest r)
+    {
+        var kind = old?.Kind ?? r.Kind;
+        if (kind is not ("email" or "slack" or "teams" or "gchat" or "telegram" or "webhook")) throw new ArgumentException("unknown channel kind");
+        var name = AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 60), "name_required");
+        var id = old?.Id ?? Guid.NewGuid().ToString("N")[..12];
+        var given = r.Secret?.Trim() ?? "";
+        if (given.Length > 1000) throw new ArgumentException("text_invalid");
+        if (kind == "email")
+        {
+            var to = (r.Target ?? "").Split([',', ';', '\n', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (to.Length is 0 or > 50 || to.Append(r.From?.Trim() ?? "").Any(a => !MailboxAddress.TryParse(a, out var x) || !x.Address.Contains('@'))) throw new ArgumentException("email_invalid");
+            var host = AccessEndpoints.Text(r.Host, 200);
+            if (Uri.CheckHostName(host) == UriHostNameType.Unknown || r.Port is < 1 or > 65535) throw new ArgumentException("smtp_invalid");
+            var user = AccessEndpoints.Text(r.UserName, 200);
+            var security = r.Security is "ssl" or "none" ? r.Security : "starttls";
+            if (security == "none" && user.Length > 0) throw new ArgumentException("smtp_plain"); // parola şifresiz bağlantıdan gitmez
+            // Sunucu değişirse kayıtlı parola yeni sunucuya gönderilmez
+            var secret = user.Length == 0 ? "" : given.Length > 0 ? p.Protect(given) : old is null || old.Host == host ? old?.Secret ?? "" : throw new ArgumentException("secret_again");
+            return new(id, kind, name, r.Enabled, string.Join(", ", to), secret, host, r.Port, user, r.From!.Trim(), security);
+        }
+
+        if (kind == "telegram")
+        {
+            var token = given.Length > 0 ? given : p.Reveal(old?.Secret);
+            if (!System.Text.RegularExpressions.Regex.IsMatch(token, "^[0-9]+:[A-Za-z0-9_-]{20,}$")) throw new ArgumentException("telegram_token");
+            return new(id, kind, name, r.Enabled, AccessEndpoints.Required(AccessEndpoints.Text(r.Target, 100), "telegram_chat"), given.Length > 0 ? p.Protect(given) : old!.Secret);
+        }
+
+        var url = string.IsNullOrWhiteSpace(r.Target) && old is not null ? old.Target : p.Protect(Outbound.Url(r.Target, "channel", kind == "webhook" ? ["https", "http"] : ["https"]));
+        return new(id, kind, name, r.Enabled, url, kind != "webhook" ? "" : given.Length > 0 ? p.Protect(given) : old?.Secret ?? "");
+    }
+}

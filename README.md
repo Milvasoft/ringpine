@@ -12,11 +12,13 @@ It is open source and runs on your own server. No AI is needed to produce this p
 - **Does not lose lines.** A request is confirmed after its lines are on disk. If the database is down, lines wait in a disk queue. If the queue is full, senders get 503 and try again.
 - **Masks** e-mail addresses, card numbers, tokens and passwords before they are stored, and again before anything goes to an AI.
 - **Works with your agent.** A built-in MCP server with eight tools.
+- **Tells you.** A new error, too many lines, silence or trouble in the log server itself reaches the bell, e-mail, Slack, Teams, Google Chat, Telegram or a webhook.
+- **Fits a team.** Users, roles, single sign-on (OpenID Connect, LDAP), two-step sign-in and a record of who changed what.
 - **Collects** from .NET (Serilog, ILogger, NLog), Node, browser, Python, Java, Go, PHP, Ruby, Rust, OpenTelemetry and plain HTTP. Seq-compatible (CLEF) clients only need a new address.
 
 ![The log page: search, filters by level and service, a chart of errors and warnings, and the lines](docs/images/logs.png)
 
-Status: 0.1, not yet used in production. There is one shared password; separate users, roles and alerts are not built yet.
+Status: 0.2, not yet used in production.
 
 ## Start
 
@@ -26,7 +28,7 @@ You need Docker and about 2 GB of free memory.
 docker compose up -d
 ```
 
-Open http://localhost:8080 and choose a password. Whoever opens the page first sets it, so on a reachable server set `ADMIN_PASSWORD` before you start, and put HTTPS in front. Then create a key under **Connect**; the page has ready-to-paste code for every language.
+Open http://localhost:8080 and create the first account. Whoever opens the page first creates it, so on a reachable server set `ADMIN_PASSWORD` before you start, and put HTTPS in front. Then create a key under **Connect**; the page has ready-to-paste code for every language.
 
 Try it without an application:
 
@@ -69,6 +71,26 @@ claude mcp add --transport http ringpine http://localhost:8080/mcp --header "Aut
 
 Ask "what broke since the last deploy?". Grouping and comparison are ordinary code; no AI runs on your server. The optional **Explain with AI** button sends the masked packet to Anthropic with your own key, only when you press it.
 
+## Users and single sign-on
+
+Add people under **Settings → Users**. A new user gets a temporary password and chooses their own at the first sign-in. Three roles are built in: *Admin* does everything, *Member* reads logs, records fixes and writes alert rules, *Viewer* only reads. Make your own under **Settings → Roles**. Nobody can give a permission they do not have.
+
+**Settings → Single sign-on** connects Google, Microsoft Entra ID, Keycloak, any other OpenID Connect provider, or LDAP / Active Directory:
+
+1. Set the address people use under **Settings → General**.
+2. Add the provider. Register the redirect address shown there (`https://logs.example.com/api/auth/sso/callback`) with it, and paste the client ID and secret.
+3. Press **Test**, then choose who gets in: e-mail domains, a role for new accounts, and roles by group.
+
+With a group list, roles are set again at every sign-in, so removing someone from the group is enough. Once single sign-on works you can switch password sign-in off. If that locks you out, start the server with `ADMIN_PASSWORD`: the first account can always sign in with it.
+
+## Alerts
+
+![The alerts page: rules on the left, two of them recently fired, and the history on the right](docs/images/alerts.png)
+
+Two rules are on from the start: a new error, and trouble in the log server. Add your own under **Alerts**: more lines than usual, or none at all, for any search. While you write a rule the page shows how often it would have been true in the last day.
+
+Channels are under **Settings → Notification channels**. A webhook with a signing key carries `X-Ringpine-Timestamp` and `X-Ringpine-Signature: sha256=…`, the HMAC-SHA256 of `timestamp.body`.
+
 ## Settings
 
 Set these in the shell or in a `.env` file next to `docker-compose.yml`.
@@ -76,7 +98,9 @@ Set these in the shell or in a `.env` file next to `docker-compose.yml`.
 | Compose variable | Default | |
 |---|---|---|
 | `PORT`, `GRPC_PORT` | 8080, 4317 | Published ports |
-| `ADMIN_PASSWORD` | asked on first visit | Password of the interface |
+| `ADMIN_PASSWORD` | asked on first visit | Fixed password of the first account (user name `admin` unless you chose another) |
+| `SECRET_KEY` | none | Encrypts stored secrets (sign-on, SMTP, tokens, AI key). Any long random text; if you lose it, enter those secrets again |
+| `TRUST_PROXY` | off | Set to `on` when the server is reached only through a reverse proxy: visitor address and HTTPS are then read from `X-Forwarded-*` |
 | `DB_PASSWORD` | `logs` | Database password; the database has no published port |
 | `INGEST_KEY` | none | A fixed ingest key, for automated setups |
 | `RETENTION_DAYS` | 30 | Days that logs are kept |
@@ -90,6 +114,7 @@ The server reads more settings as `RINGPINE_*` variables; the list is in [Settin
 | `RINGPINE_QUEUE_MAX_MB` | 10240 | Size of the disk queue |
 | `RINGPINE_SHIPPERS` | 2 | Parallel writers to the database |
 | `RINGPINE_MASK_PERSONAL` | on | Masking of e-mail addresses, phone, card, IBAN and Turkish ID numbers. Passwords and tokens are always masked |
+| `RINGPINE_ALERT_SECONDS` | 30 | How often alert rules are checked |
 | `RINGPINE_PATTERN_RETENTION_DAYS` | 400 | How long "first seen" is remembered |
 
 **High volume:** keep the queue on a local SSD, add `ingest` servers behind a load balancer, give each its own disk, and give the database most of the memory. Measured speeds are in [docs/olcumler.md](docs/olcumler.md). A database cluster has not been tested.
@@ -101,6 +126,7 @@ The server reads more settings as `RINGPINE_*` variables; the list is in [Settin
 ```bash
 cd ui && npm ci && npx vite build && cd ..      # interface, served by the server
 dotnet test tests/Server.Tests -c Release       # unit tests
+node tests/access/run.mjs                       # users, roles, sign-on, alerts against real Keycloak, OpenLDAP and mail
 tools/try-install.sh                            # clean install, all SDKs, restart, uninstall
 bench/LoadTest/chaos.sh sunucu                  # kill the server under load and count lines
 ```

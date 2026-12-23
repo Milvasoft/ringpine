@@ -4,6 +4,7 @@ import { copy, go, type ApiError, type Level } from './lib'
 
 const P: Record<string, string> = {
   logs: 'M4 6h16M4 12h16M4 18h10', patterns: 'M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z', incident: 'M12 4 3 19h18zM12 10v4M12 16.8v.2', services: 'M4 5h16v5H4zM4 14h16v5H4zM7.5 7.5h.01M7.5 16.5h.01', deploys: 'M12 15V4M7.5 8.500 12 4l4.500 4.500M5 15v4h14v-4', fixes: 'M5 12.500l4.500 4.500L19 7.500', connect: 'M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5', system: 'M4 12h4l2-6 4 12 2-6h4',
+  alerts: 'M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 20.500h4', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 20.500h4', settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM5 20c.6-3.600 3.400-5.500 7-5.500s6.400 1.900 7 5.500', users: 'M9 5a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7zM3 19c.4-3 2.700-4.500 6-4.500s5.600 1.500 6 4.500M15.500 5.300a3.500 3.500 0 0 1 0 6.400M17.500 14.800c2 .5 3.200 1.900 3.500 4.200', shield: 'M12 4l7 2.500v5c0 4.300-2.900 7.300-7 8.500-4.100-1.200-7-4.200-7-8.500v-5z', key: 'M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11 12.500 19.500 4M16 7.500l2.500 2.500', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M18.400 5.600 17 7M7 17l-1.400 1.400', moon: 'M19 14.500A7.500 7.500 0 0 1 9.500 5 7.500 7.500 0 1 0 19 14.500z',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.200 16.200 20 20', close: 'M6 6l12 12M18 6 6 18', down: 'M7 10l5 5 5-5', right: 'M10 7l5 5-5 5', check: 'M5 12.500l4.500 4.500L19 7.500', copy: 'M9 9h10v10H9zM5 15V5h10', live: 'M8 6l10 6-10 6z', stop: 'M7 7h10v10H7z', refresh: 'M19 12a7 7 0 1 1-2.100-5M19 4v4h-4', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', info: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 11v5M12 8v.2', menu: 'M4 7h16M4 12h16M4 17h16', filter: 'M4 6h16l-6 7v5l-4 1.500V13z', out: 'M10 5H5v14h5M14 8l4 4-4 4M18 12H9', table: 'M4 5h16v14H4zM4 10h16M10 5v14', chart: 'M5 19V9M12 19V5M19 19v-7', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', half: 'M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16', lang: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16', spark: 'M12 4l1.800 5.200L19 11l-5.200 1.800L12 18l-1.800-5.200L5 11l5.200-1.800z',
 }
 export const Icon = ({ n, s = 16 }: { n: string; s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>
@@ -94,10 +95,16 @@ export function Drawer({ title, onClose, dirty = false, actions, footer, childre
   const leave = () => setOut(true)
   const tryClose = () => (dirty ? setAsk(true) : leave())
   const ref = useModal(tryClose)
+  // Tek satırlık alanda Enter, alttaki ana düğmeye basar
+  const enter = (e: React.KeyboardEvent) => {
+    const el = e.target as HTMLElement
+    if (e.key !== 'Enter' || e.defaultPrevented || e.nativeEvent.isComposing || el.tagName !== 'INPUT' || el.closest('.pop')) return
+    e.preventDefault(); ref.current?.querySelector<HTMLButtonElement>(':scope > footer .btn.primary, :scope > footer .btn.danger')?.click()
+  }
   return (
     <>
       <div className={'veil' + (out ? ' out' : '')} onClick={tryClose} />
-      <div className={'drawer' + (out ? ' out' : '')} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} ref={ref} onAnimationEnd={(e) => { if (out && e.target === e.currentTarget) onClose() }}>
+      <div className={'drawer' + (out ? ' out' : '')} onKeyDown={enter} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} ref={ref} onAnimationEnd={(e) => { if (out && e.target === e.currentTarget) onClose() }}>
         <header><h2 id={id} className="grow">{title}</h2>{actions}<button className="btn ghost icon" aria-label={t('close')} onClick={tryClose}><Icon n="close" /></button></header>
         <div className="body">{children}</div>
         {footer && <footer>{footer(leave)}</footer>}
@@ -134,5 +141,13 @@ export function Code({ text, tour }: { text: string; tour?: string }) {
 export function Tabs({ value, items, onChange }: { value: string; items: { id: string; label: string; note?: string; tour?: string }[]; onChange: (id: string) => void }) {
   return <div className="tabs" role="tablist">{items.map((i) => <button key={i.id} role="tab" aria-selected={i.id === value} data-tour={i.tour} onClick={() => onChange(i.id)}>{i.label}{i.note && <small>{i.note}</small>}</button>)}</div>
 }
+/** Evet/hayır ayarı: satırın tamamı tıklanır. */
+export const Switch = ({ label, tip, on, onChange, tour, disabled }: { label: string; tip?: string; on: boolean; onChange: (v: boolean) => void; tour?: string; disabled?: boolean }) => <div className="switchrow">{tip && <InfoTip text={tip} />}<button type="button" role="switch" className="switch wide" aria-checked={on} data-tour={tour} disabled={disabled} onClick={() => onChange(!on)}><span className="grow">{label}</span><i /></button></div>
+/** Çoklu seçim listesi. */
+export function Checks({ label, tip, tour, value, items, onChange }: { label: string; tip?: string; tour?: string; value: string[]; items: { id: string; label: string; note?: string; disabled?: boolean }[]; onChange: (v: string[]) => void }) {
+  return <div className="field" role="group" aria-label={label} data-tour={tour}><div className="label">{tip && <InfoTip text={tip} />}{label}</div><div className="checks">{items.map((i) => { const on = value.includes(i.id); return <button type="button" key={i.id} role="checkbox" aria-checked={on} disabled={i.disabled} onClick={() => onChange(on ? value.filter((x) => x !== i.id) : [...value, i.id])}><span className="tick">{on && <Icon n="check" s={12} />}</span><span className="grow">{i.label}{i.note && <small>{i.note}</small>}</span></button> })}</div></div>
+}
+/** Az seçenekli, tek tıkla değişen seçim. */
+export const Segments = ({ label, tour, value, items, onChange }: { label: string; tour?: string; value: string; items: { id: string; label: string; icon?: string }[]; onChange: (id: string) => void }) => <div className="segments" role="group" aria-label={label} data-tour={tour}>{items.map((i) => <button type="button" key={i.id} aria-pressed={i.id === value} aria-label={i.icon && i.label} title={i.icon && i.label} onClick={() => onChange(i.id)}>{i.icon ? <Icon n={i.icon} /> : i.label}</button>)}</div>
 export const levelOptions = () => (['trace', 'debug', 'info', 'warn', 'error'] as const).map((l) => ({ value: l, label: t('andUp').replace('{l}', l) }))
 export const key = (k: string) => k as Key

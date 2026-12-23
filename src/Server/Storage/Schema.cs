@@ -119,6 +119,19 @@ public static class Schema
               kind LowCardinality(String), key String, value String, deleted UInt8 DEFAULT 0, updated DateTime64(6, 'UTC') DEFAULT now64(6)
             ) ENGINE = ReplacingMergeTree(updated) ORDER BY (kind, key)
             """;
+        // Kim, ne zaman, neyi değiştirdi
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.activity (
+              ts DateTime64(3, 'UTC') DEFAULT now64(3), actor String, actor_name String, action LowCardinality(String), target String, detail String, ip String, ok UInt8
+            ) ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY ts
+            TTL toDateTime(ts) + INTERVAL {Math.Max(s.RetentionDays, 365)} DAY DELETE
+            """;
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.notices (
+              id String, ts DateTime64(3, 'UTC') DEFAULT now64(3), rule String, kind LowCardinality(String), status LowCardinality(String), data String
+            ) ENGINE = ReplacingMergeTree ORDER BY (ts, id)
+            TTL toDateTime(ts) + INTERVAL 90 DAY DELETE
+            """;
     }
 
     public static async Task Apply(ClickHouse ch, Settings s, CancellationToken ct)

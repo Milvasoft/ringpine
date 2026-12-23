@@ -1,0 +1,132 @@
+using System.Text.Json;
+using LogServer.Ingest;
+using LogServer.Query;
+using LogServer.Storage;
+using static LogServer.Query.LogQueries;
+
+namespace LogServer.Alerts;
+
+/// <summary>
+/// Kuralları düzenli çalıştırır. Sunucu birden fazlaysa log kurallarına yalnızca kirayı alan bakar;
+/// kendi kuyruğuna ve veritabanı bağlantısına ise her sunucu bakar.
+/// </summary>
+public sealed class AlertWorker(MetaStore meta, LogQueries logs, Notices notices, Sender sender, Bootstrap boot, IngestStats stats, DiskQueue queue, Settings settings, ILogger<AlertWorker> log) : BackgroundService
+{
+    private readonly MetaStore _meta = meta;
+    private readonly LogQueries _logs = logs;
+    private readonly Notices _notices = notices;
+    private readonly Sender _sender = sender;
+    private readonly Bootstrap _boot = boot;
+    private readonly IngestStats _stats = stats;
+    private readonly DiskQueue _queue = queue;
+    private readonly Settings _s = settings;
+    private readonly ILogger<AlertWorker> _log = log;
+    private readonly string _me = Guid.NewGuid().ToString("N");
+    private readonly HashSet<string> _trouble = [];
+    private DateTime? _downSince;
+    private long _rejected;
+
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        try
+        {
+            while (!_meta.Ready) await Task.Delay(1000, stop);
+            // Yeniden başlatmada kuyruk ve bağlantı oturmadan karar verilmez
+            await Task.Delay(TimeSpan.FromSeconds(Math.Min(20, _s.AlertSeconds)), stop);
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await Server();
+                    if (_boot.DatabaseUp)
+                    {
+                        await _notices.Flush();
+                        if (_s.Queries && await Lease(stop)) await Rules(stop);
+                    }
+                }
+                catch (Exception e) when (!stop.IsCancellationRequested && e is ClickHouseException or HttpRequestException or TaskCanceledException or JsonException) { _log.LogWarning("Alert check failed, will retry: {Error}", e.Message.Split('\n')[0]); }
+                await Task.Delay(TimeSpan.FromSeconds(_s.AlertSeconds), stop);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>Kira: süresi dolmuşsa yazılır, kısa süre sonra kimin yazısının kaldığına bakılır.</summary>
+    private async Task<bool> Lease(CancellationToken ct)
+    {
+        static (string Owner, DateTime Until) Read(JsonElement? v) => v is { } x ? (Str(x, "owner"), Time(x, "until")) : ("", default);
+        var (owner, until) = Read(await _meta.Get("lease", "alerts", ct));
+        if (owner != _me && until > DateTime.UtcNow) return false;
+        await _meta.Put("lease", "alerts", JsonSerializer.Serialize(new { owner = _me, until = DateTime.UtcNow.AddSeconds(_s.AlertSeconds * 3 + 10).ToString("O") }), ct);
+        if (owner == _me) return true;
+        await Task.Delay(1500, ct);
+        return Read(await _meta.Get("lease", "alerts", ct)).Owner == _me;
+    }
+
+    private async Task Rules(CancellationToken ct)
+    {
+        var states = await _notices.States(ct);
+        foreach (var r in _meta.Rules.Where(r => r.Enabled && r.Kind != "system"))
+        {
+            try
+            {
+                if (r.Kind == "new_error") await NewErrors(r, ct);
+                else await Threshold(r, states.GetValueOrDefault(r.Id).Status == "firing", ct);
+            }
+            // Bozuk ya da ağır tek kural diğerlerini durdurmaz
+            catch (Exception e) when (e is QuerySyntaxException || e is ClickHouseException { TimedOut: true } or ClickHouseException { OutOfMemory: true }) { _log.LogWarning("Rule {Rule} could not be checked: {Error}", r.Name, e.Message.Split('\n')[0]); }
+        }
+    }
+
+    private async Task NewErrors(Rule r, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        // Geç gelen loglar için pencere kontrol aralığından uzundur; tekrarı _told eler
+        var from = now.AddMinutes(-15);
+        var rows = (await _logs.Patterns(from, now, from.AddMinutes(-15), from, r.Service, r.Env, "error", 200, "first", ct)).Where(p => Num(p, "is_new") > 0).ToList();
+        if (rows.Count == 0) return;
+        var told = await _notices.Told(r.Id, now.AddHours(-2), ct);
+        foreach (var g in rows.Where(p => !told.Contains($"{Str(p, "env")}|{Str(p, "service")}|{Str(p, "pattern_id")}")).GroupBy(p => (Service: Str(p, "service"), Env: Str(p, "env"))))
+            await Tell(r, "event", new(r.Name, r.Kind, g.Key.Service, g.Key.Env, Minutes: 15, From: from, To: now,
+                Patterns: [.. g.Select(p => new NoticePattern(Str(p, "pattern_id"), Str(p, "template"), (long)Num(p, "count"), Str(p, "first_version"), Str(p, "exception_type")))]));
+    }
+
+    private async Task Threshold(Rule r, bool firing, CancellationToken ct)
+    {
+        var to = DateTime.UtcNow;
+        var from = to.AddMinutes(-r.Minutes);
+        var (n, sample) = await _logs.Count(r.Query, from, to, ct);
+        var bad = r.Kind == "above" ? n > r.Threshold : n < r.Threshold;
+        if (bad == firing) return;
+        await Tell(r, bad ? "firing" : "resolved", new(r.Name, r.Kind, Query: r.Query, Count: n, Threshold: r.Threshold, Minutes: r.Minutes, Sample: sample.Length > 300 ? sample[..300] + "…" : sample, From: from, To: to));
+    }
+
+    private async Task Server()
+    {
+        if (_meta.Rules.FirstOrDefault(r => r.Kind == "system" && r.Enabled) is not { } rule) { _trouble.Clear(); return; }
+        var now = DateTime.UtcNow;
+        _downSince = _boot.DatabaseUp ? null : _downSince ?? now;
+        await Switch("database", _downSince is { } d && now - d > TimeSpan.FromMinutes(1), _stats.LastShipError.Split('\n')[0]);
+        if (!_s.Ingests) return;
+        var share = _queue.Bytes / (double)_s.QueueMaxBytes;
+        await Switch("queue", _queue.Full(0) is not null || share > (_trouble.Contains("queue") ? 0.6 : 0.8), $"{share:P0}");
+        var rejected = Interlocked.Read(ref _stats.RejectedByDb);
+        if (rejected > _rejected) await Tell(rule, "event", new(rule.Name, "system", Problem: "rejected", Host: Environment.MachineName, Count: rejected - _rejected, Detail: _stats.LastShipError.Split('\n')[0]));
+        _rejected = rejected;
+
+        async Task Switch(string problem, bool bad, string detail)
+        {
+            if (bad == _trouble.Contains(problem)) return;
+            if (bad) _trouble.Add(problem); else _trouble.Remove(problem);
+            await Tell(rule, bad ? "firing" : "resolved", new(rule.Name, "system", Problem: problem, Host: Environment.MachineName, Detail: detail.Length > 300 ? detail[..300] : detail));
+        }
+    }
+
+    private async Task Tell(Rule r, string status, NoticeData data)
+    {
+        var n = new Notice(Guid.NewGuid().ToString("N"), DateTime.UtcNow, r.Id, r.Kind == "system" ? "system" : "alert", status, data with { Channels = [.. _meta.Channels.Where(c => c.Enabled && r.Channels.Contains(c.Id)).Select(c => c.Name)] });
+        await _notices.Add(n);
+        _sender.Send(n, r.Channels);
+        _log.LogInformation("Alert {Rule}: {Status}", r.Name, status);
+    }
+}

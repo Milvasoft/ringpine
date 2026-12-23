@@ -31,6 +31,12 @@ public sealed class Settings
     public bool OpenIngest;
     public string AiKey = "";
     public string AiModel = "";
+    /// <summary>Veritabanındaki sırları şifreler; kaybolursa sırlar yeniden girilir.</summary>
+    public string SecretKey = "";
+    /// <summary>Sunucu yalnızca bir ters vekilin arkasından erişiliyorsa açılır: istemci adresi ve https bilgisi X-Forwarded-* başlıklarından okunur.</summary>
+    public bool TrustProxy;
+    /// <summary>Uyarı kuralları bu aralıkla denetlenir.</summary>
+    public int AlertSeconds = 30;
 
     public bool Ingests => Role is "all" or "ingest";
     public bool Queries => Role is "all" or "query";
@@ -64,6 +70,9 @@ public sealed class Settings
         x.OpenIngest = B("OPEN_INGEST", false);
         x.AiKey = S("AI_KEY", "");
         x.AiModel = S("AI_MODEL", "");
+        x.SecretKey = S("SECRET_KEY", "");
+        x.TrustProxy = B("TRUST_PROXY", false);
+        x.AlertSeconds = (int)Math.Clamp(L("ALERT_SECONDS", x.AlertSeconds), 2, 3600);
         if (!System.Text.RegularExpressions.Regex.IsMatch(x.Database, "^[A-Za-z_][A-Za-z0-9_]*$")) throw new InvalidOperationException("invalid database name");
         if (x.Role is not ("all" or "ingest" or "query")) throw new InvalidOperationException($"{Prefix}ROLE must be all, ingest or query");
         if (x.RetentionDays is < 1 or > 3650) throw new InvalidOperationException($"{Prefix}RETENTION_DAYS must be between 1 and 3650");

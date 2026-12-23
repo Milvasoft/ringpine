@@ -3,6 +3,7 @@ import { ago, bytes, num, t, when, type Key } from '../i18n'
 import { api, brand, qs, useApi, useLocation, useRange, type Deploy, type Resolution } from '../lib'
 import { RangePicker } from '../range'
 import { Bar, Code, Confirm, Drawer, Empty, Err, Head, Icon, InfoTip, Link } from '../ui'
+import { useCan } from '../me'
 import { DeployLine } from './Incident'
 import { Fix, ServiceFilter } from './Patterns'
 
@@ -21,12 +22,12 @@ export function Deploys() {
 }
 
 export function Fixes() {
-  const r = useApi<Resolution[]>('/resolutions'), [del, setDel] = useState<Resolution | null>(null)
+  const r = useApi<Resolution[]>('/resolutions'), [del, setDel] = useState<Resolution | null>(null), can = useCan()
   return (
     <div className="page">
       <Head title={t('fixes')} tip={t('fixTip')} />
       {r.error && <Err e={r.error} retry={r.reload} />}
-      <div className="card"><Bar on={r.loading} />{r.data && (r.data.length ? r.data.map((x) => <div key={x.id} className="item row" style={{ alignItems: 'flex-start' }}><div className="grow stack" style={{ gap: 8 }}><Link to={`/patterns/${x.patternId}`} className="row"><b>{x.service}</b><span className="tmpl cut">{x.template}</span></Link><Fix r={x} /></div><button className="btn ghost small icon" data-tour-act="never" aria-label={`${t('remove')}: ${x.cause.slice(0, 40)}`} onClick={() => setDel(x)}><Icon n="trash" s={14} /></button></div>) : <Empty title={t('noFixes')} text={t('noFixesText')} />)}</div>
+      <div className="card"><Bar on={r.loading} />{r.data && (r.data.length ? r.data.map((x) => <div key={x.id} className="item row" style={{ alignItems: 'flex-start' }}><div className="grow stack" style={{ gap: 8 }}><Link to={`/patterns/${x.patternId}`} className="row"><b>{x.service}</b><span className="tmpl cut">{x.template}</span></Link><Fix r={x} /></div>{can('fixes.write') && <button className="btn ghost small icon" data-tour-act="never" aria-label={`${t('remove')}: ${x.cause.slice(0, 40)}`} onClick={() => setDel(x)}><Icon n="trash" s={14} /></button>}</div>) : <Empty title={t('noFixes')} text={t('noFixesText')} />)}</div>
       {del && <Confirm text={`${t('remove')}: ${del.cause}`} yes={t('remove')} onYes={() => api(`/resolutions/${del.id}`, { method: 'DELETE' }).then(r.reload)} onClose={() => setDel(null)} />}
     </div>
   )

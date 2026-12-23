@@ -3,7 +3,7 @@ name: ringpine
 services:
   server:
     build: .
-    image: ringpine/server:0.1.0
+    image: ringpine/server:0.2.0
     restart: unless-stopped
     depends_on:
       database: { condition: service_healthy }
@@ -18,6 +18,8 @@ services:
       RINGPINE_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       RINGPINE_INGEST_KEY: ${INGEST_KEY:-}
       RINGPINE_AI_KEY: ${AI_KEY:-}
+      RINGPINE_SECRET_KEY: ${SECRET_KEY:-}
+      RINGPINE_TRUST_PROXY: ${TRUST_PROXY:-}
     volumes: [queue:/data]
   database:
     image: clickhouse/clickhouse-server:26.8

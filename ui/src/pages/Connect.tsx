@@ -1,19 +1,20 @@
 import { useState } from 'react'
 import { t, when } from '../i18n'
+import { useCan } from '../me'
 import { api, brand, setParams, useApi, useLocation, type ApiError } from '../lib'
 import { mcpSnippets, snippets } from '../snippets'
 import { Bar, Code, Confirm, Drawer, Empty, Err, Field, Head, Icon, Select, Tabs, useToast } from '../ui'
 
-interface K { id: string; name: string; scope: string; hint: string; created: string; secret?: string }
+interface K { id: string; name: string; scope: string; hint: string; created: string; by?: string; expires?: string; secret?: string }
 
 export function Connect() {
-  const { params } = useLocation(), tab = ['agents', 'keys', 'ai'].find((x) => x === params.get('tab')) ?? 'send'
-  const keys = useApi<K[]>('/keys'), [form, setForm] = useState<'ingest' | 'read' | null>(null)
+  const { params } = useLocation(), can = useCan(), own = can('keys.manage'), ai = can('ai.use') && can('settings.manage'), tab = ['agents', ...(own ? ['keys'] : []), ...(ai ? ['ai'] : [])].find((x) => x === params.get('tab')) ?? 'send'
+  const keys = useApi<K[]>(own ? '/keys' : null), [form, setForm] = useState<'ingest' | 'read' | null>(null)
   const [fresh, setFresh] = useState<K | null>(null)
   return (
     <div className="page">
-      <Head title={t('connect')}><button className="btn primary" data-tour="key-new" aria-haspopup="dialog" onClick={() => setForm(tab === 'agents' ? 'read' : 'ingest')}><Icon n="plus" />{t('newKey')}</button></Head>
-      <Tabs value={tab} onChange={(id) => setParams({ tab: id === 'send' ? null : id })} items={[{ id: 'send', label: t('sendLogs'), tour: 'connect-tab-send' }, { id: 'agents', label: t('aiAgents'), tour: 'connect-tab-agents' }, { id: 'keys', label: t('ingestKeys'), tour: 'connect-tab-keys' }, { id: 'ai', label: t('aiSettings'), tour: 'connect-tab-ai' }]} />
+      <Head title={t('connect')}>{own && <button className="btn primary" data-tour="key-new" aria-haspopup="dialog" onClick={() => setForm(tab === 'agents' ? 'read' : 'ingest')}><Icon n="plus" />{t('newKey')}</button>}</Head>
+      <Tabs value={tab} onChange={(id) => setParams({ tab: id === 'send' ? null : id })} items={[{ id: 'send', label: t('sendLogs'), tour: 'connect-tab-send' }, { id: 'agents', label: t('aiAgents'), tour: 'connect-tab-agents' }, ...(own ? [{ id: 'keys', label: t('ingestKeys'), tour: 'connect-tab-keys' }] : []), ...(ai ? [{ id: 'ai', label: t('aiSettings'), tour: 'connect-tab-ai' }] : [])]} />
       {fresh && <div className="note warn stack" role="status" data-tour-state="key-created"><b>{t('keyCreated')}: {fresh.name}</b><span>{t('keyOnce')}</span><Code text={fresh.secret!} tour="key-copy" /></div>}
       {tab === 'send' && <Send secret={fresh?.scope === 'ingest' ? fresh.secret! : 'YOUR_KEY'} />}
       {tab === 'agents' && <Agents secret={fresh?.scope === 'read' ? fresh.secret! : 'YOUR_READ_KEY'} />}
@@ -32,17 +33,18 @@ function Agents({ secret }: { secret: string }) {
 }
 function Keys({ r }: { r: ReturnType<typeof useApi<K[]>> }) {
   const [del, setDel] = useState<K | null>(null)
-  return <>{r.error && <Err e={r.error} retry={r.reload} />}<div className="card"><Bar on={r.loading} />{r.data && (r.data.length ? <div className="scroll"><table><thead><tr><th>{t('keyName')}</th><th>{t('keyUse')}</th><th></th><th>{t('created')}</th><th></th></tr></thead><tbody>{r.data.map((k) => <tr key={k.id}><td><b>{k.name}</b></td><td>{k.scope === 'ingest' ? t('keyIngest') : t('keyRead')}</td><td className="mono soft">{k.hint}</td><td className="soft nowrap">{when(k.created)}</td><td className="num"><button className="btn ghost small icon" data-tour-act="never" aria-label={`${t('remove')}: ${k.name}`} onClick={() => setDel(k)}><Icon n="trash" s={14} /></button></td></tr>)}</tbody></table></div> : <Empty title={t('noKeys')} />)}</div>
+  return <>{r.error && <Err e={r.error} retry={r.reload} />}<div className="card"><Bar on={r.loading} />{r.data && (r.data.length ? <div className="scroll"><table><thead><tr><th>{t('keyName')}</th><th>{t('keyUse')}</th><th></th><th>{t('created')}</th><th>{t('expires')}</th><th></th></tr></thead><tbody>{r.data.map((k) => <tr key={k.id}><td><b>{k.name}</b></td><td>{k.scope === 'ingest' ? t('keyIngest') : t('keyRead')}</td><td className="mono soft">{k.hint}</td><td className="soft nowrap">{when(k.created)}{k.by && <div className="faint">{k.by}</div>}</td><td className={'nowrap ' + (k.expires && Date.parse(k.expires) < Date.now() ? 'err' : 'soft')}>{k.expires ? when(k.expires) : t('noEnd')}</td><td className="num"><button className="btn ghost small icon" data-tour-act="never" aria-label={`${t('remove')}: ${k.name}`} onClick={() => setDel(k)}><Icon n="trash" s={14} /></button></td></tr>)}</tbody></table></div> : <Empty title={t('noKeys')} />)}</div>
     {del && <Confirm text={`${del.name}: ${t('keyDelete')}`} yes={t('remove')} onYes={() => api(`/keys/${del.id}`, { method: 'DELETE' }).then(r.reload)} onClose={() => setDel(null)} />}</>
 }
 function KeyForm({ scope: initial, onClose, onCreated }: { scope: 'ingest' | 'read'; onClose: () => void; onCreated: (k: K) => void }) {
-  const [name, setName] = useState(''), [scope, setScope] = useState<string>(initial), [err, setErr] = useState<ApiError>(), [busy, setBusy] = useState(false), [done, setDone] = useState(false)
-  const save = async (close: () => void) => { setBusy(true); try { onCreated(await api<K>('/keys', { method: 'POST', body: { name, scope } })); setDone(true); close() } catch (e) { setErr(e as ApiError) } finally { setBusy(false) } }
+  const [name, setName] = useState(''), [scope, setScope] = useState<string>(initial), [days, setDays] = useState(''), [err, setErr] = useState<ApiError>(), [busy, setBusy] = useState(false), [done, setDone] = useState(false)
+  const save = async (close: () => void) => { setBusy(true); try { onCreated(await api<K>('/keys', { method: 'POST', body: { name, scope, days: Number(days) || null } })); setDone(true); close() } catch (e) { setErr(e as ApiError) } finally { setBusy(false) } }
   return (
     <Drawer title={t('newKey')} dirty={!done && !!name} onClose={onClose} footer={(close) => <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="key-save" disabled={busy || !name.trim()} onClick={() => save(close)}>{t('create')}</button></>}>
       <div className="stack" data-tour-scope="key-form">{err && <Err e={err} />}
         <Field label={t('keyName')}>{(id) => <input id={id} data-autofocus className="input" data-tour="key-name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="checkout" />}</Field>
-        <Field label={t('keyUse')}>{(id) => <Select id={id} label={t('keyUse')} tour="key-scope" width="100%" value={scope} onChange={setScope} options={[{ value: 'ingest', label: t('keyIngest') }, { value: 'read', label: t('keyRead') }]} />}</Field></div>
+        <Field label={t('keyUse')}>{(id) => <Select id={id} label={t('keyUse')} tour="key-scope" width="100%" value={scope} onChange={setScope} options={[{ value: 'ingest', label: t('keyIngest') }, { value: 'read', label: t('keyRead') }]} />}</Field>
+        <Field label={t('expires')}>{(id) => <Select id={id} label={t('expires')} tour="key-days" width="100%" value={days} onChange={setDays} options={[{ value: '', label: t('noEnd') }, ...['30', '90', '365'].map((d) => ({ value: d, label: `${d} ${t('days')}` }))]} />}</Field></div>
     </Drawer>
   )
 }

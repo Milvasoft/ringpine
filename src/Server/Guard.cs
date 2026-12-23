@@ -1,10 +1,11 @@
+using LogServer.Access;
 using LogServer.Query;
 using LogServer.Storage;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace LogServer;
 
-/// <summary>Yetki ve ortak hata cevapları. Giriş uçları kendi anahtar denetimini yapar.</summary>
+/// <summary>Yetki ve ortak hata cevapları. Giriş uçları kendi anahtar denetimini yapar. Yetkisi yazılmamış uç kapalıdır.</summary>
 public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> log)
 {
     public const string Cookie = "session";
@@ -24,26 +25,26 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> l
         if (api || mcp)
         {
             var key = Key(c.Request);
-            var scope = key is null ? null : _meta.Scope(key);
-            // Deploy bildirimi pipeline'dan log anahtarıyla da yapılabilir; log anahtarı hiçbir şey okuyamaz
-            var byKey = scope == "read" || (scope == "ingest" && path == "/api/deploys" && HttpMethods.IsPost(c.Request.Method));
-            var byCookie = !mcp && _meta.CheckSession(c.Request.Cookies[Cookie]);
-            if (!byKey && !byCookie)
+            var actor = key is null ? null : _meta.KeyActor(key);
+            if (actor is null && !mcp && _meta.SessionUser(c.Request.Cookies[Cookie]) is { } u) actor = _meta.ActorOf(u);
+            if (actor is null)
             {
-                c.Response.StatusCode = 401;
-                await c.Response.WriteAsJsonAsync(new { error = mcp ? "Send an API key with 'read' scope as 'Authorization: Bearer <key>'. Create one in the UI under Connect." : "Sign in or send an API key." });
+                await Fail(c, 401, new { error = mcp ? "Send an API key with 'read' scope as 'Authorization: Bearer <key>'. Create one in the UI under Connect." : "Sign in or send an API key." });
                 return;
             }
 
             // Çerezle gelen yazma isteği aynı siteden olmalı
-            if (!byKey && !HttpMethods.IsGet(c.Request.Method) && c.Request.Headers["Sec-Fetch-Site"].ToString() is not ("" or "same-origin" or "none")) { c.Response.StatusCode = 403; return; }
-            // Anahtar yönetimi ve ücretli AI isteği yalnızca oturumla yapılır; ajan anahtarı yeni anahtar üretemez
-            if (byKey && !byCookie && (path.StartsWithSegments("/api/keys") || path.StartsWithSegments("/api/ai"))) { c.Response.StatusCode = 403; return; }
+            if (actor.User is not null && !HttpMethods.IsGet(c.Request.Method) && c.Request.Headers["Sec-Fetch-Site"].ToString() is not ("" or "same-origin" or "none")) { c.Response.StatusCode = 403; return; }
+            if (actor.User is { MustChange: true } && !path.StartsWithSegments("/api/me")) { await Fail(c, 403, new { error = "must_change" }); return; }
+            var need = c.GetEndpoint()?.Metadata.GetMetadata<Need>();
+            if (need is null || (need.Permission is { } p && !actor.Can(p))) { await Fail(c, 403, new { error = "forbidden", permission = need?.Permission }); return; }
+            c.Items["actor"] = actor;
         }
 
         try { await _next(c); }
         catch (QuerySyntaxException e) { await Fail(c, 400, new { error = e.Message, position = e.Position }); }
         catch (ArgumentException e) { await Fail(c, 400, new { error = e.Message }); }
+        catch (KeyNotFoundException) { await Fail(c, 404, new { error = "not_found" }); }
         catch (ClickHouseException e) when (e.TimedOut || e.OutOfMemory) { await Fail(c, 422, new { error = "too_heavy" }); }
         catch (ClickHouseException e) { _log.LogError("Query failed: {Error}", e.Message.Split('\n')[0]); await Fail(c, 500, new { error = "query_failed" }); }
         catch (HttpRequestException e) { _log.LogWarning("Database is not reachable: {Error}", e.Message); await Fail(c, 503, new { error = "database_unavailable" }); }

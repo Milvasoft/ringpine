@@ -1,9 +1,12 @@
 using System.Net;
 using LogServer;
+using LogServer.Access;
+using LogServer.Alerts;
 using LogServer.Ai;
 using LogServer.Ingest;
 using LogServer.Query;
 using LogServer.Storage;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using ModelContextProtocol.Server;
 
@@ -26,9 +29,11 @@ builder.WebHost.ConfigureKestrel(k =>
     if (s.Ingests && grpcPort > 0) k.ListenAnyIP(grpcPort, o => o.Protocols = HttpProtocols.Http2);
 });
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Encoder = Json.Relaxed.Encoder);
-builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaStore>().AddSingleton<LogQueries>().AddSingleton<IngestStats>().AddSingleton<DiskQueue>().AddSingleton<Pipeline>().AddSingleton<IncidentPacketBuilder>();
+builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaStore>().AddSingleton<LogQueries>().AddSingleton<IngestStats>().AddSingleton<DiskQueue>().AddSingleton<Pipeline>().AddSingleton<IncidentPacketBuilder>().AddSingleton<Protector>().AddSingleton<Activity>().AddSingleton<Sso>().AddSingleton<Sender>().AddSingleton<Notices>();
 builder.Services.AddSingleton<Bootstrap>().AddHostedService(p => p.GetRequiredService<Bootstrap>());
 if (s.Ingests) builder.Services.AddHostedService<Shipper>();
+builder.Services.AddHostedService<AlertWorker>();
+if (s.TrustProxy) builder.Services.Configure<ForwardedHeadersOptions>(o => { o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost; o.KnownIPNetworks.Clear(); o.KnownProxies.Clear(); });
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(20));
 if (s.Queries) builder.Services.AddMcpServer(o =>
@@ -38,6 +43,7 @@ if (s.Queries) builder.Services.AddMcpServer(o =>
 }).WithHttpTransport(o => o.Stateless = true).WithTools<McpTools>();
 
 var app = builder.Build();
+if (s.TrustProxy) app.UseForwardedHeaders();
 app.UseMiddleware<Guard>();
 app.UseResponseCompression();
 if (s.Ingests) IngestEndpoints.Map(app);
@@ -46,12 +52,17 @@ if (s.Queries)
     app.UseDefaultFiles();
     app.UseStaticFiles();
     ApiEndpoints.Map(app);
+    AccessEndpoints.Map(app);
+    AlertEndpoints.Map(app);
     Explain.Map(app);
-    app.MapMcp("/mcp");
-    app.MapFallback("/api/{**path}", () => Results.StatusCode(404));
+    app.MapMcp("/mcp").Need(Perm.Logs);
+    app.MapFallback("/api/{**path}", () => Results.StatusCode(404)).Need(null);
     app.MapFallbackToFile("index.html");
 }
 
+// Yetkisi yazılmamış uç zaten kapalıdır; unutulduğu ilk açılışta görülsün
+foreach (var e in ((IEndpointRouteBuilder)app).DataSources.SelectMany(x => x.Endpoints).OfType<RouteEndpoint>())
+    if (e.RoutePattern.RawText is { } route && route.TrimStart('/').StartsWith("api/", StringComparison.Ordinal) && !route.Contains("api/events") && !route.Contains("api/auth") && e.Metadata.GetMetadata<Need>() is null) throw new InvalidOperationException($"no permission is set for {route}");
 app.MapGet("/health", (IServiceProvider sp) => s.Ingests && sp.GetRequiredService<DiskQueue>().Failed ? Results.Text("queue writer stopped", statusCode: 503) : Results.Text("ok"));
 app.MapGet("/ready", (Bootstrap b, DiskQueue q, MetaStore m) => b.DatabaseUp || (m.Ready && s.Ingests && q.Full(0) is null) ? Results.Text("ready") : Results.StatusCode(503));
 app.Logger.LogInformation("{Brand} is listening on port {Port} (role {Role})", Settings.Brand, port, s.Role);

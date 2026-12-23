@@ -2,6 +2,7 @@ using System.Text.Json;
 using Anthropic;
 using Anthropic.Exceptions;
 using Anthropic.Models.Beta.Messages;
+using LogServer.Access;
 using LogServer.Ingest;
 using LogServer.Query;
 using LogServer.Storage;
@@ -30,33 +31,34 @@ public static class Explain
         If the packet shows no new or growing error, say that there is no sign of an incident; do not invent one. A deploy just before an error is a lead, not proof.
         """;
 
-    public static async Task<AiSettings> Load(MetaStore m, Settings s, CancellationToken ct)
+    public static async Task<AiSettings> Load(MetaStore m, Settings s, Protector prot, CancellationToken ct)
     {
         var v = (await m.List("setting", ct)).FirstOrDefault(x => x.Key == "ai").Value;
         string S(string n) => v.ValueKind == JsonValueKind.Object ? LogQueries.Str(v, n) : "";
-        return new(s.AiKey.Length > 0 ? s.AiKey : S("key"), S("model") is { Length: > 0 } x ? x : s.AiModel.Length > 0 ? s.AiModel : DefaultModel);
+        return new(s.AiKey.Length > 0 ? s.AiKey : prot.Reveal(S("key")), S("model") is { Length: > 0 } x ? x : s.AiModel.Length > 0 ? s.AiModel : DefaultModel);
     }
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/ai/settings", async (MetaStore m, Settings s, CancellationToken ct) => { var a = await Load(m, s, ct); return Results.Json(new { hasKey = a.Key.Length > 0, fromEnvironment = s.AiKey.Length > 0, model = a.Model, hint = a.Key.Length > 8 ? "…" + a.Key[^4..] : "" }); });
-        app.MapPut("/api/ai/settings", async (MetaStore m, Settings s, SettingsRequest r, CancellationToken ct) =>
+        app.MapGet("/api/ai/settings", async (MetaStore m, Settings s, Protector prot, CancellationToken ct) => { var a = await Load(m, s, prot, ct); return Results.Json(new { hasKey = a.Key.Length > 0, fromEnvironment = s.AiKey.Length > 0, model = a.Model, hint = a.Key.Length > 8 ? "…" + a.Key[^4..] : "" }); }).Need(Perm.Ai);
+        app.MapPut("/api/ai/settings", async (HttpContext c, MetaStore m, Settings s, Protector prot, Activity act, SettingsRequest r, CancellationToken ct) =>
         {
-            var old = await Load(m, s, ct);
+            var old = await Load(m, s, prot, ct);
             var model = r.Model?.Trim() is { Length: > 0 and <= 100 } x ? x : DefaultModel;
             // Anahtar gönderilmezse eskisi kalır, boş gönderilirse silinir
             var key = r.Key is null ? (s.AiKey.Length > 0 ? "" : old.Key) : r.Key.Trim();
             if (key.Length > 300) throw new ArgumentException("key is too long");
-            await m.Put("setting", "ai", JsonSerializer.Serialize(new { key, model }, Json.Relaxed), ct);
+            await m.Put("setting", "ai", JsonSerializer.Serialize(new { key = prot.Protect(key), model }, Json.Relaxed), ct);
+            await act.Add(c, "settings.ai", model, r.Key is null ? "" : key.Length > 0 ? "key" : "key removed");
             return Results.NoContent();
-        });
-        app.MapPost("/api/ai/explain", Run);
+        }).Need(Perm.Settings);
+        app.MapPost("/api/ai/explain", Run).Need(Perm.Ai);
     }
 
-    private static async Task Run(HttpContext c, IncidentPacketBuilder b, Pipeline p, MetaStore m, Settings s, ILogger<IncidentPacketBuilder> log, ExplainRequest r)
+    private static async Task Run(HttpContext c, IncidentPacketBuilder b, Pipeline p, MetaStore m, Settings s, Protector prot, ILogger<IncidentPacketBuilder> log, ExplainRequest r)
     {
         var ct = c.RequestAborted;
-        var cfg = await Load(m, s, ct);
+        var cfg = await Load(m, s, prot, ct);
         if (cfg.Key.Length == 0) throw new ArgumentException("ai_key_missing");
         var now = DateTime.UtcNow;
         var (text, _) = await b.Build(new(TimeArg.Parse(r.From, now), TimeArg.Parse(r.To, now), r.Service, r.Env, r.Version, 4000), ct);

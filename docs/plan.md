@@ -38,6 +38,14 @@ MCP ────┴──► sorgu API'si ──► olay paketi üretici ──�
 - **Arayüz:** React ve TypeScript, sunucunun içinden sunulur.
 - **Giriş uçları:** OTLP/HTTP (protobuf ve JSON), OTLP/gRPC, CLEF (Seq uyumlu), düz JSON satırları. Sonra: Elasticsearch `_bulk`, Loki push, GELF.
 
+### Kullanıcılar ve uyarılar
+- Kullanıcı, rol, sağlayıcı, kanal ve kurallar veritabanındaki `meta` tablosundadır; her sorgu sunucusu 5 saniyede bir bellek kopyasını yeniler. Veritabanı kapalıyken giriş, diskteki son kopyayla sürer.
+- Her API ucu istediği yetkiyi taşır. Yetkisi yazılmamış uç varsa sunucu açılmaz.
+- Oturum imzalı çerezdir. Parola değişince ya da hesap kapanınca eski oturumlar düşer. Rol değişikliği bir sonraki istekte geçerlidir.
+- Kuralları aynı anda tek sunucu denetler; sıra `meta` tablosundaki süreli kayıtla tutulur.
+- Dışarı giden isteklerde bulut üst veri adresleri kapalıdır. İç ağ adresleri açıktır, çünkü ürün iç ağda çalışır.
+- Çok kiracılık, SAML ve oturum listesi yok; ihtiyaç doğarsa eklenir.
+
 ### Yüksek hacim kuralları
 1. Kayıt diske yazılmadan 200 dönülmez.
 2. Kuyruk dolarsa 429/503 ve `Retry-After`. Bozuk veri 400. Hiçbir satır sessizce düşmez; düşen her şey sayılır ve arayüzde görünür.
@@ -124,12 +132,14 @@ Bedeli bellek: ClickHouse boşta bile 800 MB ister. Zayıf olduğu öznitelik s�
 
 ## 10. Sürüm sırası
 
-1. **0.1:** giriş, kuyruk, ClickHouse, arama, canlı akış, arayüz, kalıplar, maskeleme, deploy, olay paketi, MCP, SDK'lar, loglardan metrik, temel OTLP metrikleri. **Bitti.** Paketler genel depolara yüklenmedi.
-2. **0.2:** uyarılar (webhook, Slack, e-posta), kullanıcı ve rol yönetimi, `_bulk`/Loki/GELF girişleri.
-3. **0.3:** ClickHouse kümesi, nesne deposuna soğuk veri, Helm.
+1. **0.1:** giriş, kuyruk, ClickHouse, arama, canlı akış, arayüz, kalıplar, maskeleme, deploy, olay paketi, MCP, SDK'lar, loglardan metrik, temel OTLP metrikleri. **Bitti.**
+2. **0.2:** kullanıcılar, roller, tek oturum açma (OIDC, LDAP), iki adımlı giriş, uyarı kuralları, bildirim merkezi ve kanallar, işlem kaydı, profil, ayarlar. **Bitti.**
+3. **0.3:** `_bulk`/Loki/GELF girişleri.
+4. **0.4:** ClickHouse kümesi, nesne deposuna soğuk veri, Helm.
 
 ## 11. Test planı
 
+- **Erişim ve uyarı:** `tests/access/run.mjs` gerçek Keycloak, OpenLDAP ve posta sunucusuyla: giriş, roller, yetki yükseltme denemeleri, 2FA, kanallar, kurallar, yeniden başlatma.
 - **Birim:** ayrıştırıcılar, maskeleme, kalıp çıkarma, kuyruk.
 - **Uçtan uca:** her SDK'dan gelen log arayüzde, API'de ve MCP'de görünür.
 - **Dayanıklılık:** veritabanı kesintisi, sunucuyu öldürme, disk dolması, ani yük. Gönderilen = bulunan.

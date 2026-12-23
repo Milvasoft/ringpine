@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { LogHistogram, Trend } from '../chart'
 import { ago, clock, day, num, t, when, type Key } from '../i18n'
 import { api, qs, setParams, useApi, useLocation, useRange, type ApiError, type Histogram, type Log, type Pattern, type Resolution } from '../lib'
+import { useCan } from '../me'
 import { RangePicker } from '../range'
 import { Bar, Drawer, Empty, Err, Field, Head, InfoTip, Link, Lv, Select, levelOptions, useToast } from '../ui'
 import { LogRows, WithLog, codeOf } from './LogDrawer'
@@ -50,12 +51,12 @@ interface Detail { patterns: Pattern[]; samples: Log[]; histogram: Histogram['ro
 export function PatternPage({ id }: { id: string }) {
   const range = useRange('24h')
   const r = useApi<Detail>(`/patterns/${id}` + qs(range))
-  const [sel, setSel] = useState<Log | null>(null), [form, setForm] = useState(false)
+  const [sel, setSel] = useState<Log | null>(null), [form, setForm] = useState(false), can = useCan()
   if (r.error?.status === 404) return <div className="page"><div className="card"><Empty title={t('notFound')} text={t('notFoundText')} /></div></div>
   const p = r.data?.patterns[0]
   return (
     <div className="page">
-      <Head title={<span className="mono" style={{ fontSize: 16 }}>{p?.template ?? t('patterns')}</span>}><RangePicker fallback="24h" tour="pattern-range" /><Link className="btn" data-tour="pattern-logs" to={'/logs' + qs({ q: `pattern = ${id}`, from: range.from, to: range.to })}>{t('seeLogs')}</Link><button className="btn primary" data-tour="pattern-add-fix" onClick={() => setForm(true)}>{t('addFix')}</button></Head>
+      <Head title={<span className="mono" style={{ fontSize: 16 }}>{p?.template ?? t('patterns')}</span>}><RangePicker fallback="24h" tour="pattern-range" /><Link className="btn" data-tour="pattern-logs" to={'/logs' + qs({ q: `pattern = ${id}`, from: range.from, to: range.to })}>{t('seeLogs')}</Link>{can('fixes.write') && <button className="btn primary" data-tour="pattern-add-fix" onClick={() => setForm(true)}>{t('addFix')}</button>}</Head>
       {p && <p className="row wrap soft" style={{ marginTop: -6 }}><Lv l={p.level} />{r.data!.patterns.map((x) => <span className="tag" key={x.service + x.env}>{x.service}{x.env && ` · ${x.env}`}</span>)}<span className="mono any">{codeOf(p)}</span></p>}
       {r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} />
       {p && r.data && <WithLog log={sel} onPick={setSel}><div className="col">

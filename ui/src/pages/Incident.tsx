@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Trend, spanLabel } from '../chart'
 import { clock, day, lasting, num, t, tErr, tf, useLang, when, type Key } from '../i18n'
 import { ApiError, copy, qs, setParams, useApi, useLocation, type Deploy, type Log, type Pattern, type Resolution } from '../lib'
+import { useCan } from '../me'
 import { RangePicker } from '../range'
 import { Bar, Code, Err, Head, Icon, InfoTip, Link, Lv, Tabs, useToast } from '../ui'
 import { WithLog, codeOf } from './LogDrawer'
@@ -99,13 +100,13 @@ export function DeployLine({ d, hits }: { d: Deploy; hits?: string[] }) {
 
 /** Açıklama yalnızca düğmeye basılınca istenir; metin geldikçe yazılır. */
 function ExplainButton({ q, disabled }: { q: Record<string, string | null>; disabled: boolean }) {
-  const cfg = useApi<{ hasKey: boolean; model: string }>('/ai/settings'), lang = useLang()
+  const can = useCan(), cfg = useApi<{ hasKey: boolean; model: string }>(can('ai.use') ? '/ai/settings' : null), lang = useLang()
   const [s, set] = useState<{ text: string; busy: boolean; error?: string; end?: { input: number; output: number; model: string } } | null>(null)
   const stop = useRef<AbortController>(null), box = useRef<HTMLDivElement>(null)
   useEffect(() => { stop.current?.abort(); set(null) }, [JSON.stringify(q)])
   useEffect(() => () => stop.current?.abort(), [])
   if (!cfg.data) return null
-  if (!cfg.data.hasKey) return <Link className="btn" to="/connect?tab=ai" data-tour="incident-ai-setup"><Icon n="spark" />{t('aiNeedsKey')}</Link>
+  if (!cfg.data.hasKey) return !can('settings.manage') ? null : <Link className="btn" to="/connect?tab=ai" data-tour="incident-ai-setup"><Icon n="spark" />{t('aiNeedsKey')}</Link>
   const run = async () => {
     const c = (stop.current = new AbortController())
     set({ text: '', busy: true })

@@ -1,0 +1,17 @@
+namespace LogServer.Alerts;
+
+/// <param name="Kind">email, slack, teams, gchat, telegram, webhook</param>
+/// <param name="Target">Adres: webhook adresi (sır sayılır), Telegram sohbeti ya da e-posta alıcıları.</param>
+/// <param name="Secret">Webhook imza anahtarı, Telegram bot anahtarı ya da SMTP parolası.</param>
+public sealed record Channel(string Id, string Kind, string Name, bool Enabled, string Target, string Secret, string Host = "", int Port = 0, string UserName = "", string From = "", string Security = "starttls");
+
+/// <param name="Kind">new_error: hiç görülmemiş hata. above/below: aramaya uyan satır sayısı eşiği. system: sunucunun kendi sorunu.</param>
+/// <param name="Channels">Bildirimin ayrıca gideceği kanallar. Arayüzdeki zil her zaman çalar.</param>
+public sealed record Rule(string Id, string Name, string Kind, bool Enabled, string Query, string Service, string Env, long Threshold, int Minutes, string[] Channels)
+{
+    public static readonly Rule[] Defaults =
+    [
+        new("new-errors", "New errors", "new_error", true, "", "", "", 1, 5, []),
+        new("server", "Log server trouble", "system", true, "", "", "", 0, 5, []),
+    ];
+}

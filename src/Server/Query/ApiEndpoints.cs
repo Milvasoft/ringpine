@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
+using LogServer.Access;
 using LogServer.Ai;
 using LogServer.Ingest;
 using LogServer.Storage;
@@ -12,13 +12,13 @@ public static class ApiEndpoints
 {
     public sealed record DeployRequest(string? Service, string? Version, string? Env, string? Commit, string? PreviousVersion, string? PreviousCommit, DateTime? Time, string? Url, string? Message, string[]? Files);
     public sealed record ResolutionRequest(string PatternId, string Cause, string Fix, string? Commit);
-    public sealed record LoginRequest(string Password);
-    public sealed record KeyRequest(string Name, string Scope);
+    public sealed record KeyRequest(string Name, string Scope, int? Days = null);
 
     public static void Map(WebApplication app)
     {
-        Auth(app);
-        var api = app.MapGroup("/api");
+        // Okuma uçları tek yetkiye bağlıdır; yazanlar kendi yetkisini ister
+        var api = app.MapGroup("/api").Need(Perm.Logs);
+        var free = app.MapGroup("/api");
 
         api.MapGet("/search", async (LogQueries q, string? query, string? from, string? to, int? limit, string? cursor, CancellationToken ct) =>
         {
@@ -71,13 +71,13 @@ public static class ApiEndpoints
         api.MapGet("/metrics/series", async (LogQueries q, string name, string service, string? from, string? to, CancellationToken ct) => { var (f, t) = TimeArg.Range(from, to); return Results.Json(new { from = f, to = t, step = Step(t - f, 90), rows = await q.Metric(name, service, f, t, ct) }); });
 
         api.MapGet("/deploys", async (LogQueries q, string? service, string? from, string? to, CancellationToken ct) => { var (f, t) = TimeArg.Range(from, to, "14d"); return Results.Json(await q.Deploys(f, t, service, ct)); });
-        api.MapPost("/deploys", async (MetaStore m, DeployRequest r, CancellationToken ct) =>
+        free.MapPost("/deploys", async (MetaStore m, DeployRequest r, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(r.Service) || string.IsNullOrWhiteSpace(r.Version)) throw new ArgumentException("service and version are required");
             var d = new Deploy(r.Service.Trim(), r.Env ?? "", r.Version.Trim(), r.Commit ?? "", r.PreviousVersion ?? "", r.PreviousCommit ?? "", (r.Time ?? DateTime.UtcNow).ToUniversalTime(), "api", r.Url ?? "", r.Message ?? "", (r.Files ?? []).Take(300).ToArray());
             await m.Put("deploy", $"{d.Service}|{d.Env}|{d.Version}", JsonSerializer.Serialize(d, Json.Relaxed), ct);
             return Results.Json(d, statusCode: 201);
-        });
+        }).Need(Perm.Deploys);
 
         api.MapGet("/incident", async (IncidentPacketBuilder b, Pipeline p, string? from, string? to, string? service, string? env, string? version, int? maxTokens, CancellationToken ct) =>
         {
@@ -86,18 +86,20 @@ public static class ApiEndpoints
             return Results.Json(new { text = p.Masker.Output(text), data });
         });
         api.MapGet("/resolutions", async (MetaStore m, CancellationToken ct) => Results.Json((await m.List("resolution", ct)).Select(r => r.Value)));
-        api.MapPost("/resolutions", async (LogQueries q, MetaStore m, Pipeline p, ResolutionRequest r, CancellationToken ct) => Results.Json(new { id = await Resolutions.Save(q, m, p.Masker, r.PatternId, r.Cause, r.Fix, r.Commit ?? "", "ui", ct) }, statusCode: 201));
-        api.MapDelete("/resolutions/{id}", async (MetaStore m, string id, CancellationToken ct) => { await m.Put("resolution", id, "{}", ct, deleted: true); return Results.NoContent(); });
+        free.MapPost("/resolutions", async (HttpContext c, LogQueries q, MetaStore m, Pipeline p, Activity log, ResolutionRequest r, CancellationToken ct) => { var id = await Resolutions.Save(q, m, p.Masker, r.PatternId, r.Cause, r.Fix, r.Commit ?? "", c.Actor().Name, ct); await log.Add(c, "fix.create", r.PatternId); return Results.Json(new { id }, statusCode: 201); }).Need(Perm.Fixes);
+        free.MapDelete("/resolutions/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { await m.Put("resolution", id, "{}", ct, deleted: true); await log.Add(c, "fix.delete", id); return Results.NoContent(); }).Need(Perm.Fixes);
 
-        api.MapGet("/keys", (MetaStore m) => Results.Json(m.Keys.Select(k => new { k.Id, k.Name, k.Scope, k.Hint, k.Created })));
-        api.MapPost("/keys", async (MetaStore m, KeyRequest r, CancellationToken ct) =>
+        free.MapGet("/keys", (MetaStore m) => Results.Json(m.Keys.Select(k => new { k.Id, k.Name, k.Scope, k.Hint, k.Created, k.By, k.Expires }))).Need(Perm.Keys);
+        free.MapPost("/keys", async (HttpContext c, MetaStore m, Activity log, KeyRequest r, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(r.Name) || r.Name.Length > 80 || r.Scope is not ("ingest" or "read")) throw new ArgumentException("name and scope (ingest or read) are required");
-            var (k, secret) = await m.CreateKey(r.Name.Trim(), r.Scope, ct);
-            return Results.Json(new { k.Id, k.Name, k.Scope, k.Hint, k.Created, secret }, statusCode: 201);
-        });
-        api.MapDelete("/keys/{id}", async (MetaStore m, string id, CancellationToken ct) => { await m.DeleteKey(id, ct); return Results.NoContent(); });
-        api.MapGet("/system", System_);
+            if (r.Days is < 1 or > 3650) throw new ArgumentException("days must be between 1 and 3650");
+            var (k, secret) = await m.CreateKey(r.Name.Trim(), r.Scope, c.Actor().Name, r.Days is { } d ? DateTime.UtcNow.AddDays(d) : null, ct);
+            await log.Add(c, "key.create", k.Name, k.Scope);
+            return Results.Json(new { k.Id, k.Name, k.Scope, k.Hint, k.Created, k.By, k.Expires, secret }, statusCode: 201);
+        }).Need(Perm.Keys);
+        free.MapDelete("/keys/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { var k = m.Keys.FirstOrDefault(x => x.Id == id); if (k is null) return Results.NotFound(); await m.DeleteKey(id, ct); await log.Add(c, "key.delete", k.Name); return Results.NoContent(); }).Need(Perm.Keys);
+        free.MapGet("/system", System_).Need(Perm.System);
     }
 
     private static async Task<IResult> System_(LogQueries q, IngestStats st, DiskQueue dq, Pipeline p, Bootstrap b, Settings s, CancellationToken ct)
@@ -138,39 +140,5 @@ public static class ApiEndpoints
             if (next > after) { after = next; sent.RemoveWhere(i => i <= next); }
             await Task.Delay(1000, ct);
         }
-    }
-
-    private static void Auth(WebApplication app)
-    {
-        var failures = new ConcurrentDictionary<string, (int Count, DateTime Until)>();
-        CookieOptions Options(HttpContext c) => new() { HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = c.Request.IsHttps, Path = "/", MaxAge = TimeSpan.FromDays(14) };
-        app.MapGet("/api/auth", (HttpContext c, MetaStore m) => Results.Json(new { brand = Settings.Brand, ready = m.Ready, setup = m.Ready && !m.HasPassword, signedIn = m.CheckSession(c.Request.Cookies[Guard.Cookie]) }));
-        app.MapPost("/api/auth/setup", async (HttpContext c, MetaStore m, LoginRequest r, CancellationToken ct) =>
-        {
-            await m.Refresh(ct); // başka bir sunucu parolayı az önce koymuş olabilir
-            if (m.HasPassword) return Results.StatusCode(409);
-            if (r.Password is not { Length: >= 10 and <= 200 }) throw new ArgumentException("password_short");
-            await m.SetPassword(r.Password, ct);
-            c.Response.Cookies.Append(Guard.Cookie, m.NewSession(), Options(c));
-            return Results.NoContent();
-        });
-        app.MapPost("/api/auth/login", async (HttpContext c, MetaStore m, LoginRequest r) =>
-        {
-            var ip = c.Connection.RemoteIpAddress?.ToString() ?? "";
-            if (failures.TryGetValue(ip, out var f) && f.Count >= 5 && f.Until > DateTime.UtcNow) return Results.StatusCode(429);
-            if (!m.Ready) return Results.StatusCode(503);
-            if (r.Password is null || r.Password.Length > 200 || !m.CheckPassword(r.Password))
-            {
-                if (failures.Count > 10_000) failures.Clear();
-                failures.AddOrUpdate(ip, (1, DateTime.UtcNow.AddMinutes(5)), (_, x) => (x.Until < DateTime.UtcNow ? 1 : x.Count + 1, DateTime.UtcNow.AddMinutes(5)));
-                await Task.Delay(300);
-                return Results.StatusCode(401);
-            }
-
-            failures.TryRemove(ip, out _);
-            c.Response.Cookies.Append(Guard.Cookie, m.NewSession(), Options(c));
-            return Results.NoContent();
-        });
-        app.MapPost("/api/auth/logout", (HttpContext c) => { c.Response.Cookies.Delete(Guard.Cookie); return Results.NoContent(); });
     }
 }

@@ -65,6 +65,27 @@ public sealed class LogQueries(ClickHouse ch)
         return _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE ts > now() - INTERVAL 1 DAY AND id > {{after:UInt64}} AND ({where}) ORDER BY id DESC LIMIT {limit}", args, ct, 5);
     }
 
+    /// <summary>Aramaya uyan satır sayısı ve sonuncusunun mesajı.</summary>
+    public async Task<(long Count, string Last)> Count(string? query, DateTime from, DateTime to, CancellationToken ct)
+    {
+        var a = Range(from, to);
+        var where = QueryLang.Compile(query, a).Sql;
+        var r = (await _ch.Query($"SELECT count() AS n, argMax(message, ts) AS last FROM {Db}.logs WHERE {InRange} AND ({where})", a, ct))[0];
+        return ((long)Num(r, "n"), Str(r, "last"));
+    }
+
+    /// <summary>Son bir gün, verilen uzunlukta dilimlere bölünür: en az ve en çok satır görülen dilim.</summary>
+    public async Task<(long Min, long Max)> Extremes(string? query, int minutes, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var count = Math.Max(1, 1440 / minutes);
+        var a = Range(now.AddMinutes(-(double)count * minutes), now);
+        a["w"] = minutes * 60;
+        var where = QueryLang.Compile(query, a).Sql;
+        var r = await _ch.Query($"SELECT intDiv(dateDiff('second', toDateTime64({{from:DateTime64(9, 'UTC')}}, 9, 'UTC'), ts), {{w:UInt32}}) AS b, count() AS n FROM {Db}.logs WHERE {InRange} AND ({where}) GROUP BY b", a, ct);
+        return (r.Count < count || r.Count == 0 ? 0 : (long)r.Min(x => Num(x, "n")), r.Count == 0 ? 0 : (long)r.Max(x => Num(x, "n")));
+    }
+
     public async Task<JsonElement?> Get(ulong id, CancellationToken ct)
     {
         var r = await _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE id = {{id:UInt64}} LIMIT 1", new Dictionary<string, object> { ["id"] = id }, ct);
