@@ -1,0 +1,14 @@
+{
+  "name": "ringpine-site",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "node build.mjs --serve 4330",
+    "build": "node build.mjs",
+    "preview": "node build.mjs --preview 4331"
+  },
+  "devDependencies": { "esbuild": "0.25.12" },
+  "engines": { "node": ">=20" }
+}

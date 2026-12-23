@@ -1,0 +1,22 @@
+{
+  "places": [
+    { "tour": "nav-how", "label": "How it works", "does": "Try masking and grouping on a log line of your own" },
+    { "tour": "nav-agents", "label": "AI agents", "does": "The packet an AI agent receives, token comparison, connecting an agent over MCP" },
+    { "tour": "nav-inputs", "label": "Send logs", "does": "Client packages per language, OpenTelemetry, Elasticsearch, Loki, GELF and Seq senders" },
+    { "tour": "nav-host", "label": "Self-hosting", "does": "Docker, cluster and Kubernetes (Helm) installation" },
+    { "tour": "nav-limits", "label": "Limits", "does": "Known limits of the current version" },
+    { "tour": "nav-language", "label": "Language", "does": "Read the site in English, Turkish, Chinese or French" },
+    { "tour": "nav-theme", "label": "Switch between light and dark", "does": "Dark mode, light mode" },
+    { "tour": "nav-github", "label": "GitHub", "does": "Source code, issues, releases" },
+    { "tour": "hero-install", "label": "Install Ringpine", "does": "Quick start with copyable commands" },
+    { "tour": "try-line", "label": "Log line", "open": ["nav-how"], "does": "Paste a log line and see the stored text and its pattern" },
+    { "tour": "logs-tab-lines", "label": "Lines", "does": "Example of the log page with filters by level and service" },
+    { "tour": "logs-tab-board", "label": "Dashboard", "does": "Example of a dashboard" },
+    { "tour": "trace-replay", "label": "Replay the request", "does": "Play a failed request step by step" },
+    { "tour": "alerts-deploy", "label": "Deploy 1.5.0", "does": "See which alert rules fire after a faulty deploy" },
+    { "tour": "next-alert-take", "label": "Send the alert again", "does": "See how an alert that nobody acknowledges goes to a second channel" },
+    { "tour": "next-ai-incident", "label": "Incident", "does": "Go from the example AI answer to the incident" },
+    { "tour": "next-ai-pattern", "label": "Pattern", "does": "Go from the example AI answer to the log patterns" },
+    { "tour": "next-ai-trace", "label": "Trace", "does": "Go from the example AI answer to the trace" }
+  ]
+}
