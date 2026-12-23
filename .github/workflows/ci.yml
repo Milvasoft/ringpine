@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: global.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
+      - run: npm ci --no-audit --no-fund
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
+      - run: node tools/check-map.mjs
+      - run: dotnet test tests/Server.Tests -c Release
+
+  # Each suite starts its own databases in Docker and drives a real server.
+  suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { suite: [features, access, cluster] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: global.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      # The tests reach the S3 test store by the same name from the host and from containers.
+      - run: echo '127.0.0.1 host.docker.internal' | sudo tee -a /etc/hosts
+      - run: dotnet build src/Server
+      - run: node tests/${{ matrix.suite }}/run.mjs
+
+  # The chart is installed in a throwaway Kubernetes: one server first, then a database cluster.
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The chart carries a copy, because Helm cannot read files outside its own folder.
+      - run: cmp deploy/clickhouse.xml deploy/helm/ringpine/files/clickhouse.xml
+      - run: helm lint deploy/helm/ringpine
+      - run: helm template ringpine deploy/helm/ringpine > /dev/null
+      - run: helm template ringpine deploy/helm/ringpine -f deploy/helm/ringpine/examples/cluster.yaml > /dev/null
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: docker build -t ghcr.io/milvasoft/ringpine:$(sed -n 's/^appVersion: "\(.*\)"/\1/p' deploy/helm/ringpine/Chart.yaml) .
+      - run: docker pull -q clickhouse/clickhouse-server:26.8 && docker pull -q clickhouse/clickhouse-keeper:26.8
+      - run: node tests/chart/run.mjs

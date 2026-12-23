@@ -8,7 +8,7 @@ Kendi sunucuna tek komutla kurulan, açık kaynak bir log ürünü. Logu toplar,
 
 **Hedef kullanıcı:** birkaç servisi olan ve AI ajanıyla kod yazan yazılım ekipleri. İlk giriş kapısı .NET ekipleri, çünkü Serilog/CLEF uyumuyla geçiş yalnızca adres değiştirmektir.
 
-**Yapmayacaklarımız:** PromQL ve genel metrik panoları, APM profil aracı, SIEM kuralları.
+**Yapmayacaklarımız:** PromQL, APM profil aracı, SIEM kuralları.
 
 ## 2. Rakiplerdeki boşluklar ve cevabımız
 
@@ -18,7 +18,7 @@ Kendi sunucuna tek komutla kurulan, açık kaynak bir log ürünü. Logu toplar,
 | Maskeleme yok, ücretli veya MCP çıkışında uygulanmıyor | Açık sürümde, varsayılan açık, hem girişte hem AI çıkışında |
 | Yük altında sessiz veri kaybı | Onay yalnızca kayıt diske yazılınca verilir. Dolunca 429/503 ve `Retry-After` |
 | MCP cevapları ve araç listeleri çok büyük | 8 araç, her cevapta token bütçesi, CI'da araç tanımı ölçümü |
-| Yatay ölçek ücretli (Seq, Parseable) | Giriş ve sorgu sunucusu açık sürümde çoğaltılabilir. Veritabanı kümesi 0.3'te, henüz denenmedi |
+| Yatay ölçek ücretli (Seq, Parseable) | Giriş ve sorgu sunucusu açık sürümde çoğaltılabilir. Veritabanı kopyalanabilir ve parçalara ayrılabilir; `tests/cluster` ile denendi |
 | Kalıp kimliği ve sonuç geçici (Loki 3 saat) | Kalıcı kalıp tablosu ve birleşme kaydı |
 | Geçmiş çözüm hafızası yok veya ücretli | Çözüm notu kalıba bağlanır, sonraki olayda pakete girer |
 
@@ -44,7 +44,7 @@ MCP ────┴──► sorgu API'si ──► olay paketi üretici ──�
 - Oturum imzalı çerezdir. Parola değişince ya da hesap kapanınca eski oturumlar düşer. Rol değişikliği bir sonraki istekte geçerlidir.
 - Kuralları aynı anda tek sunucu denetler; sıra `meta` tablosundaki süreli kayıtla tutulur.
 - Dışarı giden isteklerde bulut üst veri adresleri kapalıdır. İç ağ adresleri açıktır, çünkü ürün iç ağda çalışır.
-- Çok kiracılık, SAML ve oturum listesi yok; ihtiyaç doğarsa eklenir.
+- Projeler ekipleri ve müşterileri ayırır: anahtar projeye bağlıdır, üye yalnızca kendi projelerini görür. SAML ve açık oturum listesi vardır. Şifreli SAML yanıtı desteklenmez.
 
 ### Yüksek hacim kuralları
 1. Kayıt diske yazılmadan 200 dönülmez.
@@ -134,12 +134,13 @@ Bedeli bellek: ClickHouse boşta bile 800 MB ister. Zayıf olduğu öznitelik s�
 
 1. **0.1:** giriş, kuyruk, ClickHouse, arama, canlı akış, arayüz, kalıplar, maskeleme, deploy, olay paketi, MCP, SDK'lar, loglardan metrik, temel OTLP metrikleri. **Bitti.**
 2. **0.2:** kullanıcılar, roller, tek oturum açma (OIDC, LDAP), iki adımlı giriş, uyarı kuralları, bildirim merkezi ve kanallar, işlem kaydı, profil, ayarlar. **Bitti.**
-3. **0.3:** `_bulk`/Loki/GELF girişleri.
-4. **0.4:** ClickHouse kümesi, nesne deposuna soğuk veri, Helm.
+3. **0.3:** projeler ve kotalar, sorun takibi, izler, panolar, metrik uyarıları, saklama kuralları, yedek ve geri yükleme, soğuk depo, Elasticsearch/Loki/GELF girişleri, SAML, dışa aktarma, Çince ve Fransızca, ClickHouse kümesi, hazır imaj, Helm. **Bitti.**
 
 ## 11. Test planı
 
 - **Erişim ve uyarı:** `tests/access/run.mjs` gerçek Keycloak, OpenLDAP ve posta sunucusuyla: giriş, roller, yetki yükseltme denemeleri, 2FA, kanallar, kurallar, yeniden başlatma.
+- **Özellikler:** `tests/features/run.mjs` projeler, sorunlar, saklama, yedek, soğuk depo, dış biçimler.
+- **Küme:** `tests/cluster/run.mjs` iki parça ve ikişer kopya: kopya ve parça kapanması, disk kaybı, yedekle taşıma. Gönderilen = bulunan.
 - **Birim:** ayrıştırıcılar, maskeleme, kalıp çıkarma, kuyruk.
 - **Uçtan uca:** her SDK'dan gelen log arayüzde, API'de ve MCP'de görünür.
 - **Dayanıklılık:** veritabanı kesintisi, sunucuyu öldürme, disk dolması, ani yük. Gönderilen = bulunan.

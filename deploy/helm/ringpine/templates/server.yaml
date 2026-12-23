@@ -1,0 +1,136 @@
+{{- $n := include "rp.name" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}
+  labels: {{- include "rp.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector: {{- include "rp.select" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    - { name: http, port: {{ .Values.service.port }}, targetPort: http }
+    - { name: grpc, port: {{ .Values.service.grpcPort }}, targetPort: grpc, appProtocol: kubernetes.io/h2c }
+    {{- if .Values.service.gelfPort }}
+    - { name: gelf-udp, port: {{ .Values.service.gelfPort }}, targetPort: gelf-udp, protocol: UDP }
+    - { name: gelf-tcp, port: {{ .Values.service.gelfPort }}, targetPort: gelf-tcp }
+    {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-servers
+  labels: {{- include "rp.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "rp.select" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports: [{ name: http, port: 8080 }]
+---
+# A StatefulSet, not a Deployment: accepted lines wait on the server's own disk until the database has them.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $n }}
+  labels: {{- include "rp.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $n }}-servers
+  replicas: {{ .Values.server.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "rp.select" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels: {{- include "rp.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+      {{- if not .Values.existingSecret }}
+      annotations: { checksum/secrets: {{ toJson (list .Values.secrets .Values.backup .Values.cold) | sha256sum }} }
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, runAsGroup: 1654, fsGroup: 1654, fsGroupChangePolicy: OnRootMismatch, seccompProfile: { type: RuntimeDefault } }
+      terminationGracePeriodSeconds: 60
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "rp.select" . | nindent 14 }}
+              app.kubernetes.io/component: server
+      containers:
+        - name: server
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "rp.restricted" . | nindent 12 }}
+            readOnlyRootFilesystem: true
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: grpc, containerPort: 4317 }
+            {{- if .Values.service.gelfPort }}
+            - { name: gelf-udp, containerPort: {{ .Values.service.gelfPort }}, protocol: UDP }
+            - { name: gelf-tcp, containerPort: {{ .Values.service.gelfPort }} }
+            {{- end }}
+          env:
+            - { name: RINGPINE_CLICKHOUSE_URL, value: {{ include "rp.dburl" . | quote }} }
+            - { name: RINGPINE_CLICKHOUSE_USER, value: {{ .Values.database.user | quote }} }
+            - { name: RINGPINE_CLICKHOUSE_CLUSTER, value: {{ .Values.database.enabled | ternary "ringpine" .Values.database.cluster | quote }} }
+            - { name: RINGPINE_DATABASE, value: {{ .Values.database.name | quote }} }
+            - { name: RINGPINE_RETENTION_DAYS, value: {{ .Values.server.retentionDays | quote }} }
+            - { name: RINGPINE_QUEUE_MAX_MB, value: {{ int .Values.server.queueMaxMb | quote }} }
+            - { name: RINGPINE_TRUST_PROXY, value: {{ .Values.server.trustProxy | quote }} }
+            {{- include "rp.env" (dict "root" . "name" "RINGPINE_CLICKHOUSE_PASSWORD" "key" "db-password") | nindent 12 }}
+            {{- include "rp.env" (dict "root" . "name" "RINGPINE_SECRET_KEY" "key" "secret-key") | nindent 12 }}
+            {{- include "rp.env" (dict "root" . "name" "RINGPINE_ADMIN_PASSWORD" "key" "admin-password" "optional" true) | nindent 12 }}
+            {{- include "rp.env" (dict "root" . "name" "RINGPINE_INGEST_KEY" "key" "ingest-key" "optional" true) | nindent 12 }}
+            {{- include "rp.env" (dict "root" . "name" "RINGPINE_AI_KEY" "key" "ai-key" "optional" true) | nindent 12 }}
+            {{- if .Values.service.gelfPort }}
+            - { name: RINGPINE_GELF_PORT, value: {{ int .Values.service.gelfPort | quote }} }
+            {{- end }}
+            {{- if .Values.backup.s3.url }}
+            - { name: RINGPINE_BACKUP_S3_URL, value: {{ .Values.backup.s3.url | quote }} }
+            - { name: RINGPINE_BACKUP_S3_REGION, value: {{ .Values.backup.s3.region | quote }} }
+            {{- include "rp.env" (dict "root" . "name" "RINGPINE_BACKUP_S3_KEY" "key" "backup-s3-key") | nindent 12 }}
+            {{- include "rp.env" (dict "root" . "name" "RINGPINE_BACKUP_S3_SECRET" "key" "backup-s3-secret") | nindent 12 }}
+            {{- end }}
+            {{- range $k, $v := .Values.server.env }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+          startupProbe: { httpGet: { path: /health, port: http }, periodSeconds: 2, failureThreshold: 60 }
+          livenessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 15, timeoutSeconds: 5, failureThreshold: 4 }
+          readinessProbe: { httpGet: { path: /ready, port: http }, periodSeconds: 5, timeoutSeconds: 3 }
+          resources: {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - { name: queue, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes: [{ name: tmp, emptyDir: {} }]
+      {{- with .Values.server.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata: { name: queue }
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.server.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources: { requests: { storage: {{ .Values.server.persistence.size }} } }
+{{- if gt (int .Values.server.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $n }}
+  labels: {{- include "rp.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "rp.select" . | nindent 6 }}
+      app.kubernetes.io/component: server
+{{- end }}

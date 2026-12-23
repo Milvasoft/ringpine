@@ -1,0 +1,173 @@
+{{- if .Values.database.enabled }}
+{{- $n := include "rp.name" . }}
+{{- $db := .Values.database }}
+{{- $cluster := include "rp.clustered" . }}
+{{- if $db.replicas | int | eq 0 }}{{ fail "database.replicas must be at least 1" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-database
+  labels: {{- include "rp.labels" . | nindent 4 }}
+data:
+  logs.xml: | {{- .Files.Get "files/clickhouse.xml" | nindent 4 }}
+  {{- if .Values.cold.s3.url }}
+  cold.xml: |
+    <clickhouse>
+      <storage_configuration>
+        <disks>
+          <cold_s3>
+            <type>s3</type>
+            <endpoint>{{ .Values.cold.s3.url | trimSuffix "/" }}/</endpoint>
+            <access_key_id from_env="COLD_S3_KEY"/>
+            <secret_access_key from_env="COLD_S3_SECRET"/>
+          </cold_s3>
+          <cold_cache><type>cache</type><disk>cold_s3</disk><path>/var/lib/clickhouse/cold_cache/</path><max_size>{{ .Values.cold.s3.cacheSize }}</max_size></cold_cache>
+        </disks>
+        <policies>
+          <tiered>
+            <volumes><default><disk>default</disk></default><cold><disk>cold_cache</disk></cold></volumes>
+            <move_factor>0.1</move_factor>
+          </tiered>
+        </policies>
+      </storage_configuration>
+    </clickhouse>
+  {{- end }}
+  {{- if $cluster }}
+  cluster.xml: |
+    <clickhouse>
+      <zookeeper>
+        {{- range $i := until (int .Values.keeper.replicas) }}
+        <node><host>{{ $n }}-keeper-{{ $i }}.{{ $n }}-keeper.{{ $.Release.Namespace }}.svc.{{ $.Values.clusterDomain }}</host><port>9181</port></node>
+        {{- end }}
+      </zookeeper>
+      <interserver_http_host from_env="DB_HOST"/>
+      <interserver_http_credentials><user>replica</user><password from_env="CLICKHOUSE_PASSWORD"/></interserver_http_credentials>
+      <remote_servers>
+        <ringpine>
+          <secret from_env="CLICKHOUSE_PASSWORD"/>
+          {{- range $s := until (int $db.shards) }}
+          <shard>
+            <internal_replication>true</internal_replication>
+            {{- range $r := until (int $db.replicas) }}
+            <replica><host>{{ include "rp.dbhost" (dict "root" $ "shard" $s "replica" $r) }}</host><port>9000</port></replica>
+            {{- end }}
+          </shard>
+          {{- end }}
+        </ringpine>
+      </remote_servers>
+    </clickhouse>
+  {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-database
+  labels: {{- include "rp.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  # Replicas have to find each other before they are ready.
+  publishNotReadyAddresses: true
+  selector: {{- include "rp.select" . | nindent 4 }}
+    app.kubernetes.io/component: database
+  ports:
+    - { name: http, port: 8123 }
+    - { name: native, port: 9000 }
+    - { name: interserver, port: 9009 }
+{{- range $s := until (int $db.shards) }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $n }}-database-{{ $s }}
+  labels: {{- include "rp.labels" $ | nindent 4 }}
+spec:
+  serviceName: {{ $n }}-database
+  replicas: {{ $db.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "rp.select" $ | nindent 6 }}
+      app.kubernetes.io/component: database
+      shard: "{{ $s }}"
+  template:
+    metadata:
+      labels: {{- include "rp.labels" $ | nindent 8 }}
+        app.kubernetes.io/component: database
+        shard: "{{ $s }}"
+      annotations: { checksum/config: {{ toJson (list $db.shards $db.replicas $.Values.keeper.replicas $.Values.cold.s3 $.Chart.AppVersion) | sha256sum }} }
+    spec:
+      automountServiceAccountToken: false
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: { runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, fsGroup: 101, fsGroupChangePolicy: OnRootMismatch, seccompProfile: { type: RuntimeDefault } }
+      terminationGracePeriodSeconds: 120
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "rp.select" $ | nindent 14 }}
+              app.kubernetes.io/component: database
+              shard: "{{ $s }}"
+      containers:
+        - name: clickhouse
+          image: "{{ $db.image.repository }}:{{ $db.image.tag }}"
+          securityContext: {{- include "rp.restricted" $ | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 8123 }
+            - { name: native, containerPort: 9000 }
+            - { name: interserver, containerPort: 9009 }
+          env:
+            - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
+            - { name: DB_HOST, value: "$(POD_NAME).{{ $n }}-database.{{ $.Release.Namespace }}.svc.{{ $.Values.clusterDomain }}" }
+            - { name: CLICKHOUSE_USER, value: {{ $db.user | quote }} }
+            - { name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT, value: "1" }
+            {{- include "rp.env" (dict "root" $ "name" "CLICKHOUSE_PASSWORD" "key" "db-password") | nindent 12 }}
+            {{- if $.Values.cold.s3.url }}
+            {{- include "rp.env" (dict "root" $ "name" "COLD_S3_KEY" "key" "cold-s3-key") | nindent 12 }}
+            {{- include "rp.env" (dict "root" $ "name" "COLD_S3_SECRET" "key" "cold-s3-secret") | nindent 12 }}
+            {{- end }}
+          startupProbe: { httpGet: { path: /ping, port: http }, periodSeconds: 3, failureThreshold: 200 }
+          livenessProbe: { httpGet: { path: /ping, port: http }, periodSeconds: 15, timeoutSeconds: 10, failureThreshold: 6 }
+          readinessProbe: { httpGet: { path: /ping, port: http }, periodSeconds: 5, timeoutSeconds: 5 }
+          resources: {{- toYaml $db.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/clickhouse }
+            - { name: config, mountPath: /etc/clickhouse-server/config.d/logs.xml, subPath: logs.xml }
+            {{- if $.Values.cold.s3.url }}
+            - { name: config, mountPath: /etc/clickhouse-server/config.d/cold.xml, subPath: cold.xml }
+            {{- end }}
+            {{- if $cluster }}
+            - { name: config, mountPath: /etc/clickhouse-server/config.d/cluster.xml, subPath: cluster.xml }
+            {{- end }}
+      volumes: [{ name: config, configMap: { name: {{ $n }}-database } }]
+      {{- with $db.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $db.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $db.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources: { requests: { storage: {{ $db.persistence.size }} } }
+{{- if gt (int $db.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $n }}-database-{{ $s }}
+  labels: {{- include "rp.labels" $ | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "rp.select" $ | nindent 6 }}
+      app.kubernetes.io/component: database
+      shard: "{{ $s }}"
+{{- end }}
+{{- end }}
+{{- end }}

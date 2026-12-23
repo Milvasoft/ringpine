@@ -1,0 +1,14 @@
+{{- $n := include "rp.name" . }}
+{{- if .Values.ingress.enabled }}
+Open http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $n }} 8080:{{ .Values.service.port }}
+Then open http://localhost:8080
+{{- end }}
+
+User name: admin. The first password:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "rp.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+
+Applications in this cluster send logs to:
+  http://{{ $n }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+  {{ $n }}.{{ .Release.Namespace }}.svc:{{ .Values.service.grpcPort }} (OpenTelemetry over gRPC)

@@ -1,0 +1,102 @@
+{{- if include "rp.clustered" . }}
+{{- $n := include "rp.name" . }}
+{{- if eq (mod (int .Values.keeper.replicas) 2) 0 }}{{ fail "keeper.replicas must be odd: 1, 3 or 5" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-keeper
+  labels: {{- include "rp.labels" . | nindent 4 }}
+data:
+  keeper.xml: |
+    <clickhouse>
+      <logger><level>warning</level><console>1</console></logger>
+      <listen_host>0.0.0.0</listen_host>
+      <keeper_server>
+        <tcp_port>9181</tcp_port>
+        <server_id from_env="KEEPER_ID"/>
+        <log_storage_path>/var/lib/clickhouse-keeper/log</log_storage_path>
+        <snapshot_storage_path>/var/lib/clickhouse-keeper/snapshots</snapshot_storage_path>
+        <raft_configuration>
+          {{- range $i := until (int .Values.keeper.replicas) }}
+          <server><id>{{ add $i 1 }}</id><hostname>{{ $n }}-keeper-{{ $i }}.{{ $n }}-keeper.{{ $.Release.Namespace }}.svc.{{ $.Values.clusterDomain }}</hostname><port>9234</port></server>
+          {{- end }}
+        </raft_configuration>
+      </keeper_server>
+    </clickhouse>
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-keeper
+  labels: {{- include "rp.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {{- include "rp.select" . | nindent 4 }}
+    app.kubernetes.io/component: keeper
+  ports: [{ name: client, port: 9181 }, { name: raft, port: 9234 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $n }}-keeper
+  labels: {{- include "rp.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $n }}-keeper
+  replicas: {{ .Values.keeper.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "rp.select" . | nindent 6 }}
+      app.kubernetes.io/component: keeper
+  template:
+    metadata:
+      labels: {{- include "rp.labels" . | nindent 8 }}
+        app.kubernetes.io/component: keeper
+      annotations: { checksum/config: {{ .Values.keeper.replicas | toString | sha256sum }} }
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: { runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, fsGroup: 101, seccompProfile: { type: RuntimeDefault } }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "rp.select" . | nindent 14 }}
+              app.kubernetes.io/component: keeper
+      containers:
+        - name: keeper
+          image: "{{ .Values.keeper.image.repository }}:{{ .Values.keeper.image.tag }}"
+          # A keeper's number is its place in the StatefulSet.
+          command: [sh, -c, 'KEEPER_ID=$(( ${HOSTNAME##*-} + 1 )) exec clickhouse-keeper --config-file=/etc/keeper/keeper.xml']
+          securityContext: {{- include "rp.restricted" . | nindent 12 }}
+          ports: [{ name: client, containerPort: 9181 }, { name: raft, containerPort: 9234 }]
+          startupProbe: { tcpSocket: { port: client }, periodSeconds: 2, failureThreshold: 60 }
+          livenessProbe: { tcpSocket: { port: client }, periodSeconds: 15, failureThreshold: 4 }
+          resources: {{- toYaml .Values.keeper.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/clickhouse-keeper }
+            - { name: config, mountPath: /etc/keeper }
+      volumes: [{ name: config, configMap: { name: {{ $n }}-keeper } }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.keeper.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources: { requests: { storage: {{ .Values.keeper.persistence.size }} } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $n }}-keeper
+  labels: {{- include "rp.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "rp.select" . | nindent 6 }}
+      app.kubernetes.io/component: keeper
+{{- end }}

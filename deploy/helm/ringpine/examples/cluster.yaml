@@ -1,0 +1,3 @@
+# Two shards with two replicas each, three keepers and two log servers.
+server: { replicas: 2 }
+database: { shards: 2, replicas: 2 }

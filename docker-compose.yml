@@ -3,7 +3,7 @@ name: ringpine
 services:
   server:
     build: .
-    image: ringpine/server:0.2.0
+    image: ghcr.io/milvasoft/ringpine:0.3.0
     restart: unless-stopped
     depends_on:
       database: { condition: service_healthy }

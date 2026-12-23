@@ -1,0 +1,71 @@
+# helm install ringpine oci://ghcr.io/milvasoft/charts/ringpine
+# One server and one database by default. examples/cluster.yaml shows shards and replicas.
+
+image:
+  repository: ghcr.io/milvasoft/ringpine
+  tag: ""                 # the chart's appVersion when empty
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+server:
+  replicas: 1             # every server keeps its own disk queue; more servers take more lines
+  # Lines wait here while the database is away. The queue uses at most queueMaxMb of it.
+  persistence: { size: 20Gi, storageClass: "" }
+  queueMaxMb: 16384
+  retentionDays: 30       # only the first value; later it is changed under Settings → Retention
+  trustProxy: true        # an ingress is in front: take the client's address from X-Forwarded-For
+  env: {}                 # any other RINGPINE_… setting, e.g. RINGPINE_FLUSH_MS: "500"
+  resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { memory: 2Gi } }
+  nodeSelector: {}
+  tolerations: []
+
+service:
+  type: ClusterIP
+  port: 80
+  grpcPort: 4317          # OpenTelemetry over gRPC
+  gelfPort: 0             # e.g. 12201: GELF over UDP and TCP
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: logs.example.com
+  tls: []                 # - { secretName: logs-tls, hosts: [logs.example.com] }
+
+# Values left empty are generated once and kept: admin password, database password and the key that encrypts stored secrets.
+# With tools that only render the chart (Argo CD, "helm template") nothing can be kept: create the secret yourself and
+# name it here. Keys: db-password, secret-key, admin-password, and if used ingest-key, ai-key, backup-s3-key,
+# backup-s3-secret, cold-s3-key, cold-s3-secret.
+existingSecret: ""
+secrets: { adminPassword: "", dbPassword: "", secretKey: "", ingestKey: "", aiKey: "" }
+
+backup:
+  s3: { url: "", region: us-east-1, key: "", secret: "" }   # url: https://s3.example.com/bucket/folder
+
+# Old logs move to an S3 compatible store and stay searchable. Once used, it cannot be switched off.
+cold:
+  s3: { url: "", key: "", secret: "", cacheSize: 5Gi }
+
+database:
+  enabled: true           # false: use your own ClickHouse, with url, user and name below
+  image: { repository: clickhouse/clickhouse-server, tag: "26.8" }
+  shards: 1               # each shard holds a part of the lines
+  replicas: 1             # each replica holds the same lines; 2 or more survive the loss of a server
+  persistence: { size: 100Gi, storageClass: "" }
+  resources: { requests: { cpu: 500m, memory: 2Gi }, limits: { memory: 8Gi } }
+  nodeSelector: {}
+  tolerations: []
+  user: logs
+  name: logs
+  # Only for your own ClickHouse. "," between replicas, ";" between shards, then cluster is its name in remote_servers.
+  url: ""
+  cluster: ringpine
+
+# Used when there is more than one database server.
+keeper:
+  image: { repository: clickhouse/clickhouse-keeper, tag: "26.8" }
+  replicas: 3
+  persistence: { size: 5Gi, storageClass: "" }
+  resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
+
+clusterDomain: cluster.local
