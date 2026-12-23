@@ -11,5 +11,5 @@
   "composer": "milvasoft/ringpine",
   "gem": "ringpine-client",
   "crate": "ringpine-client",
-  "published": ["go"]
+  "published": ["dotnet", "mel", "nlog", "node", "browser", "python", "go", "php", "ruby"]
 }
