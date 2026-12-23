@@ -26,8 +26,9 @@ Kendi sunucuna tek komutla kurulan, açık kaynak bir log ürünü. Logu toplar,
 
 ```
 SDK / OTLP / CLEF ──► giriş ──► disk kuyruğu ──► işleyici ──► ClickHouse
-                      (kimlik,    (fsync,          (maskeleme,     (log, kalıp,
-                       sınır)      sonra 200)       kalıp, parti)   dakikalık sayaç)
+                      (kimlik,    (fsync,          (kalıp,        (log, kalıp,
+                       sınır,      sonra 200)       parti)         dakikalık sayaç)
+                       maskeleme)
                                                                        ▲
 arayüz ─┐                                                              │
 MCP ────┴──► sorgu API'si ──► olay paketi üretici ─────────────────────┘
