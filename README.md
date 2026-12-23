@@ -4,7 +4,7 @@
 
 When errors start, Ringpine compares the time before and after and shows which error is new, which deploy it began with, the file and line it comes from, and the services it reached. You read it on one page. Your AI agent gets the same facts as one small packet instead of thousands of raw lines: in a blind test it found the cause as often as with raw log search, 11 times out of 12, and used **7.7 times fewer tokens** ([method, results and limits](docs/olcumler.md), in Turkish).
 
-![The incident page: checkout 1.5.0 was deployed, and a coupon error in CartService.cs line 142 has appeared since](docs/images/incident.png)
+![Ringpine in 36 seconds: lines arrive live, a search leaves only the errors, one error shows the failing line of code, its request is followed through three services, the incident page shows what broke after the deploy, then the service map and a server](docs/images/tour.webp)
 
 It is open source and runs on your own server. No AI is needed to produce this page.
 
@@ -21,16 +21,6 @@ It is open source and runs on your own server. No AI is needed to produce this p
 - **Keeps what you choose.** Retention by project, service or level, backups, cold storage on S3, and a replicated database when one server is not enough.
 - **Collects** from .NET (Serilog, ILogger, NLog), Node, browser, Python, Java, Go, PHP, Ruby, Rust, OpenTelemetry and plain HTTP. Tools that already send to Elasticsearch, Loki, Splunk (HEC), Fluentd, Graylog (GELF), Seq or a syslog server only need a new address.
 - **Speaks** English, Turkish, Chinese and French.
-
-![The log page: search, filters by level and service, a chart of errors and warnings, and the lines](docs/images/logs.png)
-
-![A dashboard: errors, requests and p95 as numbers, errors by service over time, the most frequent error types, and durations](docs/images/dashboard.png)
-
-![A trace: the steps of one failed request in three services, and its log lines below](docs/images/trace.png)
-
-![The service map: which service calls which, with requests per minute, p95 and the share of errors](docs/images/map.png)
-
-![A server: CPU, load, memory, disks and network over six hours, with the moment of a deploy](docs/images/server.png)
 
 Status: 0.4, not yet used in production.
 
@@ -115,8 +105,6 @@ Add people under **Settings → Users**. A new user gets a temporary password an
 With a group list, roles are set again at every sign-in, so removing someone from the group is enough. Once single sign-on works you can switch password sign-in off. If that locks you out, start the server with `ADMIN_PASSWORD`: the first account can always sign in with it.
 
 ## Alerts
-
-![The alerts page: rules on the left, two of them recently fired, and the history on the right](docs/images/alerts.png)
 
 Two rules are on from the start: a new error, and trouble in the log server. Add your own under **Alerts**: more lines than usual, or none at all, for any search, or a metric or duration that passes a limit. While you write a rule the page shows how often it would have been true in the last day.
 
