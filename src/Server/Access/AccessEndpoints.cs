@@ -15,7 +15,7 @@ public static class AccessEndpoints
     public sealed record CodeRequest(string? Code, string? Password);
     public sealed record UserRequest(string? UserName, string? Name, string? Email, string[]? Roles, string? Password, bool? Active);
     public sealed record RoleRequest(string? Name, string? Description, string[]? Permissions, Limit[]? Limits = null);
-    public sealed record SsoRequest(string? Kind, string? Name, bool Enabled, string? Authority, string? ClientId, string? Secret, string? Scopes, string? GroupsClaim, bool AutoCreate, string? DefaultRole, string[]? Domains, GroupRole[]? Map, string? BaseDn, string? UserFilter);
+    public sealed record SsoRequest(string? Kind, string? Name, bool Enabled, string? Authority, string? ClientId, string? Secret, string? Scopes, string? GroupsClaim, bool AutoCreate, string? DefaultRole, string[]? Domains, GroupRole[]? Map, string? BaseDn, string? UserFilter, string? Metadata = null);
 
     /// <summary>Aynı adres ve kullanıcı adı için 5, aynı adresten toplam 40 yanlış deneme; sonra 5 dakika beklenir. Ofisteki tek kişi herkesi kilitlemez.</summary>
     private const int MaxFailures = 5, MaxFromAddress = 40;
@@ -55,9 +55,11 @@ public static class AccessEndpoints
         Failures.AddOrUpdate(key, (1, DateTime.UtcNow.AddMinutes(5)), (_, x) => (x.Until < DateTime.UtcNow ? 1 : x.Count + 1, DateTime.UtcNow.AddMinutes(5)));
     }
 
+    private static void Session(HttpContext c, MetaStore m, User u, string how) => c.Response.Cookies.Append(Guard.Cookie, m.NewSession(u, Activity.Ip(c), c.Request.Headers.UserAgent.ToString(), how), Cookie(c));
+
     private static void SignIn(HttpContext c, MetaStore m, User u, Activity log, string how)
     {
-        c.Response.Cookies.Append(Guard.Cookie, m.NewSession(u), Cookie(c));
+        Session(c, m, u, how);
         _ = log.Add(u.Id, u.Name, Activity.Ip(c), "auth.login", u.UserName, how, true);
         _ = Task.Run(async () => { try { await m.Put("seen", u.Id, $"\"{DateTime.UtcNow:O}\""); } catch (Exception e) when (e is HttpRequestException or ClickHouseException or TaskCanceledException) { /* son giriş zamanı yalnızca bilgidir */ } });
     }
@@ -70,7 +72,7 @@ public static class AccessEndpoints
             return Results.Json(new
             {
                 brand = Settings.Brand, ready = m.Ready, setup = m.Ready && !m.HasUsers, signedIn = u is not null, passwordLogin = m.General.PasswordLogin || m.Sso.Any(p => p is { Enabled: true, Kind: "ldap" }),
-                sso = m.Sso.Where(p => p is { Enabled: true, Kind: "oidc" }).Select(p => new { p.Id, p.Name }),
+                sso = m.Sso.Where(p => p is { Enabled: true, Kind: "oidc" or "saml" }).Select(p => new { p.Id, p.Name }),
                 user = u is null ? null : new { u.Id, u.UserName, u.Name, u.Email, roles = m.Roles.Where(r => u.Roles.Contains(r.Id)).Select(r => new { r.Id, r.Name }), permissions = m.ActorOf(u).Permissions, u.MustChange, hasPassword = u.Password.Length > 0, fixedPassword = u.Id == MetaStore.FirstUser && m.FixedPassword, twoStep = u.Totp.Length > 0, recoveryLeft = u.Recovery?.Length ?? 0, hide = u.Hide ?? [], links = u.Links.Select(l => l.Split('|')[0]) },
             });
         });
@@ -125,24 +127,48 @@ public static class AccessEndpoints
             SignIn(c, m, u!, log, how);
             return Results.NoContent();
         });
-        app.MapPost("/api/auth/logout", (HttpContext c) => { c.Response.Cookies.Delete(Guard.Cookie); return Results.NoContent(); });
+        app.MapPost("/api/auth/logout", async (HttpContext c, MetaStore m, CancellationToken ct) => { if (m.SessionUser(c.Request.Cookies[Guard.Cookie]) is not null) try { await m.CloseSession(MetaStore.SessionId(c.Request.Cookies[Guard.Cookie]), ct); } catch (Exception e) when (e is HttpRequestException or ClickHouseException) { /* kapandığı bellekte duruyor, yenilemede yazılır */ } c.Response.Cookies.Delete(Guard.Cookie); return Results.NoContent(); });
 
-        app.MapGet("/api/auth/sso/{id}", async (HttpContext c, MetaStore m, Sso sso, ILogger<Sso> log, string id, string? to, string? link, CancellationToken ct) =>
+        app.MapGet("/api/auth/sso/{id}", async (HttpContext c, MetaStore m, Sso sso, Saml saml, ILogger<Sso> log, string id, string? to, string? link, CancellationToken ct) =>
         {
-            if (m.Sso.FirstOrDefault(p => p.Id == id && p is { Enabled: true, Kind: "oidc" }) is not { } p) return Results.Redirect("/?sso=sso_failed");
+            if (m.Sso.FirstOrDefault(p => p.Id == id && p is { Enabled: true, Kind: "oidc" or "saml" }) is not { } p) return Results.Redirect("/?sso=sso_failed");
             // Bağlama isteğini yalnızca oturum sahibi başlatabilir: oturum çerezi başka siteden gelen istekte gönderilmez
             var me = link == "1" ? m.SessionUser(c.Request.Cookies[Guard.Cookie])?.Id : "";
             if (me is null) return Results.Redirect("/?sso=sso_expired");
-            try { return Results.Redirect(await sso.Begin(c, p, to, me, ct)); }
+            try { return Results.Redirect(p.Kind == "saml" ? await saml.Begin(c, p, to, me, ct) : await sso.Begin(c, p, to, me, ct)); }
+            catch (SsoException e) { log.LogWarning("SSO sign-in could not start: {Error}", e.Message); return Results.Redirect("/?sso=" + e.Code); }
             catch (Exception e) when (e is InvalidOperationException or HttpRequestException or IOException or OperationCanceledException) { log.LogWarning("SSO provider {Provider} is not reachable: {Error}", p.Name, e.Message.Split('\n')[0]); return Results.Redirect("/?sso=sso_down"); }
         });
-        app.MapGet(Sso.CallbackPath, async (HttpContext c, MetaStore m, Sso sso, Activity log, ILogger<Sso> trace, CancellationToken ct) =>
+        app.MapGet(Sso.CallbackPath, (HttpContext c, MetaStore m, Sso sso, Activity log, ILogger<Sso> trace, CancellationToken ct) => Finish(c, m, log, trace, sso.Finish, ct));
+        app.MapGet(Saml.FinishPath, (HttpContext c, MetaStore m, Saml saml, Activity log, ILogger<Sso> trace, CancellationToken ct) => Finish(c, m, log, trace, saml.Finish, ct));
+        app.MapGet(Saml.MetadataPath, (HttpContext c, Saml saml) => Results.Text(saml.Metadata(c), "application/samlmetadata+xml"));
+        app.MapPost(Saml.AcsPath, async (HttpContext c, Saml saml, Activity log, ILogger<Sso> trace, CancellationToken ct) =>
         {
             c.Response.Headers.CacheControl = "no-store";
-            try { var (u, p, back) = await sso.Finish(c, ct); SignIn(c, m, u, log, p.Name); return Results.Redirect(back); }
+            c.Response.StatusCode = 303;
+            var to = Saml.FinishPath;
+            try { await saml.Receive(c, ct); }
+            catch (SsoException e) { trace.LogWarning("SAML response was refused: {Code} {Why}", e.Code, e.Message); _ = log.Add("", "", Activity.Ip(c), "auth.failed", "SAML", e.Message.Length > 300 ? e.Message[..300] : e.Message, false); to = "/?sso=" + e.Code; }
+            catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException or InvalidOperationException) { trace.LogWarning("SAML sign-in failed: {Error}", e.Message.Split('\n')[0]); to = "/?sso=sso_down"; }
+            c.Response.Headers.Location = to;
+        }).DisableAntiforgery();
+
+        static async Task<IResult> Finish(HttpContext c, MetaStore m, Activity log, ILogger<Sso> trace, Func<HttpContext, CancellationToken, Task<(User User, SsoProvider Provider, string Return)>> finish, CancellationToken ct)
+        {
+            c.Response.Headers.CacheControl = "no-store";
+            try { var (u, p, back) = await finish(c, ct); SignIn(c, m, u, log, p.Name); return Results.Redirect(back); }
             catch (SsoException e) { trace.LogWarning("SSO sign-in was refused: {Code} {Why}", e.Code, e.Message); _ = log.Add("", "", Activity.Ip(c), "auth.failed", "SSO", e.Message, false); return Results.Redirect("/?sso=" + e.Code); }
             catch (Exception e) when (e is InvalidOperationException or HttpRequestException or IOException or OperationCanceledException or System.Text.Json.JsonException) { trace.LogWarning("SSO sign-in failed: {Error}", e.Message.Split('\n')[0]); return Results.Redirect("/?sso=sso_down"); }
-        });
+        }
+    }
+
+    private static IEnumerable<object> Shown(MetaStore m, User u, string current) => m.Sessions(u).Select(s => new { s.Id, s.Created, s.Used, s.Until, s.Ip, s.Agent, s.How, current = s.Id == current });
+    private static async Task<IResult> Close(HttpContext c, MetaStore m, Activity log, User u, string id, CancellationToken ct)
+    {
+        if (m.Sessions(u).All(s => s.Id != id)) return Results.NotFound();
+        await m.CloseSession(id, ct);
+        await log.Add(c, "user.session-close", u.UserName);
+        return Results.NoContent();
     }
 
     // ---- profil
@@ -164,7 +190,7 @@ public static class AccessEndpoints
             var next = u with { Password = MetaStore.HashPassword(Password(r.Password)), Stamp = Schema.NewSecret()[..16], MustChange = false };
             await m.Save("user", u.Id, next, ct);
             await log.Add(c, "user.password", u.UserName);
-            c.Response.Cookies.Append(Guard.Cookie, m.NewSession(next), Cookie(c)); // diğer oturumlar kapanır, bu açık kalır
+            Session(c, m, next, "password"); // diğer oturumlar kapanır, bu açık kalır
             return Results.NoContent();
         });
         me.MapPost("/sign-out-everywhere", async (HttpContext c, MetaStore m, Activity log, CancellationToken ct) =>
@@ -172,9 +198,11 @@ public static class AccessEndpoints
             var next = c.Me() with { Stamp = Schema.NewSecret()[..16] };
             await m.Save("user", next.Id, next, ct);
             await log.Add(c, "user.sign-out-everywhere", next.UserName);
-            c.Response.Cookies.Append(Guard.Cookie, m.NewSession(next), Cookie(c));
+            Session(c, m, next, "");
             return Results.NoContent();
         });
+        me.MapGet("/sessions", (HttpContext c, MetaStore m) => Results.Json(Shown(m, c.Me(), MetaStore.SessionId(c.Request.Cookies[Guard.Cookie]))));
+        me.MapDelete("/sessions/{id}", (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => Close(c, m, log, c.Me(), id, ct));
         me.MapPost("/two-step", (HttpContext c, MetaStore m, CodeRequest r) =>
         {
             var u = c.Me();
@@ -264,6 +292,8 @@ public static class AccessEndpoints
             await log.Add(c, "user.password", u.UserName);
             return Results.NoContent();
         });
+        api.MapGet("/{id}/sessions", (HttpContext c, MetaStore m, string id) => Results.Json(Shown(m, Target(c, m, id), c.Me().Id == id ? MetaStore.SessionId(c.Request.Cookies[Guard.Cookie]) : "")));
+        api.MapDelete("/{id}/sessions/{session}", (HttpContext c, MetaStore m, Activity log, string id, string session, CancellationToken ct) => Close(c, m, log, Target(c, m, id), session, ct));
         api.MapDelete("/{id}/two-step", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) =>
         {
             var u = Target(c, m, id);
@@ -359,7 +389,7 @@ public static class AccessEndpoints
     private static void Providers(WebApplication app)
     {
         var api = app.MapGroup("/api/sso").Need(Perm.Users);
-        api.MapGet("", (HttpContext c, MetaStore m, Sso sso) => Results.Json(new { callback = sso.PublicUrl(c) + Sso.CallbackPath, providers = m.Sso.Select(p => new { p.Id, p.Kind, p.Name, p.Enabled, p.Authority, p.ClientId, hasSecret = p.Secret.Length > 0, p.Scopes, p.GroupsClaim, p.AutoCreate, p.DefaultRole, p.Domains, p.Map, p.BaseDn, p.UserFilter, users = m.Users.Count(u => u.Links.Any(l => l.StartsWith(p.Id + "|", StringComparison.Ordinal))) }) }));
+        api.MapGet("", (HttpContext c, MetaStore m, Sso sso) => Results.Json(new { callback = sso.PublicUrl(c) + Sso.CallbackPath, samlEntity = sso.PublicUrl(c) + Saml.MetadataPath, samlAcs = sso.PublicUrl(c) + Saml.AcsPath, providers = m.Sso.Select(p => new { p.Id, p.Kind, p.Name, p.Enabled, p.Authority, p.ClientId, hasSecret = p.Secret.Length > 0, p.Scopes, p.GroupsClaim, p.AutoCreate, p.DefaultRole, p.Domains, p.Map, p.BaseDn, p.UserFilter, hasMetadata = p.Metadata.Length > 0, users = m.Users.Count(u => u.Links.Any(l => l.StartsWith(p.Id + "|", StringComparison.Ordinal))) }) }));
         api.MapPost("", async (HttpContext c, MetaStore m, Protector prot, Activity log, SsoRequest r, CancellationToken ct) => { var p = Build(c, m, prot, null, r); await m.Save("sso", p.Id, p, ct); await log.Add(c, "sso.create", p.Name, p.Kind); return Results.Json(new { p.Id }, statusCode: 201); });
         api.MapPut("/{id}", async (HttpContext c, MetaStore m, Protector prot, Activity log, string id, SsoRequest r, CancellationToken ct) =>
         {
@@ -377,7 +407,7 @@ public static class AccessEndpoints
             await log.Add(c, "sso.delete", p.Name);
             return Results.NoContent();
         });
-        api.MapPost("/test", async (HttpContext c, MetaStore m, Protector prot, Sso sso, [FromQuery] string? id, SsoRequest r, CancellationToken ct) => Results.Json(new { error = await sso.Test(Build(c, m, prot, m.Sso.FirstOrDefault(x => x.Id == id), r), ct) }));
+        api.MapPost("/test", async (HttpContext c, MetaStore m, Protector prot, Sso sso, Saml saml, [FromQuery] string? id, SsoRequest r, CancellationToken ct) => { var p = Build(c, m, prot, m.Sso.FirstOrDefault(x => x.Id == id), r); return Results.Json(new { error = p.Kind == "saml" ? await saml.Test(p, ct) : await sso.Test(p, ct) }); });
     }
 
     private static void KeepOneWayIn(MetaStore m, string id) { if (!m.General.PasswordLogin && !m.Sso.Any(x => x.Id != id && x.Enabled)) throw new ArgumentException("sso_last"); }
@@ -385,14 +415,17 @@ public static class AccessEndpoints
     private static SsoProvider Build(HttpContext c, MetaStore m, Protector prot, SsoProvider? old, SsoRequest r)
     {
         var kind = old?.Kind ?? r.Kind;
-        if (kind is not ("oidc" or "ldap")) throw new ArgumentException("kind must be oidc or ldap");
-        var ldap = kind == "ldap";
-        var url = ldap ? Outbound.Url(r.Authority, "ldap", "ldaps", "ldap") : Outbound.Url(r.Authority, "authority");
+        if (kind is not ("oidc" or "saml" or "ldap")) throw new ArgumentException("kind must be oidc, saml or ldap");
+        bool ldap = kind == "ldap", saml = kind == "saml";
+        // SAML'de adres ya da dosyanın kendisi verilir; yeni dosya gönderilmezse eskisi kalır, adres yazılırsa dosya bırakılır
+        var metadata = !saml || !string.IsNullOrWhiteSpace(r.Authority) ? "" : r.Metadata is { Length: > 0 } x ? x.Length <= 500_000 ? x : throw new ArgumentException("metadata_invalid") : old?.Metadata ?? "";
+        if (saml && metadata.Length == 0 && string.IsNullOrWhiteSpace(r.Authority)) throw new ArgumentException("metadata_required");
+        var url = metadata.Length > 0 ? "" : ldap ? Outbound.Url(r.Authority, "ldap", "ldaps", "ldap") : Outbound.Url(r.Authority, "authority");
         // Keşif adresinin tamamı yapıştırılırsa sonu atılır
         if (url.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal)) url = url[..^"/.well-known/openid-configuration".Length];
         if (ldap && r.Enabled && m.Sso.Any(x => x.Id != old?.Id && x is { Kind: "ldap", Enabled: true })) throw new ArgumentException("ldap_one");
         var client = Text(r.ClientId, 500);
-        if (!ldap && client.Length == 0) throw new ArgumentException("client_required");
+        if (!ldap && !saml && client.Length == 0) throw new ArgumentException("client_required");
         if (ldap && string.IsNullOrWhiteSpace(r.BaseDn)) throw new ArgumentException("base_required");
         if (ldap && r.UserFilter is { Length: > 0 } f && (!f.Contains("{0}") || !f.StartsWith('('))) throw new ArgumentException("filter_invalid");
         // Adres değişirse eski sır yeni adrese gönderilmez; yeniden girilmesi istenir
@@ -403,7 +436,7 @@ public static class AccessEndpoints
         var domains = (r.Domains ?? []).Select(d => d.Trim().TrimStart('@').ToLowerInvariant()).Where(d => d.Length > 0).Distinct().ToArray();
         // Herkesin hesap açabildiği sağlayıcıda alan adı sınırı olmadan kendiliğinden hesap açılmaz
         if (!ldap && r is { AutoCreate: true, Enabled: true } && domains.Length == 0 && (url == "https://accounts.google.com" || url.Contains("/common/") || url.Contains("/organizations/") || url.Contains("/consumers/"))) throw new ArgumentException("domain_required");
-        return new(old?.Id ?? Guid.NewGuid().ToString("N")[..12], kind, Required(Text(r.Name, 60), "name_required"), r.Enabled, url, client, secret, Text(r.Scopes, 300), Text(r.GroupsClaim, 100), r.AutoCreate, def, domains, map, Text(r.BaseDn, 500), Text(r.UserFilter, 500));
+        return new(old?.Id ?? Guid.NewGuid().ToString("N")[..12], kind, Required(Text(r.Name, 60), "name_required"), r.Enabled, url, client, secret, Text(r.Scopes, 300), Text(r.GroupsClaim, 100), r.AutoCreate, def, domains, map, Text(r.BaseDn, 500), Text(r.UserFilter, 500), metadata);
     }
 
     // ---- alan denetimleri

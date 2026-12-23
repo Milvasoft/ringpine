@@ -84,6 +84,8 @@ public sealed class Janitor(ClickHouse ch, MetaStore meta, Bootstrap boot, Setti
                             await Schema.ApplyRetention(_ch, _s, r, stop);
                             await Expire(r, stop);
                             await Shrink(r, stop);
+                            // Bir oturumun son kaydı en çok 14 gün geçerlidir; daha eskiler silinirken kapatılmış bir oturum geri gelemez
+                            if ((await _ch.Query($"SELECT 1 FROM {_ch.Db}.meta WHERE kind = 'session' AND updated < now() - INTERVAL {MetaStore.SessionDays + 1} DAY LIMIT 1", null, stop)).Count > 0) await Mutate("meta", $"DELETE WHERE kind = 'session' AND updated < now() - INTERVAL {MetaStore.SessionDays + 1} DAY", [], stop);
                             _applied = r;
                             _next = DateTime.UtcNow.AddMinutes(30);
                         }

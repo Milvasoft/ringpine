@@ -30,12 +30,16 @@ public sealed record Role(string Id, string Name, string Description, string[] P
     ];
 }
 
+/// <summary>Açık oturum. Numarası çerezdedir; kayıt silinince çerez geçersiz olur.</summary>
+/// <param name="Stamp">Açıldığı andaki oturum damgası; kullanıcınınki değiştiyse oturum kapanmıştır.</param>
+public sealed record Session(string Id, string UserId, string Stamp, DateTime Created, DateTime Until, DateTime Used, string Ip, string Agent, string How);
+
 public sealed record GroupRole(string Group, string Role);
 
-/// <summary>Dış kimlik sağlayıcı. LDAP'ta Authority sunucu adresi, ClientId bağlanan hesap, Secret onun parolasıdır.</summary>
+/// <summary>Dış kimlik sağlayıcı. SAML'de Authority bilgi dosyasının adresi, Metadata dosyanın kendisidir (biri dolu olur). LDAP'ta Authority sunucu adresi, ClientId bağlanan hesap, Secret onun parolasıdır.</summary>
 /// <param name="Domains">Boş değilse yalnızca bu e-posta alan adları girebilir.</param>
 /// <param name="Map">Boş değilse roller her girişte gruplara göre yeniden yazılır.</param>
-public sealed record SsoProvider(string Id, string Kind, string Name, bool Enabled, string Authority, string ClientId, string Secret, string Scopes, string GroupsClaim, bool AutoCreate, string DefaultRole, string[] Domains, GroupRole[] Map, string BaseDn = "", string UserFilter = "");
+public sealed record SsoProvider(string Id, string Kind, string Name, bool Enabled, string Authority, string ClientId, string Secret, string Scopes, string GroupsClaim, bool AutoCreate, string DefaultRole, string[] Domains, GroupRole[] Map, string BaseDn = "", string UserFilter = "", string Metadata = "");
 
 /// <summary>Bir rolün ya da anahtarın verdiği yetkiler ve geçerli oldukları yer.</summary>
 public sealed record Grant(IReadOnlySet<string> Permissions, Limit[]? Limits);

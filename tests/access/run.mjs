@@ -37,6 +37,15 @@ class Browser {
       const to = r.headers.get('location')
       if (to) { const u = new URL(to, r.url || B); if (u.origin === B && !u.pathname.startsWith('/api/')) return to; r = await this.go(u); continue }
       const html = await r.text(), action = html.match(/action="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
+      const hidden = [...html.matchAll(/<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"/gi)].map((m) => [m[1], m[2].replaceAll('&#x3D;', '=').replaceAll('&#x2B;', '+').replaceAll('&#43;', '+').replaceAll('&#61;', '=')])
+      if (hidden.some(([k]) => k === 'SAMLResponse')) {
+        // Tarayıcı, başka siteden gelen POST isteğine Lax çerezleri eklemez
+        const own = this.jar[B]; this.jar[B] = {}; this.saml = { url: action, body: new URLSearchParams(hidden) }
+        if (this.hold) return 'held'
+        r = await this.go(action, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'cross-site' }, body: this.saml.body })
+        this.jar[B] = { ...own, ...this.jar[B] }
+        continue
+      }
       if (!action) return `stopped: ${r.status} ${html.slice(0, 200)}`
       r = await this.go(action, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: user, password }) })
     }
@@ -61,7 +70,11 @@ try {
   const kcUser = (username, email, groups, verified = true) => ({ username, email, emailVerified: verified, enabled: true, firstName: username, lastName: 'Test', groups, credentials: [{ type: 'password', value: pw.ayse, temporary: false }] })
   writeFileSync(join(tmp, 'realm.json'), JSON.stringify({
     realm: 'test', enabled: true, sslRequired: 'none', groups: [{ name: 'log-admins' }, { name: 'others' }],
-    clients: [{ clientId: 'logs', secret: pw.client, enabled: true, standardFlowEnabled: true, redirectUris: [`${B}/api/auth/sso/callback`], attributes: { 'pkce.code.challenge.method': 'S256' }, protocolMappers: [{ name: 'groups', protocol: 'openid-connect', protocolMapper: 'oidc-group-membership-mapper', config: { 'claim.name': 'groups', 'full.path': 'false', 'id.token.claim': 'true', 'userinfo.token.claim': 'true' } }] }],
+    clients: [{
+      clientId: `${B}/api/auth/saml/metadata`, protocol: 'saml', enabled: true, redirectUris: [`${B}/api/auth/saml/acs`], fullScopeAllowed: true, defaultClientScopes: [],
+      attributes: { 'saml.assertion.signature': 'true', 'saml.server.signature': 'true', 'saml.client.signature': 'false', 'saml.authnstatement': 'true', 'saml_name_id_format': 'persistent', 'saml.force.post.binding': 'true', 'saml.signature.algorithm': 'RSA_SHA256' },
+      protocolMappers: [...['email', 'firstName', 'lastName'].map((a) => ({ name: a, protocol: 'saml', protocolMapper: 'saml-user-property-mapper', config: { 'user.attribute': a, 'attribute.name': a, 'attribute.nameformat': 'Basic' } })), { name: 'groups', protocol: 'saml', protocolMapper: 'saml-group-membership-mapper', config: { 'attribute.name': 'groups', 'attribute.nameformat': 'Basic', single: 'true', 'full.path': 'false' } }],
+    }, { clientId: 'logs', secret: pw.client, enabled: true, standardFlowEnabled: true, redirectUris: [`${B}/api/auth/sso/callback`], attributes: { 'pkce.code.challenge.method': 'S256' }, protocolMappers: [{ name: 'groups', protocol: 'openid-connect', protocolMapper: 'oidc-group-membership-mapper', config: { 'claim.name': 'groups', 'full.path': 'false', 'id.token.claim': 'true', 'userinfo.token.claim': 'true' } }] }],
     users: [kcUser('ayse', 'ayse@example.com', ['/log-admins']), kcUser('mehmet', 'mehmet@example.com', ['/others']), kcUser('dis', 'dis@elsewhere.test', []), kcUser('deniz', 'deniz@example.com', []), kcUser('sahte', 'kurban@example.com', [], false)],
   }))
   docker('run', '-d', '--name', `${N}-ch`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${pw.db}`, '--ulimit', 'nofile=262144', 'clickhouse/clickhouse-server:26.8')
@@ -183,6 +196,42 @@ try {
   ok('the first account still gets in', (await new Browser().login('selin', pw.first)).s === 204)
   ok('the last way in cannot be removed', (await admin.api(`/sso/${sid}`, 'DELETE')).d.error === 'sso_last')
   await admin.api('/settings/general', 'PUT', { passwordLogin: true, publicUrl: B, language: 'tr' })
+
+  // ---- SAML
+  const meta = `http://localhost:${KC}/realms/test/protocol/saml/descriptor`, sm = { kind: 'saml', name: 'Company SAML', enabled: true, authority: meta, autoCreate: true, defaultRole: 'viewer', domains: ['example.com'], map: [{ group: 'log-admins', role: 'admin' }] }
+  ok('saml: test accepts right settings', (await admin.api('/sso/test', 'POST', sm)).d.error === '', (await admin.api('/sso/test', 'POST', sm)).d)
+  ok('saml: test finds a wrong address', (await admin.api('/sso/test', 'POST', { ...sm, authority: `http://localhost:${KC}/realms/none` })).d.error !== '')
+  ok('saml: an address or a file is needed', (await admin.api('/sso', 'POST', { ...sm, authority: '' })).d.error === 'metadata_required')
+  ok('saml: a document type is not read', (await admin.api('/sso/test', 'POST', { ...sm, authority: '', metadata: '<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><a>&x;</a>' })).d.error.includes('DTD'))
+  const smId = (await admin.api('/sso', 'POST', sm)).d.id, spec = await (await new Browser().go('/api/auth/saml/metadata')).text()
+  ok('saml: own metadata', spec.startsWith('<?xml') && spec.includes(`entityID="${B}/api/auth/saml/metadata"`) && spec.includes(`${B}/api/auth/saml/acs`))
+  const s1 = new Browser(), sBack = await s1.sso(smId, 'ayse', pw.ayse, '?to=/patterns'), s1me = (await s1.api('/auth')).d.user
+  ok('saml: signs in, group gives the role', sBack === '/patterns' && s1me?.email === 'ayse@example.com' && s1me.name === 'ayse Test', { sBack, s1me, out: out.slice(-600) })
+  ok('saml: other domain is refused', (await new Browser().sso(smId, 'dis', pw.ayse)) === '/?sso=sso_domain')
+  const post = (b, body) => b.go('/api/auth/saml/acs', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body }).then((r) => r.headers.get('location'))
+  // Saldırgan kendi cevabını başkasının tarayıcısına yollar: istek o tarayıcıdan başlamadığı için girilmez
+  const stolen = new Browser(); ok('saml: an answer does not work in another browser', (await post(stolen, s1.saml.body)) === '/api/auth/saml/finish' && (await stolen.go('/api/auth/saml/finish')).headers.get('location') === '/?sso=sso_expired' && !(await stolen.api('/auth')).d.signedIn)
+  const held = new Browser(); held.hold = true; await held.sso(smId, 'mehmet', pw.ayse)
+  const xml = Buffer.from(held.saml.body.get('SAMLResponse'), 'base64').toString(), forge = (x) => new URLSearchParams({ SAMLResponse: Buffer.from(x).toString('base64'), RelayState: smId })
+  ok('saml: a changed answer is refused', xml.includes('mehmet@example.com') && (await post(new Browser(), forge(xml.replaceAll('mehmet@example.com', 'ayse@example.com')))) === '/?sso=sso_failed')
+  ok('saml: an unsigned answer is refused', (await post(new Browser(), forge(xml.replace(/<dsig:Signature[\s\S]*?<\/dsig:Signature>/g, '')))) === '/?sso=sso_failed')
+  ok('saml: broken input is refused', (await post(new Browser(), forge('<a/>'))) === '/?sso=sso_failed' && (await post(new Browser(), new URLSearchParams({ SAMLResponse: '%%%', RelayState: smId }))) === '/?sso=sso_failed' && (await post(new Browser(), new URLSearchParams({ RelayState: 'x' }))) === '/?sso=sso_expired')
+  ok('saml: the file can be given instead of the address', (await admin.api(`/sso/${smId}`, 'PUT', { ...sm, authority: '', metadata: await (await fetch(meta)).text() })).s === 204 && (await new Browser().sso(smId, 'ayse', pw.ayse)) === '/')
+  ok('saml: the file stays when it is not sent again', (await admin.api(`/sso/${smId}`, 'PUT', { ...sm, authority: '', name: 'SAML 2' })).s === 204 && (await admin.api('/sso')).d.providers.find((x) => x.id === smId).hasMetadata === true && (await new Browser().sso(smId, 'ayse', pw.ayse)) === '/')
+  await admin.api(`/sso/${smId}`, 'DELETE')
+
+  // ---- açık oturumlar
+  const o1 = new Browser(), o2 = new Browser(); await o1.login('selin', pw.first); await o2.login('selin', pw.first)
+  const mine = (await o1.api('/me/sessions')).d, second = (await o2.api('/me/sessions')).d.find((x) => x.current)
+  ok('sessions: listed, the current one is marked', mine.length >= 2 && mine.filter((x) => x.current).length === 1 && second && second.id !== mine.find((x) => x.current).id && mine[0].how === 'password' && mine[0].ip.length > 0, mine)
+  ok('sessions: one can be closed', (await o1.api(`/me/sessions/${second.id}`, 'DELETE')).s === 204 && (await o2.api('/me/sessions')).s === 401 && (await o1.api('/me/sessions')).s === 200)
+  ok("sessions: another user's session is out of reach", (await viaLink.api(`/me/sessions/${(await o1.api('/me/sessions')).d[0].id}`, 'DELETE')).s === 404)
+  ok('sessions: an administrator can close them', (await admin.api(`/users/${veliId}/sessions`)).d.length > 0 && (await (async () => { for (const x of (await admin.api(`/users/${veliId}/sessions`)).d) if ((await admin.api(`/users/${veliId}/sessions/${x.id}`, 'DELETE')).s !== 204) return false; return true })()) && (await v2.api('/me/sessions')).s === 401)
+  await veli.login('veli', veliPw)
+  const copy = { ...o1.jar[B] }; await o1.api('/auth/logout', 'POST'); o1.jar[B] = copy
+  ok('sessions: signing out ends the cookie', (await o1.api('/me/sessions')).s === 401)
+  await sleep(6500)
+  ok('sessions: kept in the database', Number(await sql("SELECT count() FROM main.meta FINAL WHERE kind = 'session' AND deleted = 0")) > 0 && (await admin.api('/me/sessions')).s === 200)
 
   // ---- LDAP
   const ldif = `dn: uid=zeynep,dc=example,dc=org\nobjectClass: inetOrgPerson\nuid: zeynep\ncn: Zeynep Kaya\nsn: Kaya\ndisplayName: Zeynep Kaya\nmail: zeynep@example.com\nuserPassword: ${pw.ayse}\n`

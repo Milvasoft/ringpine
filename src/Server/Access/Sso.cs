@@ -44,13 +44,15 @@ public sealed class Sso(MetaStore meta, Protector protector, ILogger<Sso> log)
     public async Task<string> Begin(HttpContext c, SsoProvider p, string? back, string link, CancellationToken ct)
     {
         var o = await Discover(p, ct);
-        // Yalnızca kendi sitemizdeki yola dönülür
-        if (back is null || !back.StartsWith('/') || back.StartsWith("//", StringComparison.Ordinal) || back.Contains('\\') || back.Length > 500) back = "/";
+        back = Local(back);
         var s = new State(p.Id, Random(), Random(), Random(), back, link, PublicUrl(c) + CallbackPath, DateTime.UtcNow.AddMinutes(10));
         c.Response.Cookies.Append(StateCookie, _meta.Seal(JsonSerializer.Serialize(s)), new() { HttpOnly = true, SameSite = SameSiteMode.Lax, Secure = s.Redirect.StartsWith("https:", StringComparison.OrdinalIgnoreCase), Path = CallbackPath, MaxAge = TimeSpan.FromMinutes(10) });
         var q = new Dictionary<string, string> { ["client_id"] = p.ClientId, ["response_type"] = "code", ["response_mode"] = "query", ["scope"] = Scopes(p), ["redirect_uri"] = s.Redirect, ["state"] = s.Value, ["nonce"] = s.Nonce, ["code_challenge"] = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(s.Verifier))), ["code_challenge_method"] = "S256" };
         return o.AuthorizationEndpoint + (o.AuthorizationEndpoint.Contains('?') ? '&' : '?') + string.Join('&', q.Select(x => x.Key + "=" + Uri.EscapeDataString(x.Value)));
     }
+
+    /// <summary>Yalnızca kendi sitemizdeki yola dönülür.</summary>
+    internal static string Local(string? back) => back is null || !back.StartsWith('/') || back.StartsWith("//", StringComparison.Ordinal) || back.Contains('\\') || back.Any(char.IsControl) || back.Length > 500 ? "/" : back;
 
     private static string Scopes(SsoProvider p) => string.Join(' ', ("openid " + (p.Scopes.Length > 0 ? p.Scopes : "profile email")).Split(' ', StringSplitOptions.RemoveEmptyEntries).Distinct());
 
