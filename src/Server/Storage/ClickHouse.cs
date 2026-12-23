@@ -26,6 +26,8 @@ public sealed class DbHost(int shard, int replica, string url)
     public string Name { get; } = new Uri(url).Authority;
     /// <summary>2: iyi. 1: açık ama geride ya da yazmaya kapalı. 0: ulaşılamıyor.</summary>
     public int State = 2;
+    /// <summary>Tablosu ya da görünümü eksik: diskini kaybetmiş ve henüz onarılmamış. Buraya yazılan satır sayaçlara geçmezdi, bu yüzden yazılmaz.</summary>
+    public volatile bool Bare;
     public string Error = "";
     public long Tried;
 }
@@ -100,22 +102,24 @@ public sealed class ClickHouse
 
     /// <summary>
     /// Kümedeki her sunucuya bakar. Geri gelen kopya, eksik satırları alana kadar kullanılmaz.
-    /// Kapalıyken geri gelen varsa doğru döner: tabloları eksik olabilir.
+    /// Kapalıyken geri gelen ya da tablosu, görünümü eksik olan varsa doğru döner: <see cref="Schema.Apply"/> çalışmalıdır.
     /// </summary>
     public async Task<bool> Watch(CancellationToken ct)
     {
         if (!Cluster) return false;
+        var need = Schema.Names(_s);
         var back = await Task.WhenAll(Hosts.Select(async h =>
         {
             try
             {
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 limit.CancelAfter(TimeSpan.FromSeconds(8));
-                var r = (await Read(h, "SELECT count() AS n, max(absolute_delay) AS late, max(is_readonly OR is_session_expired) AS ro, sumIf(inserts_in_queue, table = 'meta') AS meta FROM system.replicas WHERE database = {db:String}", new Dictionary<string, object> { ["db"] = Db }, 6, limit.Token))[0];
+                var r = (await Read(h, "SELECT (SELECT count() FROM system.tables WHERE database = {db:String} AND name IN ({need:Array(String)})) AS n, max(absolute_delay) AS late, max(is_readonly OR is_session_expired) AS ro, sumIf(inserts_in_queue, table = 'meta') AS meta FROM system.replicas WHERE database = {db:String}", new Dictionary<string, object> { ["db"] = Db, ["need"] = need }, 6, limit.Token))[0];
                 double N(string k) => double.Parse(r.GetProperty(k).ToString(), CultureInfo.InvariantCulture);
                 var was = h.State;
+                h.Bare = N("n") < need.Length;
                 if (N("ro") > 0) Mark(h, 1, "Keeper is not reachable, the server accepts no writes");
-                else if (was < 2 && N("n") == 0) Mark(h, 1, "tables are missing");
+                else if (h.Bare) Mark(h, 1, "tables are missing");
                 else if (was < 2 && N("late") > 10) Mark(h, 1, $"catching up, {N("late"):0} s behind");
                 else
                 {
@@ -123,7 +127,7 @@ public sealed class ClickHouse
                     if (was < 2 && N("meta") > 0) { Mark(h, 1, "catching up"); await Run(h, $"SYSTEM SYNC REPLICA {Db}.meta LIGHTWEIGHT", limit.Token); }
                     Mark(h, 2, "");
                 }
-                return was == 0 || h.Error == "tables are missing";
+                return was == 0 || h.Bare;
             }
             catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or IOException or OperationCanceledException or ClickHouseException) { if (h.Error != "catching up") Mark(h, 0, e.Message); return false; }
         }));
@@ -159,7 +163,9 @@ public sealed class ClickHouse
 
     /// <summary>Tek parçanın etkin kopyasında çalıştırır; parça verilmezse ayarların durduğu ilk parçada.</summary>
     public Task Execute(string sql, CancellationToken ct = default, string extra = "", IReadOnlyDictionary<string, object>? args = null, int shard = 0) =>
-        Try(shard, false, async h => { await Run(h, sql, ct, extra, args); return true; }, ct);
+        Try(shard, false, async h => { if (sql.StartsWith("INSERT INTO ", StringComparison.Ordinal)) Whole(h); await Run(h, sql, ct, extra, args); return true; }, ct);
+
+    private static void Whole(DbHost h) { if (h.Bare) throw new ClickHouseException(60, "tables are missing"); }
 
     /// <summary>Her parçanın bir kopyasında: satır silme, bölüm atma, sütun ve süre değişikliği. Diğer kopyalara veritabanı taşır.</summary>
     public async Task OnShards(string sql, CancellationToken ct = default, string extra = "", IReadOnlyDictionary<string, object>? args = null) { for (var i = 0; i < Shards; i++) await Execute(sql, ct, extra, args, i); }
@@ -233,8 +239,11 @@ public sealed class ClickHouse
         var quorum = _shards[shard].Length > 2 ? "&insert_quorum=auto&insert_quorum_timeout=20000" : "";
         // Her tablo Keeper'a ayrı yazar; art arda beklemek yerine birlikte beklerler
         if (Cluster) quorum += "&parallel_view_processing=1";
+        // Onarılmamış kopya: hiç gönderilmemiş sayılır, parti sağlam bir parçaya gidebilir ya da kuyrukta bekler
+        if (Active(shard).Bare) throw new HttpRequestException(HttpRequestError.ConnectionError, "tables are missing");
         return Try(shard, true, async h =>
         {
+            Whole(h);
             using var q = Request(h, $"query={sql}&insert_deduplication_token={Uri.EscapeDataString(token)}&insert_deduplicate=1&deduplicate_blocks_in_dependent_materialized_views=1&async_insert=0&input_format_parallel_parsing=0&max_insert_block_size=20000000&max_partitions_per_insert_block=5000&wait_end_of_query=1&http_max_field_value_size=1048576{quorum}", rows());
             var began = System.Diagnostics.Stopwatch.GetTimestamp();
             using var r = await _http.SendAsync(q, ct);

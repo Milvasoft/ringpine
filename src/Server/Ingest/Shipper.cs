@@ -86,13 +86,16 @@ public sealed class Bootstrap(ClickHouse ch, MetaStore meta, Settings settings, 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         _meta.LoadCache();
+        var repair = false;
         while (!stop.IsCancellationRequested)
         {
             try
             {
                 if (!_ready.Task.IsCompleted) { await Schema.Apply(_ch, _s, stop); _log.LogInformation("Database schema is ready"); }
                 // Boş diskle geri gelen bir kopyanın tabloları yeniden kurulur, verisini diğer kopyadan alır
-                if (await _ch.Watch(stop)) await Schema.Apply(_ch, _s, stop);
+                // Onarım yarıda kalırsa bitene kadar yinelenir; geri yükleme sürerken tablolara dokunulmaz
+                repair |= await _ch.Watch(stop);
+                if (repair && !Paused) { await Schema.Apply(_ch, _s, stop); repair = false; }
                 await _meta.Refresh(stop);
                 DatabaseUp = true;
                 _ready.TrySetResult();

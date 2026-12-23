@@ -226,6 +226,10 @@ public static class Schema
             """;
     }
 
+    /// <summary>Her sunucuda bulunması gereken tablolar ve görünümler.</summary>
+    public static string[] Names(Settings s) => [.. Statements(s, s.Database).Select(NameOf), .. Views(s.Database).Select(v => v.Table + "_mv")];
+    private static string NameOf(string sql) => System.Text.RegularExpressions.Regex.Match(sql, @"EXISTS \w+\.(\w+)").Groups[1].Value;
+
     /// <summary>Loglardan türeyen tabloları besleyen görünümler. Sorgusu değişen görünüm yerinde güncellenir, arada satır kaçmaz.</summary>
     private static (string Table, string Query)[] Views(string db) =>
     [
@@ -284,7 +288,7 @@ public static class Schema
             }
         await Task.WhenAll(Statements(s, db).Select(async sql =>
         {
-            var table = System.Text.RegularExpressions.Regex.Match(sql, @"EXISTS \w+\.(\w+)").Groups[1].Value;
+            var table = NameOf(sql);
             var ids = hosts.Where(h => have.ContainsKey((h, table))).Select(h => have[(h, table)]).Distinct().ToArray();
             if (ids.Length > 1) throw new ClickHouseException(0, $"{table} is not the same table on every database server; remove the database {db} from the server that was away and it will be filled again");
             // Kimlik ada bağlıdır: aynı anda açılan iki sunucu aynı tabloyu kurar
