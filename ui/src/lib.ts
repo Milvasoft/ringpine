@@ -1,0 +1,102 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+
+declare const __BRAND__: { name: string; slug: string; envPrefix: string; npmScope: string; nugetPrefix: string; pypi: string; mavenGroup: string; goModule: string; composer: string; gem: string; crate: string; published: boolean }
+export const brand = __BRAND__
+
+export type Level = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'
+export interface Log {
+  id: string; ts: string; level: Level; service: string; env: string; host: string; version: string; commit: string; pattern_id: string; template: string; message: string
+  trace_id: string; span_id: string; exception_type: string; exception: string; source_file: string; source_line: number; source_function: string; duration_ms: number | null; attrs: Record<string, string>
+}
+export interface Pattern {
+  env: string; service: string; pattern_id: string; template: string; level: Level; exception_type: string; source_file: string; source_line: number; source_function: string
+  first_seen: string; last_seen: string; first_version: string; first_commit: string; total: string; count: string; before: string; expected: number; is_new: number; no_history: number; /** Önceki ve şimdiki pencere, eşit parçalar halinde; ilk split tanesi öncesi */ trend?: number[]; split?: number
+}
+export interface Deploy { service: string; env: string; version: string; commit: string; previousVersion: string; previousCommit: string; time: string; source: string; url: string; message: string; files: string[] }
+export interface Resolution { id: string; patternId: string; service: string; template: string; cause: string; fix: string; commit: string; by: string; time: string }
+export interface Bucket { t: string; level: Level; n: string }
+export interface Histogram { from: string; to: string; step: number; rows: Bucket[] }
+
+export class ApiError extends Error {
+  status: number
+  position?: number
+  constructor(status: number, message: string, position?: number) { super(message); this.status = status; this.position = position }
+}
+
+export async function api<T>(path: string, init?: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
+  let r: Response
+  try {
+    r = await fetch('/api' + path, { method: init?.method ?? 'GET', signal: init?.signal, headers: init?.body ? { 'content-type': 'application/json' } : undefined, body: init?.body ? JSON.stringify(init.body) : undefined })
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e
+    throw new ApiError(0, 'offline')
+  }
+  if (r.status === 401 && !path.startsWith('/auth')) window.dispatchEvent(new Event('signed-out'))
+  const text = await r.text()
+  let data: unknown
+  try { data = text ? JSON.parse(text) : undefined } catch { data = undefined }
+  if (!r.ok) { const d = data as { error?: string; position?: number } | undefined; throw new ApiError(r.status, d?.error ?? `http_${r.status}`, d?.position) }
+  return data as T
+}
+
+/** Yolu değişince yeniden yükler, eski isteği iptal eder. Yeni veri gelene kadar eskisi ekranda kalır. */
+export function useApi<T>(path: string | null, every = 0) {
+  const [s, set] = useState<{ data?: T; error?: ApiError; loading: boolean }>({ loading: path !== null })
+  const [n, bump] = useState(0)
+  const quiet = useRef(false), busy = useRef(false)
+  useEffect(() => {
+    if (path === null) { set({ loading: false }); return }
+    const c = new AbortController()
+    if (!quiet.current) set((x) => ({ ...x, loading: true, error: undefined }))
+    quiet.current = false; busy.current = true
+    api<T>(path, { signal: c.signal }).finally(() => { if (!c.signal.aborted) busy.current = false }).then((data) => set({ data, loading: false }), (error) => { if (error.name !== 'AbortError') set((x) => ({ data: x.data, error, loading: false })) })
+    return () => c.abort()
+  }, [path, n])
+  useEffect(() => {
+    if (!every || path === null) return
+    const t = setInterval(() => { if (!document.hidden && !busy.current) { quiet.current = true; bump((x) => x + 1) } }, every)
+    return () => clearInterval(t)
+  }, [every, path])
+  return { ...s, reload: useCallback(() => bump((x) => x + 1), []) }
+}
+
+// ---- adres çubuğu tek durum kaynağıdır: her görünüm bağlantı olarak paylaşılabilir
+const listeners = new Set<() => void>()
+const notify = () => listeners.forEach((l) => l())
+window.addEventListener('popstate', notify)
+export function go(url: string, replace = false) { if (url === location.pathname + location.search) return; history[replace ? 'replaceState' : 'pushState'](null, '', url); notify(); if (!replace && !url.startsWith(location.pathname + '?')) document.querySelector('main')?.scrollTo(0, 0) }
+export function useLocation() {
+  const url = useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, () => location.pathname + location.search)
+  const u = new URL(url, location.origin)
+  return { path: u.pathname, params: u.searchParams }
+}
+export function setParams(change: Record<string, string | null | undefined>, replace = false) {
+  const p = new URLSearchParams(location.search)
+  for (const [k, v] of Object.entries(change)) if (v) p.set(k, v); else p.delete(k)
+  const s = p.toString()
+  go(location.pathname + (s ? '?' + s : ''), replace)
+}
+export const qs = (o: Record<string, string | number | null | undefined>) => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== null && v !== undefined && v !== '') p.set(k, String(v)); const s = p.toString(); return s ? '?' + s : '' }
+export function useRange(fallback = '1h') { const { params } = useLocation(); return { from: params.get('from') ?? fallback, to: params.get('to') ?? '' } }
+
+export function useMedia(q: string) {
+  const [on, set] = useState(() => matchMedia(q).matches)
+  useEffect(() => { const m = matchMedia(q), f = () => set(m.matches); f(); m.addEventListener('change', f); return () => m.removeEventListener('change', f) }, [q])
+  return on
+}
+export function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
+  const [v, set] = useState<T>(() => { try { const s = localStorage.getItem(key); return s ? JSON.parse(s) : initial } catch { return initial } })
+  return [v, (x) => { set(x); try { localStorage.setItem(key, JSON.stringify(x)) } catch { /* gizli sekme */ } }]
+}
+
+/** Arama dilinde güvenli değer: boşluk veya özel karakter varsa tırnaklanır. */
+export const quote = (v: string) => (/^[\p{L}\p{N}_.\-/]+$/u.test(v) ? v : `"${v.replace(/[\\"]/g, '\\$&')}"`)
+export const addFilter = (q: string, f: string) => (q.trim() ? (/\bor\b/i.test(q) ? `(${q.trim()}) and ${f}` : `${q.trim()} and ${f}`) : f)
+/** Tarayıcı panoyu yalnızca https ve localhost'ta açar; iç ağda http ile kurulan sunucuda eski yola düşülür. */
+export async function copy(text: string) {
+  if (navigator.clipboard) try { return await navigator.clipboard.writeText(text) } catch { /* izin yok: eski yol */ }
+  const x = document.createElement('textarea'), was = document.activeElement as HTMLElement | null
+  x.value = text; x.style.cssText = 'position:fixed;opacity:0'; document.body.append(x); x.select()
+  const ok = document.execCommand('copy'); x.remove(); was?.focus()
+  if (!ok) throw new Error('copy failed')
+}

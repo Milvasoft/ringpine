@@ -1,0 +1,22 @@
+<clickhouse>
+  <!-- Leaves room for the operating system and the log server on the same machine. -->
+  <max_server_memory_usage_to_ram_ratio>0.6</max_server_memory_usage_to_ram_ratio>
+  <mark_cache_size>536870912</mark_cache_size>
+  <logger><level>warning</level><console>1</console></logger>
+  <!-- ClickHouse's own diagnostic tables would grow without limit. -->
+  <query_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></query_log>
+  <query_thread_log remove="1"/>
+  <query_views_log remove="1"/>
+  <trace_log remove="1"/>
+  <text_log remove="1"/>
+  <metric_log remove="1"/>
+  <asynchronous_metric_log remove="1"/>
+  <processors_profile_log remove="1"/>
+  <part_log remove="1"/>
+  <latency_log remove="1"/>
+  <query_metric_log remove="1"/>
+  <asynchronous_insert_log remove="1"/>
+  <blob_storage_log remove="1"/>
+  <session_log remove="1"/>
+  <background_schedule_pool_log remove="1"/>
+</clickhouse>

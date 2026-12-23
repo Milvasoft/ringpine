@@ -1,0 +1,312 @@
+using System.Buffers;
+using System.Text;
+using LogServer;
+using LogServer.Ingest;
+using LogServer.Query;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Server.Tests;
+
+public class PatternTests
+{
+    [Theory]
+    [InlineData(3600, 3600, 12, 24)]
+    [InlineData(900, 900, 7, 14)]
+    [InlineData(3600, 300, 22, 24)]
+    [InlineData(86400, 1209600, 2, 24)]
+    [InlineData(60, 60, 1, 2)]
+    public void Trend_parts_follow_window_lengths(double before, double after, int split, int parts) => Assert.Equal((split, parts), LogServer.Query.LogQueries.TrendParts(before, after));
+
+    [Theory]
+    [InlineData("User 42 signed in from 10.0.0.7", "User 981 signed in from 203.0.113.20")]
+    [InlineData("GET /api/orders/9312/items took 14ms", "GET /api/orders/77/items took 2031ms")]
+    [InlineData("Order ORD-18273 failed", "Order ORD-9 failed")]
+    [InlineData("trace 0af7651916cd43dd8448eb211c80319c done", "trace deadbeefdeadbeefdeadbeefdeadbeef done")]
+    [InlineData("Column 'discount_v2' missing", "Column 'price' missing")]
+    [InlineData("sizes 1, 2, 3 ok", "sizes 4, 5 ok")]
+    [InlineData("mail <email:1a2b3c4d> bounced", "mail <email:99998888> bounced")]
+    public void Same_pattern(string a, string b) => Assert.Equal(PatternExtractor.Normalize(a), PatternExtractor.Normalize(b));
+
+    [Theory]
+    [InlineData("GET /api/orders/9312 failed", "GET /api/users/9312 failed")]
+    [InlineData("Payment captured", "Payment refused")]
+    [InlineData("can't open file", "can't close file")]
+    public void Different_pattern(string a, string b) => Assert.NotEqual(PatternExtractor.Normalize(a), PatternExtractor.Normalize(b));
+
+    [Fact]
+    public void Interpolated_text_sent_as_template_is_still_one_pattern()
+    {
+        var a = new LogEvent { Template = "Thumbnail for upload ebc75012 could not be made", Message = "x" }; var b = new LogEvent { Template = "Thumbnail for upload 25e71212 could not be made", Message = "x" };
+        Assert.Equal("Thumbnail for upload <*> could not be made", PatternExtractor.Apply(a)); PatternExtractor.Apply(b);
+        Assert.Equal(a.PatternId, b.PatternId);
+        Assert.Equal("Item {0} of 3", PatternExtractor.Apply(new LogEvent { Template = "Item {0} of 3", Message = "x" }));
+    }
+
+    [Fact]
+    public void Keeps_endpoint_and_version_segment() => Assert.Equal("GET /api/v1/orders/<*>/items", PatternExtractor.Normalize("GET /api/v1/orders/9312/items"));
+
+    [Fact]
+    public void Generic_catch_message_is_split_by_exception()
+    {
+        var a = new LogEvent { Message = "Unhandled exception", Exception = "System.NullReferenceException: x\n   at Shop.A.B() in /src/A.cs:line 4" };
+        var b = new LogEvent { Message = "Unhandled exception", Exception = "System.TimeoutException: x\n   at Shop.C.D() in /src/C.cs:line 9" };
+        PatternExtractor.Apply(a); PatternExtractor.Apply(b);
+        Assert.NotEqual(a.PatternId, b.PatternId);
+    }
+
+    [Fact]
+    public void Line_number_change_keeps_the_pattern()
+    {
+        LogEvent E(int line) => new() { Message = "boom", Exception = $"System.InvalidOperationException: x\n   at Shop.A.B() in /src/A.cs:line {line}" };
+        var a = E(10); var b = E(14);
+        PatternExtractor.Apply(a); PatternExtractor.Apply(b);
+        Assert.Equal(a.PatternId, b.PatternId);
+    }
+
+    [Fact]
+    public void Limiter_counts_overflow()
+    {
+        var l = new PatternLimiter(2);
+        Assert.True(l.Admit("s", 1)); Assert.True(l.Admit("s", 2)); Assert.False(l.Admit("s", 3)); Assert.True(l.Admit("s", 1)); Assert.True(l.Admit("other", 3));
+        Assert.Equal(1, l.Overflow);
+    }
+
+    [Fact]
+    public void Level_is_part_of_the_pattern()
+    {
+        var ok = new LogEvent { Message = "HTTP GET /a responded 200", Level = "info" };
+        var bad = new LogEvent { Message = "HTTP GET /a responded 500", Level = "error" };
+        PatternExtractor.Apply(ok); PatternExtractor.Apply(bad);
+        Assert.NotEqual(ok.PatternId, bad.PatternId);
+    }
+}
+
+public class StackTests
+{
+    [Theory]
+    [InlineData("System.NullReferenceException: x\n   at System.Linq.Enumerable.First()\n   at Shop.Cart.Apply(Cart c) in /src/Cart.cs:line 142\n   at Shop.Handler.Run() in /src/Handler.cs:line 5", "System.NullReferenceException", "/src/Cart.cs", 142, "Shop.Cart.Apply")]
+    [InlineData("TypeError: Cannot read properties of undefined\n    at Object.parse (node:internal/x:1:2)\n    at applyCoupon (/app/src/cart.js:42:15)\n    at run (/app/src/index.js:9:1)", "TypeError", "/app/src/cart.js", 42, "applyCoupon")]
+    [InlineData("Traceback (most recent call last):\n  File \"/app/main.py\", line 10, in run\n    pay()\n  File \"/app/pay.py\", line 33, in pay\n    charge()\n  File \"/usr/lib/python3/site-packages/x.py\", line 3, in charge\n    raise\nValueError: bad amount", "ValueError", "/app/pay.py", 33, "pay")]
+    [InlineData("java.lang.IllegalStateException: no stock\n\tat java.base/java.util.Optional.get(Optional.java:1)\n\tat com.shop.Stock.take(Stock.java:88)\n\tat com.shop.Main.main(Main.java:3)", "java.lang.IllegalStateException", "Stock.java", 88, "com.shop.Stock.take")]
+    [InlineData("panic: runtime error: index out of range\n\ngoroutine 1 [running]:\nmain.pick(0x1)\n\t/app/pick.go:17 +0x1d\nmain.main()\n\t/app/main.go:5 +0x1", "panic", "/app/pick.go", 17, "main.pick")]
+    [InlineData("RuntimeException: db down\n#0 /app/vendor/x/Y.php(3): Y->q()\n#1 /app/src/Repo.php(55): Repo->find(1)\n#2 {main}", "RuntimeException", "/app/src/Repo.php", 55, "Repo->find")]
+    [InlineData("NoMethodError: undefined method `x' for nil\n/usr/lib/ruby/gems/a.rb:3:in `y'\n/app/lib/cart.rb:21:in `apply'", "NoMethodError", "/app/lib/cart.rb", 21, "apply")]
+    public void Finds_type_and_app_frame(string stack, string type, string file, int line, string fn)
+    {
+        var e = new LogEvent { Exception = stack };
+        StackParser.Fill(e);
+        Assert.Equal((type, file, (uint)line, fn), (e.ExceptionType, e.SourceFile, e.SourceLine, e.SourceFunction));
+    }
+}
+
+public class MaskerTests
+{
+    private readonly Masker _m = new(Encoding.UTF8.GetBytes("test-key"));
+
+    [Theory]
+    [InlineData("login password=hunter22 ok", "hunter22")]
+    [InlineData("Authorization: Bearer abcdefghijklmnop", "abcdefghijklmnop")]
+    [InlineData("postgres://app:s3cretpw@db:5432/x", "s3cretpw")]
+    [InlineData("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcDEF123", "eyJhbGciOiJIUzI1NiJ9")]
+    [InlineData("mail to ayse.yilmaz@example.com sent", "ayse.yilmaz@example.com")]
+    [InlineData("card 4111 1111 1111 1111 declined", "4111 1111 1111 1111")]
+    [InlineData("iban TR330006100519786457841326 ok", "TR330006100519786457841326")]
+    [InlineData("tckn 10000000146 ok", "10000000146")]
+    [InlineData("{\"client_secret\": \"zzzYYY111\"}", "zzzYYY111")]
+    public void Masks(string text, string secret) => Assert.DoesNotContain(secret, _m.Text(text));
+
+    [Theory]
+    [InlineData("Order 12345678901 created")]
+    [InlineData("card number 1234567890123456 is not valid")]
+    [InlineData("the password is required")]
+    [InlineData("token expired for request")]
+    [InlineData("took 1500 ms at 2026-12-22T10:11:12.123Z")]
+    public void Leaves_normal_text(string text) => Assert.Equal(text, _m.Text(text));
+
+    [Fact]
+    public void Same_value_same_alias_and_idempotent()
+    {
+        var a = _m.Text("user a@b.com");
+        Assert.Equal(a, _m.Text("user a@b.com"));
+        Assert.Equal(a, _m.Text(a));
+        Assert.NotEqual(a, _m.Text("user c@b.com"));
+        Assert.NotEqual(a, new Masker(Encoding.UTF8.GetBytes("other")).Text("user a@b.com"));
+    }
+
+    [Fact]
+    public void Output_pass_keeps_aliases_and_ids()
+    {
+        var once = _m.Text("password=hunter2 for a@b.com");
+        Assert.Equal(once, _m.Text(once));
+        Assert.Equal(once, _m.Output(once));
+        for (ulong id = 1643708706409971714; id < 1643708706409971714 + 200; id++) Assert.Equal($"id {id}", _m.Output($"id {id}"));
+        Assert.DoesNotContain("x@y.com", _m.Output("mail x@y.com"));
+    }
+
+    [Theory]
+    [InlineData("4111111111111111", true)]
+    [InlineData("5500 0000 0000 0004", true)]
+    [InlineData("378282246310005", true)]
+    [InlineData("9792030394440796", true)]
+    [InlineData("1643708706409971717", false)]
+    [InlineData("0000000000000000", false)]
+    public void Card_needs_a_known_network(string text, bool card) => Assert.Equal(card, Masker.IsCard(text));
+
+    [Fact]
+    public void Masks_secret_attributes()
+    {
+        var e = new LogEvent { Message = "x" };
+        e.Attributes.Add(new("db.password", "abc")); e.Attributes.Add(new("ApiKey", "abc")); e.Attributes.Add(new("tokens_used", "42"));
+        _m.Mask(e);
+        Assert.StartsWith("<secret:", e.Attributes[0].Value); Assert.StartsWith("<secret:", e.Attributes[1].Value); Assert.Equal("42", e.Attributes[2].Value);
+    }
+}
+
+public class QueryTests
+{
+    private static (string Sql, Dictionary<string, object> Args) C(string q) { var a = new Dictionary<string, object>(); return (QueryLang.Compile(q, a).Sql, a); }
+
+    [Theory]
+    [InlineData("level >= warn", "level IN")]
+    [InlineData("service = checkout and not level = info", "NOT level =")]
+    [InlineData("StatusCode >= 500", "toFloat64OrNull")]
+    [InlineData("id in (1, 2)", "OR")]
+    [InlineData("payment in progress", "hasAllTokens")]
+    [InlineData("http://localhost:8080/x", "hasAllTokens")]
+    [InlineData("has(OrderId)", "mapContains")]
+    public void Compiles(string q, string part) => Assert.Contains(part, C(q).Sql);
+
+    [Theory]
+    [InlineData("a and (")]
+    [InlineData("\"open")]
+    [InlineData("level =")]
+    [InlineData("a in (")]
+    [InlineData("pattern = abc")]
+    [InlineData(")")]
+    public void Reports_syntax_errors(string q) => Assert.Throws<QuerySyntaxException>(() => C(q));
+
+    [Theory]
+    [InlineData("'; DROP TABLE logs; --")]
+    [InlineData("x = \"'; DROP TABLE logs\"")]
+    [InlineData("a{b} = 1 or DROP")]
+    public void Never_puts_user_text_in_sql(string q) { try { Assert.DoesNotContain("DROP", C(q).Sql); } catch (QuerySyntaxException) { } }
+
+    [Fact]
+    public void Summary_only_when_all_fields_are_in_the_summary_table()
+    {
+        Assert.True(QueryLang.Compile("service = a and level >= warn", []).SummaryOnly);
+        Assert.False(QueryLang.Compile("service = a and timeout", []).SummaryOnly);
+        Assert.False(QueryLang.Compile("host = a", []).SummaryOnly);
+    }
+}
+
+public class ParserTests
+{
+    [Fact]
+    public void Otlp_json_metrics()
+    {
+        var (rows, n) = OtlpMetrics.ParseJson(Encoding.UTF8.GetBytes("""{"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"a"}}]},"scopeMetrics":[{"metrics":[{"name":"cpu","gauge":{"dataPoints":[{"timeUnixNano":"1766361600000000000","asDouble":0.5}]}},{"name":"req","sum":{"isMonotonic":true,"aggregationTemporality":2,"dataPoints":[{"asInt":"7"}]}},{"name":"lat","unit":"ms","histogram":{"aggregationTemporality":1,"dataPoints":[{"count":"4","sum":10}]}}]}]}]}"""));
+        Assert.Equal(3, n);
+        Assert.Contains("\"value\":0.5", rows);
+        Assert.Contains("\"value\":7", rows);
+        Assert.Contains("\"kind\":\"counter\"", rows);
+        Assert.Contains("\"kind\":\"histogram_delta\",\"unit\":\"ms\",\"value\":10,\"count\":4", rows);
+        Assert.Throws<BadPayloadException>(() => OtlpMetrics.ParseJson("{oops"u8.ToArray()));
+    }
+
+    private static List<LogEvent> P(string s) => ClefParser.Parse(new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(s)));
+
+    [Fact]
+    public void Clef_renders_template_and_formats()
+    {
+        var e = P("""{"@t":"2026-12-22T10:00:00.5Z","@mt":"Took {Elapsed:0.0} ms for {@User} {{x}}","@r":["12.3"],"Elapsed":12.345,"User":{"Id":4}}""")[0];
+        Assert.Equal("Took 12.3 ms for {@User} {x}", e.Message);
+        Assert.Contains(e.Attributes, a => a is { Key: "User.Id", Value: "4" });
+        Assert.Equal(12.345, e.DurationMs);
+    }
+
+    [Fact]
+    public void Pino_numeric_level_and_epoch() { var e = P("""{"level":50,"time":1766397600000,"msg":"x"}""")[0]; Assert.Equal("error", e.Level); Assert.Equal(2025, e.Timestamp.Year); }
+
+    [Theory]
+    [InlineData("{bad")]
+    [InlineData("[1]")]
+    [InlineData("{\"@t\":\"not a date\"}")]
+    public void Bad_payload(string s) => Assert.Throws<BadPayloadException>(() => P(s));
+
+    [Fact]
+    public void Otlp_random_bytes_never_crash()
+    {
+        var r = new Random(7);
+        for (var i = 0; i < 20_000; i++)
+        {
+            var b = new byte[r.Next(1, 200)];
+            r.NextBytes(b);
+            if (i % 2 == 0) b[0] = 10;
+            try { OtlpParser.ParseProtobuf(b); OtlpMetrics.Parse(b); } catch (BadPayloadException) { }
+        }
+    }
+}
+
+public class QueueTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "q-" + Guid.NewGuid().ToString("N"));
+    private Settings S(long max = 1 << 30) => new() { DataDir = _dir, FlushMs = 50, QueueMaxBytes = max, MinFreeDiskBytes = 0 };
+    public void Dispose() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+
+    [Fact]
+    public async Task Acknowledged_rows_survive_restart_and_torn_tail_is_ignored()
+    {
+        var q = new DiskQueue(S(), NullLogger<DiskQueue>.Instance);
+        await Task.WhenAll(Enumerable.Range(0, 200).Select(i => q.AppendAsync(Encoding.UTF8.GetBytes("row" + i), 1, default, default)));
+        await q.DisposeAsync();
+        var last = Directory.GetFiles(Path.Combine(_dir, "queue"), "*.wal").Order().Last();
+        await using (var f = new FileStream(last, FileMode.Append)) f.Write([200, 0, 0, 0, 1, 0, 0, 0, 1, 2]); // çökmede yarım kalan kayıt
+        await using var q2 = new DiskQueue(S(), NullLogger<DiskQueue>.Instance);
+        Assert.Equal(200, q2.RecoveredRows);
+        var rows = new HashSet<string>();
+        while (q2.Sealed.TryRead(out var seg)) { foreach (var (d, _, _) in DiskQueue.Read(seg.Path)) rows.Add(Encoding.UTF8.GetString(d)); q2.Complete(seg); }
+        Assert.Equal(200, rows.Count);
+        Assert.Equal((0, 0), (q2.Rows, q2.Bytes));
+    }
+
+    [Fact]
+    public async Task Repeated_batch_is_written_once_even_after_a_restart()
+    {
+        var data = "row"u8.ToArray();
+        var q = new DiskQueue(S(), NullLogger<DiskQueue>.Instance);
+        var both = await Task.WhenAll(q.AppendAsync(data, 1, 7, default), q.AppendAsync(data, 1, 7, default)); // istemci zaman aşımından sonra yeniden yollarken ilki hâlâ yazılıyor
+        Assert.Equal([true, false], both.OrderDescending());
+        Assert.False(await q.AppendAsync(data, 1, 7, default));
+        Assert.True(await q.AppendAsync(data, 1, 8, default));
+        await q.DisposeAsync();
+        var q2 = new DiskQueue(S(), NullLogger<DiskQueue>.Instance); // veri hâlâ kuyrukta
+        Assert.False(await q2.AppendAsync(data, 1, 7, default));
+        while (q2.Sealed.TryRead(out var seg)) q2.Complete(seg);
+        await q2.DisposeAsync();
+        await using var q3 = new DiskQueue(S(), NullLogger<DiskQueue>.Instance); // veri taşındı, kimlik duruyor
+        Assert.Equal(0, q3.RecoveredRows);
+        Assert.False(await q3.AppendAsync(data, 1, 8, default));
+        Assert.True(await q3.AppendAsync(data, 1, 0, default)); Assert.True(await q3.AppendAsync(data, 1, 0, default)); // kimliksiz istek hep yazılır
+    }
+
+    [Fact]
+    public async Task Refused_batch_can_be_sent_again()
+    {
+        await using var q = new DiskQueue(S(max: 250), NullLogger<DiskQueue>.Instance);
+        await q.AppendAsync(new byte[100], 1, 1, default); await q.AppendAsync(new byte[60], 1, 2, default);
+        await Assert.ThrowsAsync<QueueFullException>(() => q.AppendAsync(new byte[100], 1, 3, default));
+        await Task.Delay(200);
+        while (q.Sealed.TryRead(out var seg)) q.Complete(seg);
+        Assert.True(await q.AppendAsync(new byte[100], 1, 3, default));
+    }
+
+    [Fact]
+    public async Task Full_queue_rejects_instead_of_dropping()
+    {
+        await using var q = new DiskQueue(S(max: 1000), NullLogger<DiskQueue>.Instance);
+        var ok = 0; var full = 0;
+        for (var i = 0; i < 20; i++) try { await q.AppendAsync(new byte[100], 1, default, default); ok++; } catch (QueueFullException) { full++; }
+        Assert.True(ok is > 0 and < 11); Assert.Equal(20, ok + full); Assert.Equal(ok, q.Rows);
+    }
+}

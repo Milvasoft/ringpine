@@ -1,0 +1,72 @@
+namespace LogServer;
+
+/// <summary>Tüm ayarlar ortam değişkeninden gelir; önek markadan türetilir (ör. RINGPINE_RETENTION_DAYS).</summary>
+public sealed class Settings
+{
+    public static readonly string Brand = typeof(Settings).Assembly.GetName().Name!.Split('.')[0];
+    public static readonly string Prefix = Brand.ToUpperInvariant() + "_";
+
+    public string ClickHouseUrl = "http://localhost:8123";
+    public string ClickHouseUser = "default";
+    public string ClickHousePassword = "";
+    public string Database = "logs";
+    public string DataDir = "data";
+    public string Role = "all";
+    public string AdminPassword = "";
+    public string IngestKey = "";
+    public int RetentionDays = 30;
+    public int PatternRetentionDays = 400;
+    public long QueueMaxBytes = 10L << 30;
+    public long MinFreeDiskBytes = 1L << 30;
+    public int SegmentBytes = 24 << 20;
+    public int FlushMs = 1000;
+    public int Shippers = 2;
+    public int MaxBodyBytes = 32 << 20;
+    public long MaxInFlightBytes = 512L << 20;
+    public int MaxFieldLength = 65536;
+    public int MaxAttributes = 128;
+    public int PatternsPerService = 5000;
+    public bool MaskPersonal = true;
+    public string MaskKey = "";
+    public bool OpenIngest;
+    public string AiKey = "";
+    public string AiModel = "";
+
+    public bool Ingests => Role is "all" or "ingest";
+    public bool Queries => Role is "all" or "query";
+
+    public static Settings Load(IConfiguration c)
+    {
+        string S(string k, string d) => c[Prefix + k] is { Length: > 0 } v ? v : d;
+        long L(string k, long d) => long.TryParse(c[Prefix + k], out var v) ? v : d;
+        bool B(string k, bool d) => c[Prefix + k] is { Length: > 0 } v ? v is "1" or "true" or "on" or "yes" : d;
+        var x = new Settings();
+        x.ClickHouseUrl = S("CLICKHOUSE_URL", x.ClickHouseUrl).TrimEnd('/');
+        x.ClickHouseUser = S("CLICKHOUSE_USER", x.ClickHouseUser);
+        x.ClickHousePassword = S("CLICKHOUSE_PASSWORD", x.ClickHousePassword);
+        x.Database = S("DATABASE", x.Database);
+        x.DataDir = S("DATA_DIR", x.DataDir);
+        x.Role = S("ROLE", x.Role);
+        x.AdminPassword = S("ADMIN_PASSWORD", "");
+        x.IngestKey = S("INGEST_KEY", "");
+        x.RetentionDays = (int)L("RETENTION_DAYS", x.RetentionDays);
+        x.PatternRetentionDays = (int)L("PATTERN_RETENTION_DAYS", x.PatternRetentionDays);
+        x.QueueMaxBytes = L("QUEUE_MAX_MB", x.QueueMaxBytes >> 20) << 20;
+        x.MinFreeDiskBytes = L("MIN_FREE_DISK_MB", x.MinFreeDiskBytes >> 20) << 20;
+        x.SegmentBytes = (int)L("SEGMENT_MB", x.SegmentBytes >> 20) << 20;
+        x.FlushMs = (int)L("FLUSH_MS", x.FlushMs);
+        x.Shippers = (int)Math.Clamp(L("SHIPPERS", x.Shippers), 1, 16);
+        x.MaxBodyBytes = (int)L("MAX_BODY_MB", x.MaxBodyBytes >> 20) << 20;
+        x.MaxInFlightBytes = L("MAX_INFLIGHT_MB", x.MaxInFlightBytes >> 20) << 20;
+        x.PatternsPerService = (int)L("PATTERNS_PER_SERVICE", x.PatternsPerService);
+        x.MaskPersonal = B("MASK_PERSONAL", true);
+        x.MaskKey = S("MASK_KEY", "");
+        x.OpenIngest = B("OPEN_INGEST", false);
+        x.AiKey = S("AI_KEY", "");
+        x.AiModel = S("AI_MODEL", "");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(x.Database, "^[A-Za-z_][A-Za-z0-9_]*$")) throw new InvalidOperationException("invalid database name");
+        if (x.Role is not ("all" or "ingest" or "query")) throw new InvalidOperationException($"{Prefix}ROLE must be all, ingest or query");
+        if (x.RetentionDays is < 1 or > 3650) throw new InvalidOperationException($"{Prefix}RETENTION_DAYS must be between 1 and 3650");
+        return x;
+    }
+}

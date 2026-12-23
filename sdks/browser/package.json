@@ -1,0 +1,10 @@
+{
+  "name": "@ringpine-app/browser",
+  "version": "0.1.0",
+  "description": "Browser logger for Ringpine: your log calls, uncaught errors and unhandled rejections.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "files": ["index.js", "index.d.ts", "README.md"]
+}

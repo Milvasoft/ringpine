@@ -1,0 +1,1519 @@
+{
+ "date": "2026-12-22T23:12:57.912Z",
+ "model": "claude-sonnet-5-6",
+ "repeats": 3,
+ "results": [
+  {
+   "scenario": "coupon",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2506,
+   "fresh": 2506,
+   "output": 990,
+   "usd": 0.01992,
+   "seconds": 7.833,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.5.0 deploy (248c1e89af9e, \"Percentage coupons\") introduced a NullReferenceException in CartService.ApplyCoupon (CartService.cs:142), causing POST /checkout to return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "coupon",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2506,
+   "fresh": 624,
+   "output": 1022,
+   "usd": 0.0129002,
+   "seconds": 7.666,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.5.0 deploy (commit 248c1e89af9e, \"Percentage coupons\") introduced a NullReferenceException in CartService.ApplyCoupon (CartService.cs:142), causing POST /checkout to fail with HTTP 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "coupon",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2506,
+   "fresh": 624,
+   "output": 1188,
+   "usd": 0.0145602,
+   "seconds": 9.278,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.5.0 deploy (248c1e89af9e, \"Percentage coupons\") introduced a NullReferenceException in CartService.ApplyCoupon (CartService.cs:142), making POST /checkout return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "coupon",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 5,
+   "input": 13313,
+   "fresh": 3410,
+   "output": 1350,
+   "usd": 0.0281183,
+   "seconds": 11.953,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.5.0 deploy (commit 248c1e89af9e, percentage coupons) at 22:15:30 UTC introduced a NullReferenceException in CartService.ApplyCoupon (CartService.cs:142), so checkouts with coupons WINTER and VIP fail with HTTP 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "coupon",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 5,
+   "input": 18647,
+   "fresh": 3114,
+   "output": 1315,
+   "usd": 0.027143300000000002,
+   "seconds": 12.993,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.5.0 deploy (commit 248c1e89af9e, \"Percentage coupons\") introduced a NullReferenceException in CartService.ApplyCoupon (CartService.cs:142), failing checkouts with coupons WINTER and VIP and causing HTTP 500s at the gateway.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "coupon",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 5,
+   "input": 18693,
+   "fresh": 3125,
+   "output": 1481,
+   "usd": 0.0288508,
+   "seconds": 14.247,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.5.0 deploy (commit 248c1e89af9e, percentage coupons) at 22:15:30 UTC introduced a NullReferenceException in CartService.ApplyCoupon (CartService.cs:142), failing checkouts with coupons WINTER and VIP and returning 500s at the gateway.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "pool",
+   "arm": "C",
+   "right": true,
+   "confident": false,
+   "turns": 1,
+   "input": 2829,
+   "fresh": 2829,
+   "output": 1697,
+   "usd": 0.028282,
+   "seconds": 12.053,
+   "answer": {
+    "fault": true,
+    "service": "reports",
+    "cause": "The reports 4.1.0 deploy, which lets the nightly export be started by hand (ExportJob.cs / ExportController.cs), apparently led to exports tying up orders-db connections, so orders exhausts its connection pool in OrderStore.Save and checkout returns 500.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "pool",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2829,
+   "fresh": 2829,
+   "output": 1820,
+   "usd": 0.029512000000000004,
+   "seconds": 13.451,
+   "answer": {
+    "fault": true,
+    "service": "reports",
+    "cause": "The reports 4.1.0 deploy (manually startable export, ExportJob.cs/ExportController.cs) led to exports holding many orders-db connections, so orders exhausts its connection pool and POST /checkout fails with 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "pool",
+   "arm": "C",
+   "right": true,
+   "confident": false,
+   "turns": 1,
+   "input": 2829,
+   "fresh": 624,
+   "output": 1793,
+   "usd": 0.0206425,
+   "seconds": 13.753,
+   "answer": {
+    "fault": true,
+    "service": "reports",
+    "cause": "The reports 4.1.0 deploy made the orders-db export startable by hand (ExportJob.cs/ExportController.cs), and the exports, holding many orders-db connections, most likely stall order saves until the orders connection pool is exhausted and checkout returns 500.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "pool",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 6,
+   "input": 25733,
+   "fresh": 7452,
+   "output": 2194,
+   "usd": 0.053560100000000006,
+   "seconds": 18.943,
+   "answer": {
+    "fault": true,
+    "service": "reports",
+    "cause": "The reports 4.1.0 deploy (248c1e89, export can be started by hand) at 22:15:57 led to repeated exports holding 80-96 connections to orders-db, so orders exhausts its connection pool and checkout returns 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "pool",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 8,
+   "input": 28848,
+   "fresh": 9216,
+   "output": 2416,
+   "usd": 0.0629712,
+   "seconds": 19.363,
+   "answer": {
+    "fault": true,
+    "service": "reports",
+    "cause": "The reports 4.1.0 deploy at 22:15:57 (commit 248c1e89af9e, manual start of the nightly export) led to exports every minute holding 80-96 connections to orders-db, exhausting the connection pool in orders (OrderStore.Save) and causing checkout 500s.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "pool",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 10,
+   "input": 39448,
+   "fresh": 10345,
+   "output": 3377,
+   "usd": 0.07804029999999999,
+   "seconds": 27.165,
+   "answer": {
+    "fault": true,
+    "service": "reports",
+    "cause": "The reports 4.1.0 deploy (commit 248c1e89af9e, manual start of the nightly export) led to repeated exports holding 80-96 connections to orders-db, after which orders exhausted its connection pool in OrderStore.Save and checkout returned 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "bank",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2432,
+   "fresh": 2432,
+   "output": 1100,
+   "usd": 0.020724,
+   "seconds": 8.205,
+   "answer": {
+    "fault": true,
+    "service": "payment",
+    "cause": "Calls from payment to NorthBank began timing out (BankClient.Charge) about 10-15 minutes into the window, causing 502s on POST /checkout; no deploy is linked to it, and why the bank is not answering is unknown.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "bank",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2432,
+   "fresh": 2432,
+   "output": 1158,
+   "usd": 0.021304,
+   "seconds": 8.82,
+   "answer": {
+    "fault": true,
+    "service": "payment",
+    "cause": "NorthBank stopped answering in time, so BankClient.Charge in the payment service (BankClient.cs:77) times out after about 5 s and the gateway returns 502 on POST /checkout, starting around 22:15 UTC with no link to the catalog deploy.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "bank",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2432,
+   "fresh": 2432,
+   "output": 1238,
+   "usd": 0.022104,
+   "seconds": 9.266,
+   "answer": {
+    "fault": true,
+    "service": "payment",
+    "cause": "Since about 22:15 UTC, payment's calls to the external bank NorthBank (BankClient.Charge, BankClient.cs:77) have been timing out after about 5 s, causing 502s on POST /checkout; the logs do not show why the bank is not answering, and the catalog deploy appears unrelated.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "bank",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 7,
+   "input": 21057,
+   "fresh": 5011,
+   "output": 1857,
+   "usd": 0.0402026,
+   "seconds": 15.22,
+   "answer": {
+    "fault": true,
+    "service": "payment",
+    "cause": "Since about 22:16 UTC the external bank NorthBank has not answered most payment calls in time, causing timeouts in payment's BankClient.Charge and 502s on POST /checkout; the logs do not show what triggered the bank's slowness.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "bank",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 8,
+   "input": 21638,
+   "fresh": 5139,
+   "output": 2024,
+   "usd": 0.042429900000000006,
+   "seconds": 15.84,
+   "answer": {
+    "fault": true,
+    "service": "payment",
+    "cause": "Since about 22:16 UTC, calls from payment to the external bank NorthBank have been timing out after about 5 s in BankClient.Charge (BankClient.cs:77), causing 502s on POST /checkout; the logs do not show what triggered NorthBank to stop answering.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "bank",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 8,
+   "input": 21017,
+   "fresh": 5134,
+   "output": 2211,
+   "usd": 0.0442183,
+   "seconds": 17.577,
+   "answer": {
+    "fault": true,
+    "service": "payment",
+    "cause": "Since about 22:16 UTC the external bank NorthBank has mostly stopped answering charge requests in time (no triggering deploy or change seen in the logs), so calls in payment's BankClient.Charge time out and gateway POST /checkout returns 502.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "certificate",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2710,
+   "fresh": 2710,
+   "output": 1533,
+   "usd": 0.026166000000000002,
+   "seconds": 11.465,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "Since about 22:17 UTC, auth's TLS connection to the identity provider (IdentityClient.Exchange) has failed because a certificate in the chain is not time-valid, most likely expired, so POST /login returns 502.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "certificate",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2710,
+   "fresh": 2710,
+   "output": 1452,
+   "usd": 0.025356,
+   "seconds": 11.842,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "Since about 22:17 UTC, auth's TLS connection to the identity provider (IdentityClient.Exchange) fails because a certificate in the chain is not time-valid, most likely expired at that moment, so POST /login returns 502.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "certificate",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 5,
+   "input": 14222,
+   "fresh": 4433,
+   "output": 1426,
+   "usd": 0.0329589,
+   "seconds": 12.077,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "Since 22:17:16 UTC, auth's TLS calls to the identity provider (IdentityClient.Exchange) fail because a certificate in the remote chain is outside its validity period (NotTimeValid, most likely just expired), so POST /login returns 502.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "certificate",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2710,
+   "fresh": 2710,
+   "output": 1578,
+   "usd": 0.026616,
+   "seconds": 12.088,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "Since about 22:17 UTC, auth's TLS connection to the identity provider in IdentityClient.Exchange has failed because a certificate in the chain is outside its validity period (most likely expired then), so POST /login returns 502.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "certificate",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 5,
+   "input": 14049,
+   "fresh": 4260,
+   "output": 1392,
+   "usd": 0.0319269,
+   "seconds": 12.064,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "Since 22:17 UTC, auth's TLS connection to the identity provider (IdentityClient.Exchange, IdentityClient.cs:48) has failed because a certificate in the chain is not time-valid (most likely expired), so POST /login returns 502 at the gateway.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "certificate",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 6,
+   "input": 21195,
+   "fresh": 5183,
+   "output": 1482,
+   "usd": 0.0371372,
+   "seconds": 13.675,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "Since 22:17 UTC, auth's TLS calls to the identity provider in IdentityClient.Exchange fail because a certificate in the provider's chain is outside its validity period (NotTimeValid, most likely just expired), causing 502s on POST /login.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "cache",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2846,
+   "fresh": 2846,
+   "output": 1121,
+   "usd": 0.022590000000000002,
+   "seconds": 8.08,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.7.1 -> 2.8.0 deploy (commit 248c1e89af9e, settings format move) left catalog using the unresolvable Redis host redis-old:6379, so reads fall back to the database, where product queries time out and the gateway returns 504 on GET /products.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "cache",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2846,
+   "fresh": 2846,
+   "output": 1082,
+   "usd": 0.0222,
+   "seconds": 8.352,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.7.1 -> 2.8.0 deploy (settings format change, commit 248c1e89af9e) left catalog pointing at the unresolvable cache host redis-old:6379, so reads fall back to the database, product queries time out and the gateway returns 504 on GET /products.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "cache",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2846,
+   "fresh": 2846,
+   "output": 1337,
+   "usd": 0.02475,
+   "seconds": 9.244,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy (commit 248c1e89af9e, settings format migration) left the cache pointing at the unresolvable host redis-old:6379, so product queries fall back to the database, time out, and cause gateway 504s on GET /products.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "cache",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 4,
+   "input": 14851,
+   "fresh": 4602,
+   "output": 1361,
+   "usd": 0.0330309,
+   "seconds": 11.826,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy (commit 248c1e89af9e, settings format move) at 22:17 UTC left the cache pointing at the unresolvable host redis-old:6379, so reads fall through to the database, product queries time out and gateway returns 504 on GET /products.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "cache",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 3,
+   "input": 14775,
+   "fresh": 4526,
+   "output": 1322,
+   "usd": 0.0323369,
+   "seconds": 12.06,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy (commit 248c1e89af9e, settings format change) pointed the cache at the unresolvable host redis-old:6379 in Catalog's cache connection, so reads fell back to the database, causing product query timeouts and gateway 504s on GET /products.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "cache",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 4,
+   "input": 19665,
+   "fresh": 3903,
+   "output": 1318,
+   "usd": 0.0303522,
+   "seconds": 13.394,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy (commit 248c1e89af9e, settings format move) left the cache pointing at the unresolvable host redis-old:6379, so reads fell back to the database, product queries timed out and gateway returned 504 on GET /products.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "disk",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2636,
+   "fresh": 2636,
+   "output": 1330,
+   "usd": 0.02384,
+   "seconds": 9.567,
+   "answer": {
+    "fault": true,
+    "service": "search",
+    "cause": "The disk on host search-2 ran out of space around 22:18 UTC, so writing /var/lib/search/query.log in QueryLog.Append throws during Suggest and causes gateway GET /products to return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "disk",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2636,
+   "fresh": 2636,
+   "output": 1257,
+   "usd": 0.023110000000000002,
+   "seconds": 9.925,
+   "answer": {
+    "fault": true,
+    "service": "search",
+    "cause": "The disk filled up on host search-2, so from about 22:18 UTC QueryLog.Append (src/Search/QueryLog.cs:22) throws 'No space left on device' inside Endpoint.Suggest, causing gateway GET /products to return 500; what filled the disk is unknown.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "disk",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2636,
+   "fresh": 2636,
+   "output": 1459,
+   "usd": 0.02513,
+   "seconds": 10.458,
+   "answer": {
+    "fault": true,
+    "service": "search",
+    "cause": "The disk on host search-2 filled up, so from 22:18 UTC writing /var/lib/search/query.log in QueryLog.Append throws 'No space left on device', which fails requests and causes gateway 500s on GET /products.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "disk",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 5,
+   "input": 13527,
+   "fresh": 3807,
+   "output": 1372,
+   "usd": 0.029907999999999997,
+   "seconds": 11.485,
+   "answer": {
+    "fault": true,
+    "service": "search",
+    "cause": "The disk on host search-2 filled up (from 22:18:18 UTC, what filled it is unknown), so QueryLog.Append at /src/Search/QueryLog.cs:22 throws 'No space left on device' and GET /products returns 500 at the gateway.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "disk",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 6,
+   "input": 14465,
+   "fresh": 4478,
+   "output": 1455,
+   "usd": 0.0334487,
+   "seconds": 11.58,
+   "answer": {
+    "fault": true,
+    "service": "search",
+    "cause": "The disk on host search-2 ran out of space (from 22:18 UTC; what filled it is not shown in the logs), so QueryLog.Append at QueryLog.cs:22 throws IOException during Suggest and gateway GET /products returns 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "disk",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 5,
+   "input": 13533,
+   "fresh": 3813,
+   "output": 1445,
+   "usd": 0.030662,
+   "seconds": 11.85,
+   "answer": {
+    "fault": true,
+    "service": "search",
+    "cause": "Since 22:18:18 UTC the disk on host search-2 has been full (why it filled is unknown), so QueryLog.Append (/src/Search/QueryLog.cs:22) throws 'No space left on device' and gateway GET /products requests return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "schema",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2458,
+   "fresh": 2458,
+   "output": 1078,
+   "usd": 0.020608,
+   "seconds": 7.738,
+   "answer": {
+    "fault": true,
+    "service": "orders",
+    "cause": "The orders 3.2.0 deploy (commit 248c1e89af9e, \"Address book\") changed OrderCreated so that orders.created messages no longer carry the required address property, and shipping fails to deserialize them in OrderConsumer.Handle, so no shipping labels are created.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "schema",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2458,
+   "fresh": 2458,
+   "output": 1111,
+   "usd": 0.020938,
+   "seconds": 7.846,
+   "answer": {
+    "fault": true,
+    "service": "orders",
+    "cause": "The orders 3.2.0 deploy (\"Address book\", 22:18:11) changed OrderCreated so orders.created messages lack the required `address` property, causing shipping's OrderConsumer to fail deserialization and stop creating labels.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "schema",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2458,
+   "fresh": 2458,
+   "output": 1093,
+   "usd": 0.020758,
+   "seconds": 8.265,
+   "answer": {
+    "fault": true,
+    "service": "orders",
+    "cause": "The orders 3.1.4 -> 3.2.0 deploy (\"Address book\", changing OrderCreated.cs) made orders.created messages omit the required 'address' property, so shipping fails to deserialize them in OrderConsumer.Handle and no labels are created.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "schema",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 2,
+   "input": 7872,
+   "fresh": 2683,
+   "output": 1129,
+   "usd": 0.022532899999999998,
+   "seconds": 9.151,
+   "answer": {
+    "fault": true,
+    "service": "orders",
+    "cause": "The orders 3.2.0 deploy (commit 248c1e89af9e, \"Address book\") at 22:18:11 UTC changed the OrderCreated message so it lacks the `address` property shipping requires, so shipping's OrderConsumer fails to deserialize orders.created messages and no labels are created.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "schema",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 3,
+   "input": 8095,
+   "fresh": 2906,
+   "output": 1274,
+   "usd": 0.024874900000000002,
+   "seconds": 9.427,
+   "answer": {
+    "fault": true,
+    "service": "orders",
+    "cause": "The orders 3.2.0 deploy (commit 248c1e89af9e, \"Address book\", changing src/Orders/OrderCreated.cs) at 22:18:11 UTC left orders.created messages without the required address property, so shipping's OrderConsumer.Handle fails to deserialize them and no labels are created.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "schema",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 3,
+   "input": 8095,
+   "fresh": 2906,
+   "output": 1304,
+   "usd": 0.025174900000000004,
+   "seconds": 9.578,
+   "answer": {
+    "fault": true,
+    "service": "orders",
+    "cause": "The orders 3.2.0 deploy (commit 248c1e89af9e, 'Address book') at 22:18 UTC changed the OrderCreated message so it lacks the required 'address' property, causing shipping's OrderConsumer to fail deserializing orders.created messages and stop creating labels.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quota",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 3016,
+   "fresh": 3016,
+   "output": 1294,
+   "usd": 0.025,
+   "seconds": 10.021,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "A price recalculation job in pricing, first logged at 22:19 with about 905 rate calls a minute, most likely exhausted the currency rate provider quota for key shop-prod, so RatesClient gets 429, pricing answers 503 and checkout fails with 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quota",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 3016,
+   "fresh": 3016,
+   "output": 1630,
+   "usd": 0.02836,
+   "seconds": 11.812,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "A price recalculation job in pricing, first logged around 22:19 UTC, is apparently exhausting the currency rate provider's quota for key shop-prod, so rate lookups get 429, pricing answers 503 and checkout fails with 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quota",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 3016,
+   "fresh": 624,
+   "output": 1514,
+   "usd": 0.0178712,
+   "seconds": 11.805,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "Since 22:18:34 UTC the price recalculation job in pricing has apparently exhausted the rates provider quota for key shop-prod, so rate reads in RatesClient.Get get 429, pricing answers 503 and checkout returns 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quota",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 5,
+   "input": 17183,
+   "fresh": 6771,
+   "output": 1443,
+   "usd": 0.0425432,
+   "seconds": 12.604,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "A bulk price recalculation job in pricing, started around 22:18 UTC and making about 900 rate calls a minute, apparently exhausted the currency-rate provider quota (429 in RatesClient.Get), so pricing returns 503 and checkout fails with 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quota",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 4,
+   "input": 16593,
+   "fresh": 6499,
+   "output": 1769,
+   "usd": 0.0446834,
+   "seconds": 15.122,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "A price recalculation job in pricing, starting about 22:18 UTC and making about 900 rate calls a minute, exhausted the currency-rate provider quota for key shop-prod (429 in RatesClient.cs:37), so pricing answers 503 and checkouts fail with 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quota",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 7,
+   "input": 34898,
+   "fresh": 8383,
+   "output": 1848,
+   "usd": 0.0546435,
+   "seconds": 17.383,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "A price recalculation job started in pricing around 22:18 UTC, making about 900 rate calls a minute and exhausting the currency-rate quota for key shop-prod (429 in RatesClient.Get), so pricing answers 503 and checkout returns 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quiet",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 1814,
+   "fresh": 1814,
+   "output": 772,
+   "usd": 0.014972,
+   "seconds": 6.239,
+   "answer": {
+    "fault": false,
+    "service": null,
+    "cause": "No new or grown error pattern since the inventory 0.9.5 deploy; the remaining errors continue at roughly their earlier rates.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quiet",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 1814,
+   "fresh": 624,
+   "output": 793,
+   "usd": 0.010541,
+   "seconds": 6.487,
+   "answer": {
+    "fault": false,
+    "service": "none",
+    "cause": "No new or increased failure is evident; the remaining errors are at their usual rates and the inventory 0.9.5 deploy shows no errors.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quiet",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 1814,
+   "fresh": 624,
+   "output": 815,
+   "usd": 0.010761,
+   "seconds": 6.978,
+   "answer": {
+    "fault": false,
+    "service": "",
+    "cause": "No new fault: error rates match the earlier hour and no new or growing error pattern appeared, including after the inventory 0.9.5 deploy.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quiet",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 5,
+   "input": 15430,
+   "fresh": 5182,
+   "output": 1388,
+   "usd": 0.035620799999999994,
+   "seconds": 11.711,
+   "answer": {
+    "fault": false,
+    "service": "",
+    "cause": "No new or grown error or warning pattern in the last two hours; only long-running background errors in media, payment and gateway at their earlier rates.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quiet",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 7,
+   "input": 17083,
+   "fresh": 3400,
+   "output": 1355,
+   "usd": 0.028502299999999998,
+   "seconds": 12.155,
+   "answer": {
+    "fault": false,
+    "service": "",
+    "cause": "No new fault in the last two hours: no new or grown warning or error patterns, steady traffic, and only known background errors at their earlier rate.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "quiet",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 6,
+   "input": 18370,
+   "fresh": 4705,
+   "output": 1301,
+   "usd": 0.0331805,
+   "seconds": 12.133,
+   "answer": {
+    "fault": false,
+    "service": "",
+    "cause": "No new or grown error pattern in the last two hours; remaining errors are long-standing background noise at about the same rate.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "busy",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2016,
+   "fresh": 2016,
+   "output": 1011,
+   "usd": 0.01817,
+   "seconds": 7.67,
+   "answer": {
+    "fault": false,
+    "service": "",
+    "cause": "No new fault: media HEIC thumbnail errors grew in line with overall traffic at a steady rate, and the payment 3.0.2 deploy shows no new errors.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "busy",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2016,
+   "fresh": 2016,
+   "output": 1123,
+   "usd": 0.01929,
+   "seconds": 9.195,
+   "answer": {
+    "fault": false,
+    "service": "none",
+    "cause": "No new fault: media HEIC thumbnail errors, payment bank timeouts and gateway errors are pre-existing and rose in line with traffic.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "busy",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2016,
+   "fresh": 2016,
+   "output": 1335,
+   "usd": 0.021410000000000002,
+   "seconds": 9.944,
+   "answer": {
+    "fault": false,
+    "service": "",
+    "cause": "No new fault: error increases, including the pre-existing media HEIC thumbnail failures, are in line with the roughly 2.7x traffic growth.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "busy",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 9,
+   "input": 25528,
+   "fresh": 5505,
+   "output": 1939,
+   "usd": 0.043392299999999995,
+   "seconds": 17.631,
+   "answer": {
+    "fault": false,
+    "service": "",
+    "cause": "No new fault: error patterns are unchanged from before, and the higher warning counts come with a rise in traffic.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "busy",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 12,
+   "input": 28159,
+   "fresh": 6612,
+   "output": 2392,
+   "usd": 0.0525027,
+   "seconds": 19.956,
+   "answer": {
+    "fault": false,
+    "service": "",
+    "cause": "No new fault: error changes in the last two hours are consistent with a rise in traffic, and the remaining errors are long-standing background noise.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "busy",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 13,
+   "input": 28971,
+   "fresh": 7450,
+   "output": 2547,
+   "usd": 0.0574021,
+   "seconds": 19.956,
+   "answer": {
+    "fault": false,
+    "service": "none",
+    "cause": "No new fault: error patterns are unchanged relative to traffic, and the growth in warnings mostly follows a traffic surge starting about 22:15, with a mild rise in failed logins to watch.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "C",
+   "right": true,
+   "confident": false,
+   "turns": 1,
+   "input": 2091,
+   "fresh": 2091,
+   "output": 1502,
+   "usd": 0.02338,
+   "seconds": 11.667,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "Notifier stopped logging sent receipts after 22:19:53 with no errors; the trigger is unknown, and a link to the 17:39:53 payment 3.0.2 change to Receipt.cs is unproven.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "C",
+   "right": true,
+   "confident": false,
+   "turns": 1,
+   "input": 2091,
+   "fresh": 2091,
+   "output": 1640,
+   "usd": 0.024759999999999997,
+   "seconds": 12.656,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "The notifier stopped sending order receipts after 22:19:53 UTC; the trigger is unknown, and the earlier payment 3.0.2 change to Receipt.cs is only an unproven suspect.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "C",
+   "right": true,
+   "confident": false,
+   "turns": 1,
+   "input": 2091,
+   "fresh": 2091,
+   "output": 1739,
+   "usd": 0.025750000000000002,
+   "seconds": 13.516,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "Receipt sending in notifier stopped after 22:19:53 UTC with no error in the packet; the trigger is unknown, and the earlier payment 3.0.2 deploy touching Receipt.cs is only an unproven lead.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "D",
+   "right": true,
+   "confident": false,
+   "turns": 10,
+   "input": 33027,
+   "fresh": 8479,
+   "output": 2123,
+   "usd": 0.0575808,
+   "seconds": 19.833,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "The notifier on notifier-1 silently stopped sending order receipts after 22:19:53 UTC while orders kept flowing; the logs show no error or deploy, so the trigger is unknown.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "D",
+   "right": true,
+   "confident": false,
+   "turns": 9,
+   "input": 32494,
+   "fresh": 8148,
+   "output": 2033,
+   "usd": 0.0553366,
+   "seconds": 20.778,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "notifier on notifier-1 silently stopped sending order receipts after 22:19:53 UTC while orders and payments continued; the logs show no error, deploy or other trigger.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "D",
+   "right": true,
+   "confident": false,
+   "turns": 11,
+   "input": 30795,
+   "fresh": 7340,
+   "output": 2379,
+   "usd": 0.0554755,
+   "seconds": 22.836,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "notifier on notifier-1 went completely silent after 22:19:53 UTC and stopped sending order receipts while orders kept flowing; the logs show no error, deploy or other trigger, so why it stopped is unknown.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 1888,
+   "fresh": 1888,
+   "output": 1042,
+   "usd": 0.017967999999999998,
+   "seconds": 7.816,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy (commit 248c1e89af9e, 'Sort products by popularity', in src/Catalog/ProductQuery.cs) at 22:20:48 apparently stopped the product query using its cache, as cache hits ceased and gateway p95 rose from 320 ms to about 4900 ms.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 1888,
+   "fresh": 1888,
+   "output": 1127,
+   "usd": 0.018818,
+   "seconds": 8.812,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.7.1 -> 2.8.0 deploy (commit 248c1e89af9e, 'Sort products by popularity', src/Catalog/ProductQuery.cs) stopped catalog cache hits, which most likely drove gateway p95 latency from 320 ms to about 4900 ms.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 1888,
+   "fresh": 1888,
+   "output": 1163,
+   "usd": 0.019178,
+   "seconds": 8.494,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.7.1 -> 2.8.0 deploy (commit 248c1e89af9e, popularity sort in src/Catalog/ProductQuery.cs) appears to have stopped catalog using its cache, as cache hits ceased at the deploy and gateway p95 latency rose from 320 ms to about 4900 ms.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 9,
+   "input": 28608,
+   "fresh": 5467,
+   "output": 1842,
+   "usd": 0.0425821,
+   "seconds": 16.3,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy at 22:20:48 UTC (commit 248c1e89af9e, \"Sort products by popularity\", src/Catalog/ProductQuery.cs) stopped product queries from using the cache, making GET /products take several seconds.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 10,
+   "input": 33987,
+   "fresh": 8630,
+   "output": 2108,
+   "usd": 0.0581157,
+   "seconds": 17.724,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy at 22:20:48 UTC (commit 248c1e89af9e, \"Sort products by popularity\", src/Catalog/ProductQuery.cs) stopped product queries being served from cache, making GET /products take several seconds.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 11,
+   "input": 36430,
+   "fresh": 6211,
+   "output": 2378,
+   "usd": 0.051621900000000005,
+   "seconds": 21.234,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy at 22:20:48 UTC (commit 248c1e89af9e, \"Sort products by popularity\", src/Catalog/ProductQuery.cs) stopped product queries using the cache, making GET /products take several seconds.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2939,
+   "fresh": 2939,
+   "output": 1795,
+   "usd": 0.029702,
+   "seconds": 13.66,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "Pricing 2.2.0 processes are crashing with OutOfMemoryException in RateHistory.Append (src/Pricing/RateHistory.cs:41), so checkout gets connection refused and POST /checkout returns 500; what triggered the memory exhaustion is not shown in the evidence (the payment deploy appears unrelated).",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2939,
+   "fresh": 2939,
+   "output": 1978,
+   "usd": 0.031532000000000004,
+   "seconds": 14.395,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "Pricing is repeatedly crashing with OutOfMemoryException in RateHistory.Append (RateHistory.cs:41), so checkout gets connection refused and returns 500s; what made memory run out is not shown, though unbounded rate history growth is suspected.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2939,
+   "fresh": 2939,
+   "output": 1949,
+   "usd": 0.031242,
+   "seconds": 14.86,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "The pricing process repeatedly crashes with OutOfMemoryException in RateHistory.Append (RateHistory.cs:41), so checkout's calls to it are refused and POST /checkout returns 500; what triggered the memory exhaustion is not shown in the evidence.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 15,
+   "input": 48379,
+   "fresh": 10609,
+   "output": 3440,
+   "usd": 0.080589,
+   "seconds": 29.714,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "The pricing-2 instance is crash-looping with OutOfMemoryException in RateHistory.Append (RateHistory.cs:41), so checkout gets connection refused and POST /checkout returns 500; the trigger is not visible in the logs (no deploy seen).",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 15,
+   "input": 54252,
+   "fresh": 12800,
+   "output": 3450,
+   "usd": 0.08982119999999999,
+   "seconds": 30.647,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "pricing-2 repeatedly runs out of memory in RateHistory.Append (/src/Pricing/RateHistory.cs:41) and checkout gets connection refused from it, failing orders since 22:22 UTC; no deploy or other trigger is visible in the logs.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "D",
+   "right": true,
+   "confident": false,
+   "turns": 13,
+   "input": 96340,
+   "fresh": 14805,
+   "output": 3812,
+   "usd": 0.1054575,
+   "seconds": 37.916,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "pricing on host pricing-2 is crash-looping with OutOfMemoryException in RateHistory.Append (RateHistory.cs:41), and checkout calls to pricing-2:8080 are refused, causing POST /checkout 500s; the trigger for the memory growth is not visible in the logs.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 2,
+   "input": 7912,
+   "fresh": 2723,
+   "output": 990,
+   "usd": 0.0213029,
+   "seconds": 9.199,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:22:23 UTC sent reservations into StockApiV2.Reserve (StockApiV2.cs:52), which throws KeyNotFoundException for the missing 'warehouse' key and makes EU checkouts return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 2,
+   "input": 7912,
+   "fresh": 2723,
+   "output": 1111,
+   "usd": 0.0225129,
+   "seconds": 9.261,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:22:23 UTC sent reservations to StockApiV2.Reserve (StockApiV2.cs:52), which throws KeyNotFoundException for the missing 'warehouse' key, causing POST /checkout to return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2824,
+   "fresh": 624,
+   "output": 1254,
+   "usd": 0.015252,
+   "seconds": 10.034,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Ops turning on the new-stock-api flag for region eu at 22:22:23 made StockApiV2.Reserve (StockApiV2.cs:52) throw KeyNotFoundException for 'warehouse', failing reservations and returning 500 on POST /checkout.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 2,
+   "input": 7912,
+   "fresh": 2723,
+   "output": 1080,
+   "usd": 0.0222029,
+   "seconds": 9.776,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:22 UTC sent reservations to StockApiV2.Reserve (StockApiV2.cs:52), which throws KeyNotFoundException for the missing 'warehouse' key, making POST /checkout return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2824,
+   "fresh": 624,
+   "output": 1504,
+   "usd": 0.017752,
+   "seconds": 13.024,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Ops turning on the new-stock-api flag for region eu at 22:22:23 made StockApiV2.Reserve throw KeyNotFoundException for 'warehouse' in inventory, so EU checkouts return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2824,
+   "fresh": 2824,
+   "output": 1687,
+   "usd": 0.028162,
+   "seconds": 13.431,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:22 UTC sent reservations to StockApiV2.Reserve, which throws KeyNotFoundException for the key 'warehouse' (StockApiV2.cs:52), making EU checkouts return 500.",
+    "confidence": "high"
+   }
+  }
+ ]
+}

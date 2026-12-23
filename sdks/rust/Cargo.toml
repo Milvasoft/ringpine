@@ -1,0 +1,19 @@
+[package]
+name = "ringpine-client"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+license = "Apache-2.0"
+description = "tracing layer that sends to the Ringpine log server"
+readme = "README.md"
+
+[dependencies]
+tracing-core = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+serde_json = "1"
+flate2 = "1"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+time = { version = "0.3", features = ["formatting"] }
+
+[dev-dependencies]
+tracing = "0.1"

@@ -1,0 +1,100 @@
+using System.Net;
+using LogServer.Storage;
+
+namespace LogServer.Ingest;
+
+/// <summary>Kapanan kuyruk dosyalarını veritabanına taşır. Başarısızlıkta bekleyip yeniden dener; dosya ancak yazıldıktan sonra silinir.</summary>
+public sealed class Shipper(DiskQueue queue, ClickHouse ch, Settings settings, IngestStats stats, Bootstrap boot, ILogger<Shipper> log) : BackgroundService
+{
+    private readonly DiskQueue _queue = queue;
+    private readonly ClickHouse _ch = ch;
+    private readonly Settings _s = settings;
+    private readonly IngestStats _stats = stats;
+    private readonly Bootstrap _boot = boot;
+    private readonly ILogger<Shipper> _log = log;
+
+    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(Enumerable.Range(0, _s.Shippers).Select(_ => Task.Run(() => Loop(stop), stop)));
+
+    private async Task Loop(CancellationToken stop)
+    {
+        try
+        {
+            await _boot.SchemaReady.WaitAsync(stop);
+            await foreach (var seg in _queue.Sealed.ReadAllAsync(stop)) await Ship(seg, stop);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task Ship(DiskQueue.Segment seg, CancellationToken stop)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var content = new SegmentContent(seg.Path);
+                await _ch.Insert("logs", RowWriter.Columns, content, _queue.NodeId + ":" + Path.GetFileNameWithoutExtension(seg.Path), stop);
+                _queue.Complete(seg);
+                Interlocked.Add(ref _stats.Shipped, seg.Rows);
+                _stats.LastShipped = DateTime.UtcNow;
+                return;
+            }
+            catch (ClickHouseException e) when (e.Permanent)
+            {
+                _log.LogError(e, "Database rejected a batch of {Rows} rows; moved to {Dir}", seg.Rows, _queue.RejectedDir);
+                Interlocked.Add(ref _stats.RejectedByDb, seg.Rows);
+                _stats.LastShipError = e.Message;
+                _queue.Reject(seg);
+                return;
+            }
+            catch (Exception e) when (e is HttpRequestException or ClickHouseException or IOException or TaskCanceledException && !stop.IsCancellationRequested)
+            {
+                Interlocked.Increment(ref _stats.ShipErrors);
+                _stats.LastShipError = e.Message;
+                if (attempt % 10 == 0) _log.LogWarning("Database write failed, will retry: {Error}", e.Message.Split('\n')[0]);
+                await Task.Delay(Math.Min(15_000, 250 << Math.Min(attempt, 6)) + Random.Shared.Next(250), stop);
+            }
+        }
+    }
+
+    private sealed class SegmentContent(string path) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context) { foreach (var (data, _, _) in DiskQueue.Read(path)) await stream.WriteAsync(data); }
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+    }
+}
+
+/// <summary>Veritabanı hazır olana kadar dener: tabloları kurar, anahtarları yükler, sonra düzenli tazeler.</summary>
+public sealed class Bootstrap(ClickHouse ch, MetaStore meta, Settings settings, ILogger<Bootstrap> log) : BackgroundService
+{
+    private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly ClickHouse _ch = ch;
+    private readonly MetaStore _meta = meta;
+    private readonly Settings _s = settings;
+    private readonly ILogger<Bootstrap> _log = log;
+
+    public Task SchemaReady => _ready.Task;
+    public bool DatabaseUp { get; private set; }
+
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        _meta.LoadCache();
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                if (!_ready.Task.IsCompleted) { await Schema.Apply(_ch, _s, stop); _log.LogInformation("Database schema is ready"); }
+                await _meta.Refresh(stop);
+                DatabaseUp = true;
+                _ready.TrySetResult();
+                await Task.Delay(5000, stop);
+            }
+            catch (Exception e) when (e is HttpRequestException or ClickHouseException or IOException or TaskCanceledException)
+            {
+                if (stop.IsCancellationRequested) return;
+                if (DatabaseUp || !_ready.Task.IsCompleted) _log.LogWarning("Database is not reachable: {Error}", e.Message.Split('\n')[0]);
+                DatabaseUp = false;
+                await Task.Delay(2000, stop).ContinueWith(_ => { }, CancellationToken.None);
+            }
+        }
+    }
+}

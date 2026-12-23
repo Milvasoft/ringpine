@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+    <AssemblyName>$(Brand).Serilog</AssemblyName>
+    <PackageId>$(Brand).Serilog</PackageId>
+    <RootNamespace>LogClient.SerilogSink</RootNamespace>
+    <Description>Serilog sink for $(Brand).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Serilog" Version="4.0.0" />
+    <ProjectReference Include="..\Client\Client.csproj" />
+  </ItemGroup>
+</Project>

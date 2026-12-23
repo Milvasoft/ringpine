@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><IsPackable>false</IsPackable><GenerateDocumentationFile>false</GenerateDocumentationFile></PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\Serilog\Serilog.csproj" /><ProjectReference Include="..\MEL\MEL.csproj" /><ProjectReference Include="..\NLog\NLog.csproj" /></ItemGroup>
+</Project>

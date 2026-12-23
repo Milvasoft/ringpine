@@ -1,0 +1,655 @@
+{
+ "date": "2026-12-22T23:25:39.975Z",
+ "model": "claude-sonnet-5-6",
+ "repeats": 3,
+ "results": [
+  {
+   "scenario": "skew",
+   "arm": "C",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 2241,
+   "fresh": 2241,
+   "output": 1628,
+   "usd": 0.025240000000000005,
+   "seconds": 12.214,
+   "answer": {
+    "fault": true,
+    "service": "unknown (token issuer, not named in the packet)",
+    "cause": "Checkout has rejected bearer tokens as not yet valid since 22:32:54 UTC, probably because the token issuer's clock is ahead of checkout's by more than the allowed skew (about 5 min 41 s in the sample); what shifted the clock is not shown.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "skew",
+   "arm": "C",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 2241,
+   "fresh": 2241,
+   "output": 1703,
+   "usd": 0.02599,
+   "seconds": 12.376,
+   "answer": {
+    "fault": true,
+    "service": "token issuer (not named in the packet)",
+    "cause": "Checkout rejects bearer tokens as not yet valid (401 on POST /checkout, first seen 22:32:54), most likely because the token issuer's clock is ahead of checkout's by more than the allowed 5 minutes; what caused the skew is unknown.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "skew",
+   "arm": "C",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 2241,
+   "fresh": 2241,
+   "output": 1899,
+   "usd": 0.027950000000000003,
+   "seconds": 13.705,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "Since 22:32:54 UTC checkout has rejected bearer tokens as not yet valid (401), probably because the unidentified token issuer's clock is ahead of checkout's by more than the allowed skew; what set off the clock mismatch is unknown.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "skew",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 26,
+   "input": 160814,
+   "fresh": 60016,
+   "output": 5115,
+   "usd": 0.30125779999999996,
+   "seconds": 41.557,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "The clock on host auth-2 is running about 11 minutes fast (trigger not visible in the logs), so tokens it issues are rejected by checkout as not yet valid, starting by 22:32:54 UTC.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "skew",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 22,
+   "input": 163879,
+   "fresh": 54863,
+   "output": 5337,
+   "usd": 0.28368360000000004,
+   "seconds": 42.722,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "The clock on host auth-2 is running about 11 minutes ahead (trigger not logged; first rejection seen at 22:32:54), so the tokens it issues are rejected by checkout as not yet valid.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "skew",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 29,
+   "input": 180786,
+   "fresh": 41253,
+   "output": 5638,
+   "usd": 0.23530130000000002,
+   "seconds": 44.938,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "The clock on host auth-2 is running 12 minutes fast (starting around 22:30; what moved it is not in the logs), so the tokens it issues are not yet valid and checkout rejects them with 401.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "skew",
+   "arm": "D",
+   "right": false,
+   "confident": false,
+   "turns": 19,
+   "input": 61101,
+   "fresh": 12118,
+   "output": 4213,
+   "usd": 0.09547230000000001,
+   "seconds": 32.559,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "The token issuer's clock (inferred to be in auth, host unidentified, trigger unknown) appears to be running ahead, so since 22:32:54 UTC checkout has rejected tokens as not yet valid and returned 401 on POST /checkout.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "skew",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 16,
+   "input": 63742,
+   "fresh": 12423,
+   "output": 4713,
+   "usd": 0.1019259,
+   "seconds": 38.718,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "The clock on host auth-2 appears to be about 6 minutes fast (trigger not logged), so tokens it issues are not yet valid and checkout rejects them with 401 since 22:32:54 UTC.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "skew",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 26,
+   "input": 124065,
+   "fresh": 16651,
+   "output": 5980,
+   "usd": 0.13710139999999998,
+   "seconds": 51.49,
+   "answer": {
+    "fault": true,
+    "service": "auth",
+    "cause": "The clock on host auth-2 is running about 12 minutes ahead (why it drifted is not logged), so tokens it issues are rejected by checkout as not yet valid, causing 401s on POST /checkout since 22:32:54 UTC.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "retry",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2839,
+   "fresh": 2839,
+   "output": 1531,
+   "usd": 0.026662,
+   "seconds": 11.547,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.4.3 deploy added a 2 s timeout with retry on payment calls, so slow charges that still succeed are sent again and customers are charged twice.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "retry",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2839,
+   "fresh": 624,
+   "output": 1359,
+   "usd": 0.0163035,
+   "seconds": 11.248,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "Checkout 1.4.3, deployed at 22:32:20, added a 2 s timeout with retry to the non-idempotent payment call in PaymentClient, so slow payments are retried while the original still succeeds, charging customers twice.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "retry",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2839,
+   "fresh": 2839,
+   "output": 1519,
+   "usd": 0.026542,
+   "seconds": 11.876,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "Checkout 1.4.3's new shared resilience defaults (deployed 22:32:20) time out the payment call after 2 s and retry it while the first charge is still running at the bank, so customers are charged twice.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "retry",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 6,
+   "input": 15150,
+   "fresh": 4900,
+   "output": 1955,
+   "usd": 0.040163000000000004,
+   "seconds": 15.525,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.4.3 deploy (commit bb5522e53a50) added a 2 s timeout with retry to payment calls in the checkout payment client, so slow charges that still succeed are sent again and customers are charged twice.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "retry",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 15,
+   "input": 158319,
+   "fresh": 68277,
+   "output": 3269,
+   "usd": 0.3147822,
+   "seconds": 31.315,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.4.3 deploy (about 22:32 UTC) added a 2-second timeout with retry on payment calls, so normally slow but successful charges are sent again and customers are charged twice.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "retry",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 5,
+   "input": 15028,
+   "fresh": 4778,
+   "output": 2136,
+   "usd": 0.041485,
+   "seconds": 17.684,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.4.3 deploy (commit bb5522e53a50) added a 2 s timeout with retry to the payment client, so slow but successful payment calls are sent again and customers are charged twice.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "retry",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 14,
+   "input": 186223,
+   "fresh": 73757,
+   "output": 3792,
+   "usd": 0.3441666,
+   "seconds": 34.663,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.4.3 rollout at about 22:32 UTC brought in a 2 s timeout with retry on the payment call, so slow but successful charges are sent again and customers are charged twice.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "retry",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 7,
+   "input": 17731,
+   "fresh": 6383,
+   "output": 2478,
+   "usd": 0.0514348,
+   "seconds": 19.224,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "Checkout 1.4.3 (commit bb5522e53a50, deployed 22:32 UTC) added a 2-second timeout with retry on payment calls, so slow but successful charges are sent again and customers are charged twice.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "retry",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 15,
+   "input": 311974,
+   "fresh": 83664,
+   "output": 3706,
+   "usd": 0.394519,
+   "seconds": 35.644,
+   "answer": {
+    "fault": true,
+    "service": "checkout",
+    "cause": "The checkout 1.4.3 rollout (about 22:31–22:33 UTC) added a 2 s timeout with retry on calls to payment, so slow bank charges that still succeed are sent again and customers are charged twice.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "import",
+   "arm": "C",
+   "right": true,
+   "confident": false,
+   "turns": 1,
+   "input": 2923,
+   "fresh": 2923,
+   "output": 1299,
+   "usd": 0.024678,
+   "seconds": 9.601,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The acme-prices.csv import run by merve in catalog (finished 22:34:09) likely loaded inflated prices, so order totals exceed bank amount limits and checkout fails with 402.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "import",
+   "arm": "C",
+   "right": true,
+   "confident": false,
+   "turns": 1,
+   "input": 2923,
+   "fresh": 2923,
+   "output": 1527,
+   "usd": 0.026958,
+   "seconds": 11.956,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The acme-prices.csv import in catalog (run by merve, 22:33:29-22:34:09) most likely loaded inflated prices, so banks decline orders as over the amount limit and checkout fails with 402.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "import",
+   "arm": "C",
+   "right": true,
+   "confident": false,
+   "turns": 1,
+   "input": 2923,
+   "fresh": 2923,
+   "output": 1534,
+   "usd": 0.027028,
+   "seconds": 11.715,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The acme-prices.csv import (412 prices, finished 22:34:09 UTC) likely loaded inflated prices into the catalog, so banks decline orders as over the amount limit and checkout fails with 402.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "import",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 9,
+   "input": 27914,
+   "fresh": 9342,
+   "output": 2390,
+   "usd": 0.0631092,
+   "seconds": 19.72,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The acme-prices.csv import started by merve at 22:33:29 UTC in catalog apparently loaded wrong, inflated prices, so order totals jumped, banks declined many payments (checkout 402s from 22:34:27) and other inflated charges went through.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "import",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 11,
+   "input": 36400,
+   "fresh": 8302,
+   "output": 2340,
+   "usd": 0.0593978,
+   "seconds": 19.535,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The acme-prices.csv import run in catalog at 22:33 UTC appears to have loaded grossly inflated prices, so order totals jumped and banks declined charges for exceeding the amount limit, failing checkout with 402.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "import",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 7,
+   "input": 37441,
+   "fresh": 7847,
+   "output": 2225,
+   "usd": 0.0565774,
+   "seconds": 20.394,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The acme-prices.csv import started by merve in catalog (finished 22:34:09 UTC, 412 prices updated) apparently loaded inflated prices, so order totals jumped and banks declined checkouts with '61 exceeds amount limit' (other large charges went through).",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "import",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 22,
+   "input": 621465,
+   "fresh": 99867,
+   "output": 6062,
+   "usd": 0.5121998000000001,
+   "seconds": 51.571,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The acme-prices.csv import (started by merve, finished 22:34:09 UTC on catalog-1) apparently loaded prices about 100 times too high, so some orders are overcharged or declined at payment for exceeding the amount limit.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "import",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 28,
+   "input": 569855,
+   "fresh": 79679,
+   "output": 6783,
+   "usd": 0.4355076,
+   "seconds": 58.497,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The manual import of acme-prices.csv into catalog (started by merve at 22:33:29 UTC on 2026-12-22) apparently loaded prices about 100 times too high, causing bank amount-limit declines at checkout and inflated successful charges.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "import",
+   "arm": "A",
+   "right": false,
+   "confident": false,
+   "turns": 32,
+   "input": 542334,
+   "fresh": 113048,
+   "output": 9602,
+   "usd": 0.5911006000000001,
+   "seconds": 73.576,
+   "answer": {
+    "fault": true,
+    "service": "payment",
+    "cause": "The payment 3.0.3 rollout at about 22:27 UTC is the suspected trigger for inflated charge amounts on some orders, which banks have declined as over the limit (code 61) since 22:34.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "lock",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2767,
+   "fresh": 2767,
+   "output": 1601,
+   "usd": 0.027074,
+   "seconds": 12.06,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "An inventory restart at about 22:35 UTC apparently left the inventory:release-expired lock held by the stopped process, so expired reservations were no longer released, stock fell to 0 and checkouts failed with 409.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "lock",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2767,
+   "fresh": 2767,
+   "output": 1603,
+   "usd": 0.027094,
+   "seconds": 12.006,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "An inventory restart at 22:34:55 apparently left the inventory:release-expired lock held by the old process, so the expired-reservation release job has been skipped since, available stock has fallen to 0, and checkouts fail with 409.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "lock",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2767,
+   "fresh": 2767,
+   "output": 1806,
+   "usd": 0.029124,
+   "seconds": 13.101,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "After the inventory restart at about 22:35 UTC, the inventory:release-expired lock stayed held by inventory-2:3913 (apparently the old process), so expired reservations were no longer released, stock ran out, and checkout began failing with 409s at 22:47.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "lock",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 6,
+   "input": 30605,
+   "fresh": 8973,
+   "output": 1493,
+   "usd": 0.0529692,
+   "seconds": 14.233,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "inventory-2 shut down (restart at 22:34:55 UTC) just after acquiring the inventory:release-expired lock and never released it, so the expired-reservation cleanup has been skipped since, stock ran out and checkouts fail with 409.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "lock",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 4,
+   "input": 16661,
+   "fresh": 4922,
+   "output": 1405,
+   "usd": 0.0348999,
+   "seconds": 12.764,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "An inventory restart at 22:34:55 UTC on 2026-12-22 left the inventory:release-expired lock held by the old process inventory-2:3913, so expired reservations were no longer released, stock ran out and checkouts failed with 409 from 22:47.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "lock",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 7,
+   "input": 26052,
+   "fresh": 7123,
+   "output": 1760,
+   "usd": 0.0479689,
+   "seconds": 14.991,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "An inventory-2 restart at 22:34:55 UTC left the inventory:release-expired lock held by the old process (inventory-2:3913), so expired reservations were no longer released, stock ran out and checkouts have failed with 409 since 22:47:17.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "lock",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 18,
+   "input": 260965,
+   "fresh": 57050,
+   "output": 3801,
+   "usd": 0.28656950000000003,
+   "seconds": 32.36,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "A restart of inventory-2 at 22:34:55 UTC, just after process 3913 took the inventory:release-expired lock, left the lock stuck, so expired reservations are no longer released, stock reads as 0 and checkouts fail with 409.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "lock",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 19,
+   "input": 306584,
+   "fresh": 68758,
+   "output": 4195,
+   "usd": 0.3407326,
+   "seconds": 33.615,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "inventory-2 shut down at 22:34:55 while holding the inventory:release-expired lock, which was never freed, so all inventory hosts skip releasing expired reservations and stock runs out, failing checkouts with 409.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "lock",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 16,
+   "input": 344970,
+   "fresh": 70909,
+   "output": 3678,
+   "usd": 0.3477901,
+   "seconds": 33.173,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "inventory-2 shut down at 22:34:55 UTC just after acquiring the inventory:release-expired lock and never released it, so expired reservations are no longer freed and checkouts fail with out-of-stock 409s from about 22:47.",
+    "confidence": "high"
+   }
+  }
+ ]
+}

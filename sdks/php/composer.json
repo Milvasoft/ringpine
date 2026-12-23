@@ -1,0 +1,7 @@
+{
+  "name": "ringpine-app/ringpine",
+  "description": "Monolog handler for Ringpine.",
+  "license": "Apache-2.0",
+  "require": { "php": ">=8.1", "monolog/monolog": "^3.0", "ext-curl": "*", "ext-zlib": "*" },
+  "autoload": { "psr-4": { "Ringpine\\": "src/" } }
+}

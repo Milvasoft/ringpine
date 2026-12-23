@@ -1,0 +1,17 @@
+{
+  "name": "@ringpine-app/node",
+  "version": "0.1.0",
+  "description": "Logger, pino transport and winston transport for Ringpine.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./pino": "./pino.js",
+    "./winston": { "types": "./winston.d.ts", "default": "./winston.js" }
+  },
+  "files": ["*.js", "*.d.ts", "README.md"],
+  "peerDependencies": { "pino-abstract-transport": ">=1", "winston-transport": ">=4" },
+  "peerDependenciesMeta": { "pino-abstract-transport": { "optional": true }, "winston-transport": { "optional": true } },
+  "devDependencies": { "pino": "^9.0.0", "pino-abstract-transport": "^2.0.0", "winston": "^3.13.0", "winston-transport": "^4.7.0" }
+}

@@ -1,0 +1,11 @@
+**
+!brand.json
+!global.json
+!Directory.Build.props
+!ui
+!src
+!deploy
+ui/node_modules
+**/bin
+**/obj
+src/Server/wwwroot

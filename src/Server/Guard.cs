@@ -1,0 +1,68 @@
+using LogServer.Query;
+using LogServer.Storage;
+using Microsoft.AspNetCore.Http.Features;
+
+namespace LogServer;
+
+/// <summary>Yetki ve ortak hata cevapları. Giriş uçları kendi anahtar denetimini yapar.</summary>
+public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> log)
+{
+    public const string Cookie = "session";
+    private readonly RequestDelegate _next = next;
+    private readonly MetaStore _meta = meta;
+    private readonly ILogger<Guard> _log = log;
+
+    public async Task Invoke(HttpContext c)
+    {
+        c.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        c.Response.Headers["X-Frame-Options"] = "DENY";
+        c.Response.Headers["Referrer-Policy"] = "same-origin";
+        c.Response.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'";
+        var path = c.Request.Path;
+        var api = path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/events") && !path.StartsWithSegments("/api/auth");
+        var mcp = path.StartsWithSegments("/mcp");
+        if (api || mcp)
+        {
+            var key = Key(c.Request);
+            var scope = key is null ? null : _meta.Scope(key);
+            // Deploy bildirimi pipeline'dan log anahtarıyla da yapılabilir; log anahtarı hiçbir şey okuyamaz
+            var byKey = scope == "read" || (scope == "ingest" && path == "/api/deploys" && HttpMethods.IsPost(c.Request.Method));
+            var byCookie = !mcp && _meta.CheckSession(c.Request.Cookies[Cookie]);
+            if (!byKey && !byCookie)
+            {
+                c.Response.StatusCode = 401;
+                await c.Response.WriteAsJsonAsync(new { error = mcp ? "Send an API key with 'read' scope as 'Authorization: Bearer <key>'. Create one in the UI under Connect." : "Sign in or send an API key." });
+                return;
+            }
+
+            // Çerezle gelen yazma isteği aynı siteden olmalı
+            if (!byKey && !HttpMethods.IsGet(c.Request.Method) && c.Request.Headers["Sec-Fetch-Site"].ToString() is not ("" or "same-origin" or "none")) { c.Response.StatusCode = 403; return; }
+            // Anahtar yönetimi ve ücretli AI isteği yalnızca oturumla yapılır; ajan anahtarı yeni anahtar üretemez
+            if (byKey && !byCookie && (path.StartsWithSegments("/api/keys") || path.StartsWithSegments("/api/ai"))) { c.Response.StatusCode = 403; return; }
+        }
+
+        try { await _next(c); }
+        catch (QuerySyntaxException e) { await Fail(c, 400, new { error = e.Message, position = e.Position }); }
+        catch (ArgumentException e) { await Fail(c, 400, new { error = e.Message }); }
+        catch (ClickHouseException e) when (e.TimedOut || e.OutOfMemory) { await Fail(c, 422, new { error = "too_heavy" }); }
+        catch (ClickHouseException e) { _log.LogError("Query failed: {Error}", e.Message.Split('\n')[0]); await Fail(c, 500, new { error = "query_failed" }); }
+        catch (HttpRequestException e) { _log.LogWarning("Database is not reachable: {Error}", e.Message); await Fail(c, 503, new { error = "database_unavailable" }); }
+        catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        catch (Exception e) when (e is OperationCanceledException or IOException && !c.Response.HasStarted) { _log.LogWarning("Database did not answer: {Error}", e.Message); await Fail(c, 503, new { error = "database_unavailable" }); }
+    }
+
+    private static async Task Fail(HttpContext c, int code, object body)
+    {
+        if (c.Response.HasStarted) return;
+        c.Response.StatusCode = code;
+        await c.Response.WriteAsJsonAsync(body);
+    }
+
+    public static string? Key(HttpRequest r)
+    {
+        var a = r.Headers.Authorization.ToString();
+        if (a.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return a[7..].Trim();
+        foreach (var h in (ReadOnlySpan<string>)["X-Api-Key", "X-Seq-ApiKey"]) if (r.Headers[h].ToString() is { Length: > 0 } v) return v;
+        return null;
+    }
+}

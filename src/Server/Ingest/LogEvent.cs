@@ -1,0 +1,77 @@
+namespace LogServer.Ingest;
+
+/// <summary>Kaynağı ne olursa olsun (OTLP, CLEF, JSON) işlenen tek log biçimi.</summary>
+public sealed class LogEvent
+{
+    public DateTime Timestamp;
+    public string Level = "info";
+    public string Service = "unknown";
+    public string Env = "";
+    public string Host = "";
+    public string Version = "";
+    public string Commit = "";
+    public string Message = "";
+
+    /// <summary>SDK'nın gönderdiği mesaj şablonu. Boşsa kalıp mesajdan çıkarılır.</summary>
+    public string Template = "";
+    public string TraceId = "";
+    public string SpanId = "";
+    public string ExceptionType = "";
+    public string Exception = "";
+    public string SourceFile = "";
+    public uint SourceLine;
+    public string SourceFunction = "";
+    public double DurationMs = double.NaN;
+    public readonly List<KeyValuePair<string, string>> Attributes = [];
+
+    public ulong Id;
+    public ulong PatternId;
+
+    /// <summary>Seviye adlarını tek biçime indirir.</summary>
+    public static string NormalizeLevel(ReadOnlySpan<char> level)
+    {
+        if (level.IsEmpty) return "info";
+        return char.ToLowerInvariant(level[0]) switch
+        {
+            't' or 'v' => "trace",
+            'd' => "debug",
+            'w' => "warn",
+            'f' or 'p' => "fatal",
+            'c' => "fatal",
+            'a' => "fatal",
+            'e' => level.Length > 1 && char.ToLowerInvariant(level[1]) == 'm' ? "fatal" : "error",
+            's' => level.StartsWith("sev", StringComparison.OrdinalIgnoreCase) ? "error" : "info",
+            _ => "info",
+        };
+    }
+
+    /// <summary>Bilinen alan adlarını ilgili kolona, kalanları özniteliklere yazar.</summary>
+    public void Set(string key, string value)
+    {
+        if (value.Length == 0) return;
+        switch (key)
+        {
+            case "service.name" or "service" or "Service" or "Application" or "ServiceName" or "app": Service = value; return;
+            case "deployment.environment" or "deployment.environment.name" or "env" or "Env" or "Environment" or "EnvironmentName": Env = value; return;
+            case "host.name" or "host" or "Host" or "MachineName" or "hostname": Host = value; return;
+            case "service.version" or "version" or "Version" or "ApplicationVersion": Version = value; return;
+            case "vcs.ref.head.revision" or "vcs.revision" or "commit" or "Commit" or "git.commit.sha": Commit = value; return;
+            case "exception.type": ExceptionType = value; return;
+            case "exception.stacktrace": Exception = Exception.Length == 0 || value.Contains(Exception, StringComparison.Ordinal) ? value : Exception + "\n" + value; return;
+            case "exception.message": if (Exception.Length == 0) Exception = value; else if (!Exception.Contains(value, StringComparison.Ordinal)) Exception = value + "\n" + Exception; return;
+            case "code.file.path" or "code.filepath" or "SourceFile": SourceFile = value; return;
+            case "code.line.number" or "code.lineno" or "SourceLine": _ = uint.TryParse(value, out SourceLine); return;
+            case "code.function.name" or "code.function": SourceFunction = value; return;
+            case "message_template.text" or "{OriginalFormat}" or "log.template": Template = value; return;
+            case "TraceId" or "trace_id": TraceId = value; return;
+            case "SpanId" or "span_id": SpanId = value; return;
+        }
+
+        if (double.IsNaN(DurationMs) && key is "duration_ms" or "ElapsedMilliseconds" or "Elapsed" or "http.server.request.duration_ms" or "elapsed_ms"
+            && double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var ms)) DurationMs = ms;
+        Attributes.Add(new(key, value));
+    }
+}
+
+/// <summary>Gönderenin hatası: istek 400 ile reddedilir, yeniden denenmez.</summary>
+public sealed class BadPayloadException(string message) : Exception(message);

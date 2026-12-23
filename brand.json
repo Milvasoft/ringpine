@@ -1,0 +1,14 @@
+{
+  "name": "Ringpine",
+  "slug": "ringpine",
+  "envPrefix": "RINGPINE",
+  "npmScope": "@ringpine-app",
+  "nugetPrefix": "Ringpine",
+  "pypi": "ringpine-client",
+  "mavenGroup": "app.ringpine",
+  "goModule": "github.com/ringpine-app/ringpine-go",
+  "composer": "ringpine-app/ringpine",
+  "gem": "ringpine-client",
+  "crate": "ringpine-client",
+  "published": false
+}

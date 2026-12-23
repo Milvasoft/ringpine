@@ -1,0 +1,17 @@
+bin/
+obj/
+node_modules/
+dist/
+pub/
+bench/EngineBench/data/
+*.user
+.vs/
+.dev/
+src/Server/wwwroot/
+target/
+vendor/
+composer.lock
+__pycache__/
+*.egg-info/
+bench/TokenBench/results/packet-*
+.env

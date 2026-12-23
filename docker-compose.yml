@@ -1,0 +1,35 @@
+# docker compose up -d   →   http://localhost:8080
+name: ringpine
+services:
+  server:
+    build: .
+    image: ringpine/server:0.1.0
+    restart: unless-stopped
+    depends_on:
+      database: { condition: service_healthy }
+    ports:
+      - "${PORT:-8080}:8080"
+      - "${GRPC_PORT:-4317}:4317"
+    environment:
+      RINGPINE_CLICKHOUSE_URL: http://database:8123
+      RINGPINE_CLICKHOUSE_USER: logs
+      RINGPINE_CLICKHOUSE_PASSWORD: ${DB_PASSWORD:-logs}
+      RINGPINE_RETENTION_DAYS: ${RETENTION_DAYS:-30}
+      RINGPINE_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      RINGPINE_INGEST_KEY: ${INGEST_KEY:-}
+      RINGPINE_AI_KEY: ${AI_KEY:-}
+    volumes: [queue:/data]
+  database:
+    image: clickhouse/clickhouse-server:26.8
+    restart: unless-stopped
+    # No published port: only the server can reach the database.
+    environment:
+      CLICKHOUSE_USER: logs
+      CLICKHOUSE_PASSWORD: ${DB_PASSWORD:-logs}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - logs:/var/lib/clickhouse
+      - ./deploy/clickhouse.xml:/etc/clickhouse-server/config.d/logs.xml:ro
+    ulimits: { nofile: { soft: 262144, hard: 262144 } }
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"], interval: 5s, timeout: 3s, retries: 30 }
+volumes: { queue: {}, logs: {} }

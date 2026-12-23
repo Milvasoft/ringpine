@@ -1,0 +1,138 @@
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { t, tErr, type Key } from './i18n'
+import { copy, go, type ApiError, type Level } from './lib'
+
+const P: Record<string, string> = {
+  logs: 'M4 6h16M4 12h16M4 18h10', patterns: 'M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z', incident: 'M12 4 3 19h18zM12 10v4M12 16.8v.2', services: 'M4 5h16v5H4zM4 14h16v5H4zM7.5 7.5h.01M7.5 16.5h.01', deploys: 'M12 15V4M7.5 8.500 12 4l4.500 4.500M5 15v4h14v-4', fixes: 'M5 12.500l4.500 4.500L19 7.500', connect: 'M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5', system: 'M4 12h4l2-6 4 12 2-6h4',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.200 16.200 20 20', close: 'M6 6l12 12M18 6 6 18', down: 'M7 10l5 5 5-5', right: 'M10 7l5 5-5 5', check: 'M5 12.500l4.500 4.500L19 7.500', copy: 'M9 9h10v10H9zM5 15V5h10', live: 'M8 6l10 6-10 6z', stop: 'M7 7h10v10H7z', refresh: 'M19 12a7 7 0 1 1-2.100-5M19 4v4h-4', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', info: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 11v5M12 8v.2', menu: 'M4 7h16M4 12h16M4 17h16', filter: 'M4 6h16l-6 7v5l-4 1.500V13z', out: 'M10 5H5v14h5M14 8l4 4-4 4M18 12H9', table: 'M4 5h16v14H4zM4 10h16M10 5v14', chart: 'M5 19V9M12 19V5M19 19v-7', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', half: 'M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16', lang: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16', spark: 'M12 4l1.800 5.200L19 11l-5.200 1.800L12 18l-1.800-5.200L5 11l5.200-1.800z',
+}
+export const Icon = ({ n, s = 16 }: { n: string; s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>
+
+export function Link({ to, children, ...rest }: { to: string; children: ReactNode; className?: string; 'data-tour'?: string; 'aria-current'?: 'page' | undefined; onClick?: () => void }) {
+  return <a href={to} {...rest} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); rest.onClick?.(); go(to) }}>{children}</a>
+}
+export const Logo = () => <><img src="/symbol.svg" alt="" width={26} height={26} className="onlight" /><img src="/symbol-dark.svg" alt="" width={26} height={26} className="ondark" /></>
+export const Lv = ({ l }: { l: Level }) => <span className={`lv ${l}`}><i />{l}</span>
+export const Err = ({ e, retry }: { e: ApiError; retry?: () => void }) => <div className="note bad row" role="alert"><span className="grow">{tErr(e)}</span>{retry && <button className="btn small" onClick={retry}>{t('retry')}</button>}</div>
+export const Bar = ({ on }: { on: boolean }) => <div className={'bar' + (on ? ' on' : '')} role="progressbar" aria-hidden={!on} aria-label={t('loading')} />
+export const Empty = ({ title, text, children }: { title: string; text?: string; children?: ReactNode }) => <div className="empty"><b>{title}</b>{text && <p className="soft">{text}</p>}{children}</div>
+
+export function InfoTip({ text }: { text: string }) {
+  const [at, set] = useState<{ x: number; y: number } | null>(null)
+  const show = (el: Element) => { const r = el.getBoundingClientRect(); set({ x: Math.max(8, Math.min(r.left - 8, innerWidth - 296)), y: r.bottom + 6 }) }
+  return <span className="tip" tabIndex={0} role="note" aria-label={text} onMouseEnter={(e) => show(e.currentTarget)} onMouseLeave={() => set(null)} onFocus={(e) => show(e.currentTarget)} onBlur={() => set(null)}><Icon n="info" s={14} />{at && <span className="tipbox" style={{ left: at.x, top: at.y }}>{text}</span>}</span>
+}
+/** Sayfa başlığı: solda ad ve açıklaması, sağda düğmeler ve süzgeçler. */
+export const Head = ({ title, tip, extra, children }: { title: ReactNode; tip?: string; extra?: ReactNode; children?: ReactNode }) => <div className="head"><div className="title"><h1 className="any">{title}</h1>{tip && <InfoTip text={tip} />}{extra}</div>{children}</div>
+export function Field({ label, tip, error, children }: { label: string; tip?: string; error?: string; children: (id: string) => ReactNode }) {
+  const id = useId()
+  return <div className="field"><div className="label">{tip && <InfoTip text={tip} />}<label htmlFor={id}>{label}</label></div>{children(id)}{error && <span className="err" role="alert">{error}</span>}</div>
+}
+
+/** Dışarı tıklama ve Esc ile kapanan açılır alan. */
+export function useDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) close() }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }
+    document.addEventListener('mousedown', down); document.addEventListener('keydown', key, true)
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true) }
+  }, [open, close])
+  return ref
+}
+
+export function Select({ value, options, onChange, label, tour, id, width, icon, up = false }: { icon?: string; up?: boolean; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void; label: string; tour?: string; id?: string; width?: number | string }) {
+  const [open, setOpen] = useState(false)
+  const [on, setOn] = useState(0)
+  const close = useCallback(() => setOpen(false), [])
+  const ref = useDismiss(open, close)
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (open) list.current?.children[on]?.scrollIntoView({ block: 'nearest' }) }, [open, on])
+  const toggle = () => { setOn(Math.max(0, options.findIndex((o) => o.value === value))); setOpen(!open) }
+  const key = (e: React.KeyboardEvent) => {
+    if (!open) { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); toggle() } return }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOn(Math.min(options.length - 1, on + 1)) } else if (e.key === 'ArrowUp') { e.preventDefault(); setOn(Math.max(0, on - 1)) } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (options[on]) onChange(options[on].value); close() } else if (e.key === 'Tab') close()
+  }
+  return (
+    <div className={'select' + (icon ? ' quiet' : '')} ref={ref} style={{ width }}>
+      <button type="button" id={id} className="btn" data-tour={tour} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${options.find((o) => o.value === value)?.label ?? value}`} onClick={toggle} onKeyDown={key}>{icon && <Icon n={icon} />}<span className="cut">{options.find((o) => o.value === value)?.label ?? (value || t('select'))}</span><Icon n="down" s={14} /></button>
+      {open && <div className={'pop' + (up ? ' up' : '')} role="listbox" aria-label={label} ref={list}>{options.map((o, i) => <button type="button" key={o.value} role="option" aria-selected={o.value === value} className={'opt' + (i === on ? ' on' : '')} tabIndex={-1} onMouseEnter={() => setOn(i)} onClick={() => { onChange(o.value); close() }}><span className="cut">{o.label}</span>{o.value === value && <span className="check"><Icon n="check" s={14} /></span>}</button>)}</div>}
+    </div>
+  )
+}
+
+function useModal(close: () => void) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    ;(ref.current?.querySelector<HTMLElement>('[data-autofocus]') ?? ref.current)?.focus()
+    return () => before?.focus?.()
+  }, [])
+  const last = useRef(close); last.current = close
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const all = document.querySelectorAll('[role=dialog]')
+      if (all[all.length - 1] !== ref.current) return // yalnızca en üstteki pencere dinler
+      if (e.key === 'Escape') last.current()
+      if (e.key !== 'Tab') return
+      const f = [...ref.current!.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input,textarea,[tabindex="0"]')]
+      if (!f.length) return
+      if (e.shiftKey && (document.activeElement === f[0] || document.activeElement === ref.current)) { e.preventDefault(); f[f.length - 1].focus() } else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus() }
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [])
+  return ref
+}
+
+/** Sağdan kayan panel; kapanışı da canlandırılır. Kaydedilmemiş yazı varsa önce sorar. */
+export function Drawer({ title, onClose, dirty = false, actions, footer, children }: { title: ReactNode; onClose: () => void; dirty?: boolean; actions?: ReactNode; footer?: (close: () => void) => ReactNode; children: ReactNode }) {
+  const [out, setOut] = useState(false)
+  const [ask, setAsk] = useState(false)
+  const id = useId()
+  const leave = () => setOut(true)
+  const tryClose = () => (dirty ? setAsk(true) : leave())
+  const ref = useModal(tryClose)
+  return (
+    <>
+      <div className={'veil' + (out ? ' out' : '')} onClick={tryClose} />
+      <div className={'drawer' + (out ? ' out' : '')} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} ref={ref} onAnimationEnd={(e) => { if (out && e.target === e.currentTarget) onClose() }}>
+        <header><h2 id={id} className="grow">{title}</h2>{actions}<button className="btn ghost icon" aria-label={t('close')} onClick={tryClose}><Icon n="close" /></button></header>
+        <div className="body">{children}</div>
+        {footer && <footer>{footer(leave)}</footer>}
+      </div>
+      {ask && <Confirm text={t('unsaved')} yes={t('discard')} no={t('keepEditing')} onYes={leave} onClose={() => setAsk(false)} />}
+    </>
+  )
+}
+export function Confirm({ text, yes, no, onYes, onClose }: { text: string; yes: string; no?: string; onYes: () => void; onClose: () => void }) {
+  const [out, setOut] = useState(false)
+  const ref = useModal(() => setOut(true))
+  return (
+    <>
+      <div className={'veil' + (out ? ' out' : '')} style={{ zIndex: 50 }} onClick={() => setOut(true)} />
+      <div className={'dialog' + (out ? ' out' : '')} role="dialog" aria-modal="true" aria-label={text} tabIndex={-1} ref={ref} onAnimationEnd={(e) => { if (out && e.target === e.currentTarget) onClose() }}>
+        <p>{text}</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" data-autofocus onClick={() => setOut(true)}>{no ?? t('cancel')}</button><button className="btn danger" onClick={() => { onYes(); setOut(true) }}>{yes}</button></div>
+      </div>
+    </>
+  )
+}
+
+const ToastCtx = createContext<(s: string) => void>(() => {})
+export const useToast = () => useContext(ToastCtx)
+export function Toasts({ children }: { children: ReactNode }) {
+  const [m, set] = useState<{ s: string; n: number } | null>(null)
+  const show = useCallback((s: string) => set({ s, n: Date.now() }), [])
+  useEffect(() => { if (!m) return; const x = setTimeout(() => set(null), 2600); return () => clearTimeout(x) }, [m])
+  return <ToastCtx.Provider value={show}>{children}{m && <div className="toast" role="status" key={m.n}>{m.s}</div>}</ToastCtx.Provider>
+}
+export function Code({ text, tour }: { text: string; tour?: string }) {
+  const toast = useToast()
+  return <div className="codewrap"><div className="codebox" tabIndex={0}><pre>{text}</pre></div><button className="btn small icon" data-tour={tour} aria-label={t('copy')} onClick={() => copy(text).then(() => toast(t('copied')))}><Icon n="copy" s={14} /></button></div>
+}
+export function Tabs({ value, items, onChange }: { value: string; items: { id: string; label: string; note?: string; tour?: string }[]; onChange: (id: string) => void }) {
+  return <div className="tabs" role="tablist">{items.map((i) => <button key={i.id} role="tab" aria-selected={i.id === value} data-tour={i.tour} onClick={() => onChange(i.id)}>{i.label}{i.note && <small>{i.note}</small>}</button>)}</div>
+}
+export const levelOptions = () => (['trace', 'debug', 'info', 'warn', 'error'] as const).map((l) => ({ value: l, label: t('andUp').replace('{l}', l) }))
+export const key = (k: string) => k as Key

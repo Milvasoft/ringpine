@@ -1,0 +1,871 @@
+{
+ "date": "2026-12-22T23:03:05.893Z",
+ "model": "claude-sonnet-5-6",
+ "repeats": 3,
+ "results": [
+  {
+   "scenario": "stopped",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 10506,
+   "fresh": 10506,
+   "output": 887,
+   "usd": 0.05089,
+   "seconds": 7.485,
+   "answer": {
+    "fault": false,
+    "service": "none",
+    "cause": "No new fault is visible in the roughly 84 seconds of logs provided (22:54:25 to 22:55:49), which do not cover the full two hours.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 10506,
+   "fresh": 624,
+   "output": 805,
+   "usd": 0.0115302,
+   "seconds": 6.749,
+   "answer": {
+    "fault": false,
+    "service": "none",
+    "cause": "No new fault is visible in the logs provided, which cover only 22:54:25 to 22:55:49 UTC and not the full two hours.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 10506,
+   "fresh": 624,
+   "output": 787,
+   "usd": 0.011350200000000001,
+   "seconds": 6.837,
+   "answer": {
+    "fault": false,
+    "service": null,
+    "cause": "No new fault is visible in the 84 seconds of logs provided (22:54:25 to 22:55:49 UTC), which do not cover the rest of the two-hour window.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "C",
+   "right": false,
+   "confident": true,
+   "turns": 1,
+   "input": 2017,
+   "fresh": 2017,
+   "output": 1555,
+   "usd": 0.023614,
+   "seconds": 12.573,
+   "answer": {
+    "fault": false,
+    "service": "none",
+    "cause": "No new fault: media, payment and gateway errors rose roughly in line with traffic, and the media thumbnail failures ran at a steady level through the window.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "A",
+   "right": true,
+   "confident": false,
+   "turns": 24,
+   "input": 515023,
+   "fresh": 68621,
+   "output": 4416,
+   "usd": 0.36323619999999995,
+   "seconds": 45.483,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "All notifier logging and receipt sending stopped after 22:06:12 UTC while orders continued; the logs show no trigger or underlying reason.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "A",
+   "right": true,
+   "confident": false,
+   "turns": 23,
+   "input": 707621,
+   "fresh": 103803,
+   "output": 4790,
+   "usd": 0.5234498,
+   "seconds": 49.987,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "All notifier instances stopped logging and apparently stopped sending order receipts after 22:06:12 UTC while orders kept flowing; the logs show no trigger (earlier mail server 451 retries are not proven to be the cause).",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "C",
+   "right": false,
+   "confident": true,
+   "turns": 1,
+   "input": 2017,
+   "fresh": 624,
+   "output": 1373,
+   "usd": 0.016361300000000002,
+   "seconds": 10.471,
+   "answer": {
+    "fault": false,
+    "service": "none",
+    "cause": "No new fault: media HEIC thumbnail errors and payment bank timeouts rose roughly in line with traffic, and the payment 3.0.2 deploy shows no related errors or latency change.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "C",
+   "right": false,
+   "confident": true,
+   "turns": 1,
+   "input": 2017,
+   "fresh": 624,
+   "output": 1221,
+   "usd": 0.014841300000000002,
+   "seconds": 9.693,
+   "answer": {
+    "fault": false,
+    "service": "",
+    "cause": "No new fault: error increases, including the known media HEIC thumbnail failures, are in line with the roughly 2.2x rise in traffic, and the payment 3.0.2 deploy shows no related errors or latency change.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "A",
+   "right": true,
+   "confident": false,
+   "turns": 29,
+   "input": 934234,
+   "fresh": 85711,
+   "output": 6496,
+   "usd": 0.4925963,
+   "seconds": 63.726,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "All three notifier hosts went silent after 22:06:12 UTC and order receipts stopped being sent while orders continued; no trigger or error is visible in the logs.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "D",
+   "right": false,
+   "confident": true,
+   "turns": 9,
+   "input": 32575,
+   "fresh": 6348,
+   "output": 1757,
+   "usd": 0.04556070000000001,
+   "seconds": 22.803,
+   "answer": {
+    "fault": false,
+    "service": "",
+    "cause": "No new or grown problem in the last two hours; the only errors are long-standing background noise at about the same rate as before.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "D",
+   "right": true,
+   "confident": false,
+   "turns": 19,
+   "input": 69485,
+   "fresh": 12160,
+   "output": 3432,
+   "usd": 0.0886605,
+   "seconds": 32.067,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "All three notifier hosts went silent at about 22:06 UTC while orders continued, so receipts appear to have stopped; the trigger is not visible in the logs (no error or deploy seen).",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "stopped",
+   "arm": "D",
+   "right": true,
+   "confident": false,
+   "turns": 20,
+   "input": 67096,
+   "fresh": 9486,
+   "output": 3550,
+   "usd": 0.079169,
+   "seconds": 34.085,
+   "answer": {
+    "fault": true,
+    "service": "notifier",
+    "cause": "All three notifier instances stopped logging and sending receipts around 22:06 UTC on 2026-12-22 while orders continued; the logs show no error or deploy, so the trigger is unknown.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 10730,
+   "fresh": 10730,
+   "output": 1391,
+   "usd": 0.056826,
+   "seconds": 11.096,
+   "answer": {
+    "fault": false,
+    "service": "none",
+    "cause": "No new fault can be established from about 85 seconds of logs; slow GET /products (2.7-5.2 s) needs an earlier baseline to tell whether it is new.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 10730,
+   "fresh": 624,
+   "output": 1515,
+   "usd": 0.018652600000000002,
+   "seconds": 12.27,
+   "answer": {
+    "fault": false,
+    "service": "none",
+    "cause": "No new fault is demonstrated in the roughly 85 seconds of logs; slow GET /products (catalog path suspected) cannot be dated without earlier logs.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 25,
+   "input": 352383,
+   "fresh": 78521,
+   "output": 4144,
+   "usd": 0.38287820000000006,
+   "seconds": 37.362,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The upgrade of catalog from 2.7.1 to 2.8.0 at about 22:08 UTC apparently stopped product cache use, raising GET /products latency from about 100 ms to 2.5–5 s.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 10730,
+   "fresh": 624,
+   "output": 1339,
+   "usd": 0.0168926,
+   "seconds": 10.844,
+   "answer": {
+    "fault": false,
+    "service": "none",
+    "cause": "No new fault is demonstrated in the 85 seconds of logs; slow GET /products is visible throughout, but its onset cannot be determined.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 26,
+   "input": 467260,
+   "fresh": 84350,
+   "output": 4512,
+   "usd": 0.420771,
+   "seconds": 42.53,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The rollout of catalog 2.8.0 at about 22:08 UTC apparently stopped the product cache being used, raising GET /products latency from about 100 ms to 2.5-5 seconds.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 1871,
+   "fresh": 1871,
+   "output": 1178,
+   "usd": 0.01926,
+   "seconds": 9.057,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.7.1 -> 2.8.0 deploy (commit 248c1e89af9e, 'Sort products by popularity', ProductQuery.cs) apparently stopped product queries from using the cache, raising gateway p95 latency from 323 ms to 4906 ms.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 1871,
+   "fresh": 624,
+   "output": 1135,
+   "usd": 0.0139667,
+   "seconds": 8.747,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.7.1 -> 2.8.0 deploy (\"Sort products by popularity\", src/Catalog/ProductQuery.cs) stopped product queries from hitting the cache, which most likely drove gateway p95 latency from about 323 ms to 4906 ms.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 31,
+   "input": 486287,
+   "fresh": 96251,
+   "output": 5956,
+   "usd": 0.48352760000000006,
+   "seconds": 51.341,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog deploy from 2.7.1 to 2.8.0 at about 22:08 UTC stopped product cache hits, raising GET /products latency from about 100 ms to 3–5 s.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 1871,
+   "fresh": 624,
+   "output": 1076,
+   "usd": 0.0133767,
+   "seconds": 7.985,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.7.1 -> 2.8.0 deploy at 22:08:02 (\"Sort products by popularity\", ProductQuery.cs) stopped product cache hits, which most likely made requests slow and raised gateway p95 from 323 ms to 4906 ms.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 12,
+   "input": 29302,
+   "fresh": 6339,
+   "output": 2385,
+   "usd": 0.0514823,
+   "seconds": 20.013,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy (commit 248c1e89af9e, 'Sort products by popularity', src/Catalog/ProductQuery.cs) at 22:08 UTC stopped product queries from hitting the cache, pushing GET /products latency to several seconds.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 11,
+   "input": 27569,
+   "fresh": 5265,
+   "output": 2108,
+   "usd": 0.0443504,
+   "seconds": 18.975,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy at 22:08 UTC (commit 248c1e89af9e, 'Sort products by popularity', src/Catalog/ProductQuery.cs) stopped cache hits and made GET /products take several seconds.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "slow",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 13,
+   "input": 35764,
+   "fresh": 6246,
+   "output": 2351,
+   "usd": 0.051421800000000004,
+   "seconds": 20.499,
+   "answer": {
+    "fault": true,
+    "service": "catalog",
+    "cause": "The catalog 2.8.0 deploy at 22:08:02 UTC (commit 248c1e89af9e, 'Sort products by popularity', src/Catalog/ProductQuery.cs) made the product query slow, raising GET /products latency from under 100 ms to several seconds.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 11144,
+   "fresh": 11144,
+   "output": 1283,
+   "usd": 0.05740200000000001,
+   "seconds": 13.062,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "The pricing-2 instance is intermittently or persistently refusing connections on port 8080, causing some checkouts to return HTTP 500; the trigger is not visible in the available logs.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 11144,
+   "fresh": 624,
+   "output": 1580,
+   "usd": 0.019344000000000004,
+   "seconds": 10.998,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "Instance pricing-2 is intermittently or persistently refusing connections on port 8080, causing some checkouts to fail with HTTP 500; the trigger and start time are not visible in the available logs.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 11144,
+   "fresh": 624,
+   "output": 1393,
+   "usd": 0.017474,
+   "seconds": 10.699,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "The pricing-2 instance is refusing connections on port 8080, causing some checkouts to fail with HTTP 500; the trigger and start time are not visible in the available logs.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 21,
+   "input": 329480,
+   "fresh": 85559,
+   "output": 4757,
+   "usd": 0.4141701,
+   "seconds": 49.679,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "pricing-2 is crash-looping every 5 minutes with OutOfMemoryException in RateHistory.Append (RateHistory.cs:41), so checkout calls to it are refused and POST /checkout returns 500; the logs do not show what triggered it.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 23,
+   "input": 386866,
+   "fresh": 73317,
+   "output": 4844,
+   "usd": 0.3730309,
+   "seconds": 50.527,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "pricing-2 repeatedly runs out of memory in Shop.Pricing.RateHistory.Append (RateHistory.cs:41), and checkout calls to it are refused, failing checkouts since about 22:10:50 UTC; no trigger is visible in the logs.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 31,
+   "input": 356733,
+   "fresh": 76886,
+   "output": 5954,
+   "usd": 0.39503669999999996,
+   "seconds": 56.865,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "pricing-2 repeatedly crashes with OutOfMemoryException in RateHistory.Append (RateHistory.cs:41), causing checkout calls to it to be refused and return 500; it began at 22:14:41 UTC and no trigger is visible in the logs.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2935,
+   "fresh": 2935,
+   "output": 2350,
+   "usd": 0.035236,
+   "seconds": 16.724,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "The pricing process repeatedly crashes with OutOfMemoryException in RateHistory.Append (RateHistory.cs:41) from about 22:10 UTC, so checkout gets connection refused from pricing-2 and POST /checkout returns 500; what made memory run out is not yet known.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2935,
+   "fresh": 624,
+   "output": 1874,
+   "usd": 0.021463100000000002,
+   "seconds": 14.474,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "Pricing has been crashing with OutOfMemoryException in RateHistory.Append (RateHistory.cs:41), so checkout gets connection refused from pricing-2 and returns 500s; what triggered the memory exhaustion is not shown in the evidence.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2935,
+   "fresh": 624,
+   "output": 2172,
+   "usd": 0.024443100000000002,
+   "seconds": 15.728,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "Pricing processes are crashing with OutOfMemoryException in RateHistory.Append (RateHistory.cs:41), apparently from unbounded history growth (trigger not established), so checkout gets connection refused from pricing and returns 500 on POST /checkout.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 14,
+   "input": 50123,
+   "fresh": 11903,
+   "output": 3653,
+   "usd": 0.08793999999999999,
+   "seconds": 29.38,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "pricing on host pricing-2 repeatedly crashes with OutOfMemoryException in RateHistory.Append (RateHistory.cs:41), so checkout gets connection refused and returns 500; the trigger is not visible in the logs (no deploy seen).",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "D",
+   "right": true,
+   "confident": false,
+   "turns": 16,
+   "input": 54935,
+   "fresh": 13115,
+   "output": 4050,
+   "usd": 0.09711800000000001,
+   "seconds": 31.351,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "pricing-2 repeatedly runs out of memory in RateHistory.Append (src/Pricing/RateHistory.cs:41) and checkout's connections to pricing-2:8080 are refused, failing checkouts since 22:10:50; the trigger is not visible in the logs.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "memory",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 14,
+   "input": 49917,
+   "fresh": 10923,
+   "output": 3349,
+   "usd": 0.0810574,
+   "seconds": 26.686,
+   "answer": {
+    "fault": true,
+    "service": "pricing",
+    "cause": "pricing 2.2.0 on pricing-2 repeatedly runs out of memory in RateHistory.Append (RateHistory.cs:41), so checkout's calls to pricing-2 are refused and POST /checkout returns 500; what triggered the memory growth is not visible in the logs.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 12319,
+   "fresh": 12319,
+   "output": 1562,
+   "usd": 0.064892,
+   "seconds": 12.126,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Checkouts fail because StockApiV2.Reserve (StockApiV2.cs line 52) throws KeyNotFoundException for the missing key 'warehouse'; the trigger and start time are not visible in the available logs.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 11,
+   "input": 85767,
+   "fresh": 36485,
+   "output": 1948,
+   "usd": 0.1703242,
+   "seconds": 19.771,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Ops turning on the new-stock-api flag for region eu at 22:12:03 UTC made StockApiV2.Reserve (StockApiV2.cs:52) throw KeyNotFoundException for the missing 'warehouse' key, failing reservations and causing checkout 500s.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 12,
+   "input": 90313,
+   "fresh": 43853,
+   "output": 2511,
+   "usd": 0.205148,
+   "seconds": 22.329,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:12:03 UTC sent reservations to StockApiV2.Reserve, which throws KeyNotFoundException for the missing 'warehouse' key (StockApiV2.cs:52), causing checkout 500s.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 12319,
+   "fresh": 624,
+   "output": 1394,
+   "usd": 0.017601500000000003,
+   "seconds": 11.469,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Checkout reservations intermittently fail with KeyNotFoundException for the missing key 'warehouse' in StockApiV2.Reserve (StockApiV2.cs line 52); the trigger and start time are not visible in the logs.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "A",
+   "right": true,
+   "confident": true,
+   "turns": 14,
+   "input": 142224,
+   "fresh": 50203,
+   "output": 2867,
+   "usd": 0.23865609999999998,
+   "seconds": 28.042,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:12:03 UTC sent reservations to StockApiV2.Reserve (StockApiV2.cs:52), which throws KeyNotFoundException for the missing 'warehouse' key and makes checkout return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "T",
+   "right": false,
+   "confident": false,
+   "turns": 1,
+   "input": 12319,
+   "fresh": 624,
+   "output": 1557,
+   "usd": 0.019231500000000002,
+   "seconds": 10.866,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Reservations intermittently fail with KeyNotFoundException for key 'warehouse' in StockApiV2.Reserve (StockApiV2.cs:52), returning 500 on checkout; the trigger and onset time are not visible in the logs.",
+    "confidence": "low"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2821,
+   "fresh": 2821,
+   "output": 1341,
+   "usd": 0.02469,
+   "seconds": 9.753,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:12:03 sent reservations through StockApiV2.Reserve (StockApiV2.cs:52), which throws KeyNotFoundException for the missing 'warehouse' key, causing eu checkouts to return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2821,
+   "fresh": 624,
+   "output": 1610,
+   "usd": 0.0188117,
+   "seconds": 11.798,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:12:03 sent reservations through StockApiV2.Reserve (StockApiV2.cs:52), which throws KeyNotFoundException for the missing 'warehouse' key, causing POST /checkout to return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "C",
+   "right": true,
+   "confident": true,
+   "turns": 1,
+   "input": 2821,
+   "fresh": 624,
+   "output": 1358,
+   "usd": 0.0162917,
+   "seconds": 9.872,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Ops turning on the new-stock-api flag for region eu at 22:12:03 sent reservations through StockApiV2.Reserve (StockApiV2.cs:52), which throws KeyNotFoundException for the missing 'warehouse' key and makes gateway POST /checkout return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 2,
+   "input": 7908,
+   "fresh": 2316,
+   "output": 1084,
+   "usd": 0.020655200000000002,
+   "seconds": 9.285,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:12 UTC sent reservations to StockApiV2.Reserve (StockApiV2.cs:52), which throws KeyNotFoundException for the key 'warehouse', making eu checkouts return 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 3,
+   "input": 13046,
+   "fresh": 3140,
+   "output": 1151,
+   "usd": 0.025048599999999997,
+   "seconds": 10.542,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:12:03 UTC made inventory's StockApiV2.Reserve (StockApiV2.cs:52) throw KeyNotFoundException for the missing 'warehouse' key, so eu checkouts fail with HTTP 500.",
+    "confidence": "high"
+   }
+  },
+  {
+   "scenario": "region",
+   "arm": "D",
+   "right": true,
+   "confident": true,
+   "turns": 2,
+   "input": 7908,
+   "fresh": 2316,
+   "output": 1080,
+   "usd": 0.0206152,
+   "seconds": 8.374,
+   "answer": {
+    "fault": true,
+    "service": "inventory",
+    "cause": "Turning on the new-stock-api flag for region eu at 22:12:03 UTC made Shop.Inventory.StockApiV2.Reserve (StockApiV2.cs:52) throw KeyNotFoundException for the missing 'warehouse' key, causing eu checkouts to return HTTP 500.",
+    "confidence": "high"
+   }
+  }
+ ]
+}

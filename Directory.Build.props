@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <!-- Ad tek yerden gelir: brand.json. Degistirmek icin: node tools/rename.mjs <YeniAd> -->
+    <Brand>Ringpine</Brand>
+    <Version>0.1.0</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+</Project>

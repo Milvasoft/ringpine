@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+    <AssemblyName>$(Brand).NLog</AssemblyName>
+    <PackageId>$(Brand).NLog</PackageId>
+    <RootNamespace>LogClient.NLogTarget</RootNamespace>
+    <Description>NLog target for $(Brand).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NLog" Version="5.3.4" />
+    <ProjectReference Include="..\Client\Client.csproj" />
+  </ItemGroup>
+</Project>
