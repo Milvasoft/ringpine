@@ -10,12 +10,13 @@ namespace LogServer.Alerts;
 /// Kuralları düzenli çalıştırır. Sunucu birden fazlaysa log kurallarına yalnızca kirayı alan bakar;
 /// kendi kuyruğuna ve veritabanı bağlantısına ise her sunucu bakar.
 /// </summary>
-public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Notices notices, Sender sender, Bootstrap boot, IngestStats stats, DiskQueue queue, Settings settings, ILogger<AlertWorker> log) : BackgroundService
+public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Notices notices, Issues issues, Sender sender, Bootstrap boot, IngestStats stats, DiskQueue queue, Settings settings, ILogger<AlertWorker> log) : BackgroundService
 {
     private readonly MetaStore _meta = meta;
     private readonly ClickHouse _ch = ch;
     private readonly Usage _usage = usage;
     private readonly Notices _notices = notices;
+    private readonly Issues _issues = issues;
     private readonly Sender _sender = sender;
     private readonly Bootstrap _boot = boot;
     private readonly IngestStats _stats = stats;
@@ -54,7 +55,11 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
     private async Task Rules(CancellationToken ct)
     {
         var states = await _notices.States(ct);
-        foreach (var r in _meta.Rules.Where(r => r.Enabled && r.Kind != "system"))
+        var back = await _issues.Reopen(ct);
+        foreach (var r in _meta.Rules.Where(r => r.Enabled && !r.Muted && r.Kind == "new_error"))
+            foreach (var g in back.Where(b => r.Scope.Allows(b.Issue.Project, b.Issue.Service)).GroupBy(b => (b.Issue.Project, b.Issue.Service)))
+                await Tell(r, "event", new(r.Name, "regressed", g.Key.Service, Patterns: [.. g.Select(b => b.Pattern)], Project: g.Key.Project));
+        foreach (var r in _meta.Rules.Where(r => r.Enabled && !r.Muted && r.Kind != "system"))
         {
             try
             {
@@ -71,7 +76,7 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
         var now = DateTime.UtcNow;
         // Geç gelen loglar için pencere kontrol aralığından uzundur; tekrarı _told eler
         var from = now.AddMinutes(-15);
-        var rows = (await new LogQueries(_ch, r.Scope).Patterns(from, now, from.AddMinutes(-15), from, null, r.Env, "error", 200, "first", ct)).Where(p => Num(p, "is_new") > 0).ToList();
+        var (rows, _) = await _issues.WithoutIgnored((await new LogQueries(_ch, r.Scope).Patterns(from, now, from.AddMinutes(-15), from, null, r.Env, "error", 200, "first", ct)).Where(p => Num(p, "is_new") > 0).ToList(), ct);
         if (rows.Count == 0) return;
         var told = await _notices.Told(r.Id, now.AddHours(-2), ct);
         foreach (var g in rows.Where(p => !told.Contains($"{Str(p, "project")}|{Str(p, "env")}|{Str(p, "service")}|{Str(p, "pattern_id")}")).GroupBy(p => (Project: Str(p, "project"), Service: Str(p, "service"), Env: Str(p, "env"))))
@@ -83,6 +88,15 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
     {
         var to = DateTime.UtcNow;
         var from = to.AddMinutes(-r.Minutes);
+        if (r.Measure is { } m)
+        {
+            // Ölçüm hiç gelmediyse karar verilmez, önceki durum sürer
+            if (await new Measures(_ch, r.Scope).Value(m, from, to, ct) is not { } v) return;
+            var over = r.Kind == "metric_above" ? v > r.Threshold : v < r.Threshold;
+            if (over != firing) await Tell(r, over ? "firing" : "resolved", new(r.Name, r.Kind, r.Service, Project: r.Project ?? "*", Count: Math.Round(v, 3), Threshold: r.Threshold, Minutes: r.Minutes, From: from, To: to, Metric: m.Source == "duration" ? "" : m.Metric, Agg: m.Agg));
+            return;
+        }
+
         var (n, sample) = await new LogQueries(_ch, r.Scope).Count(r.Query, from, to, ct);
         var bad = r.Kind == "above" ? n > r.Threshold : n < r.Threshold;
         if (bad == firing) return;
@@ -91,9 +105,9 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
 
     private async Task Server()
     {
-        if (_meta.Rules.FirstOrDefault(r => r.Kind == "system" && r.Enabled) is not { } rule) { _trouble.Clear(); return; }
+        if (_meta.Rules.FirstOrDefault(r => r.Kind == "system" && r.Enabled && !r.Muted) is not { } rule) { _trouble.Clear(); return; }
         var now = DateTime.UtcNow;
-        _downSince = _boot.Works ? null : _downSince ?? now;
+        _downSince = _boot.DatabaseUp ? null : _downSince ?? now;
         await Switch("database", _downSince is { } d && now - d > TimeSpan.FromMinutes(1), _stats.LastShipError.Split('\n')[0]);
         if (_boot.Works && _s.Queries && _meta.Retention.DiskPercent is > 0 and var limit)
         {
@@ -121,7 +135,7 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
     /// <summary>Başka bir işin tek seferlik sorunu; "sunucu sorunu" kuralı açıksa bildirilir.</summary>
     public async Task Trouble(string problem, string detail)
     {
-        if (_meta.Rules.FirstOrDefault(r => r.Kind == "system" && r.Enabled) is { } rule) await Tell(rule, "event", new(rule.Name, "system", Problem: problem, Host: Environment.MachineName, Detail: detail));
+        if (_meta.Rules.FirstOrDefault(r => r.Kind == "system" && r.Enabled && !r.Muted) is { } rule) await Tell(rule, "event", new(rule.Name, "system", Problem: problem, Host: Environment.MachineName, Detail: detail));
     }
 
     private async Task Tell(Rule r, string status, NoticeData data)

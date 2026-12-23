@@ -64,11 +64,12 @@ public sealed class ClickHouse(Settings settings)
     private static string Args(IReadOnlyDictionary<string, object>? args) => args is null ? "" : string.Concat(args.Select(a => $"&param_{a.Key}={Uri.EscapeDataString(Param(a.Value))}"));
 
     /// <summary>Büyük sonucu belleğe almadan karşıya aktarır. Akış ortasında çıkan hata, bağlantıyı yarıda keser.</summary>
-    public async Task Stream(string sql, IReadOnlyDictionary<string, object> args, Stream to, int seconds, CancellationToken ct)
+    public async Task Stream(string sql, IReadOnlyDictionary<string, object> args, Stream to, int seconds, Func<Task> before, CancellationToken ct)
     {
         using var q = Request($"readonly=2&output_format_json_quote_64bit_integers=1&output_format_json_quote_denormals=0&date_time_output_format=iso&http_write_exception_in_output_format=0&max_execution_time={seconds}&max_memory_usage=2000000000&priority=3&cancel_http_readonly_queries_on_client_close=1" + Args(args), new StringContent(sql));
         using var r = await _http.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, ct);
         await Check(r, ct);
+        await before();
         await using var s = await r.Content.ReadAsStreamAsync(ct);
         await s.CopyToAsync(to, ct);
     }

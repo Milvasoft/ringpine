@@ -5,11 +5,13 @@ namespace LogServer.Alerts;
 /// <param name="Secret">Webhook imza anahtarı, Telegram bot anahtarı ya da SMTP parolası.</param>
 public sealed record Channel(string Id, string Kind, string Name, bool Enabled, string Target, string Secret, string Host = "", int Port = 0, string UserName = "", string From = "", string Security = "starttls");
 
-/// <param name="Kind">new_error: hiç görülmemiş hata. above/below: aramaya uyan satır sayısı eşiği. system: sunucunun kendi sorunu.</param>
+/// <param name="Kind">new_error: hiç görülmemiş hata. above/below: aramaya uyan satır sayısı eşiği. metric_above/metric_below: süre ya da metrik eşiği. system: sunucunun kendi sorunu.</param>
 /// <param name="Project">null: bütün projeler. Servisle birlikte kuralın baktığı yeri belirler.</param>
+/// <param name="MutedUntil">Bu zamana kadar kural çalışmaz.</param>
 /// <param name="Channels">Bildirimin ayrıca gideceği kanallar. Arayüzdeki zil her zaman çalar.</param>
-public sealed record Rule(string Id, string Name, string Kind, bool Enabled, string Query, string Service, string Env, long Threshold, int Minutes, string[] Channels, string? Project = null)
+public sealed record Rule(string Id, string Name, string Kind, bool Enabled, string Query, string Service, string Env, double Threshold, int Minutes, string[] Channels, string? Project = null, Query.Measure? Measure = null, DateTime? MutedUntil = null)
 {
+    public bool Muted => MutedUntil > DateTime.UtcNow;
     /// <summary>Kuralın baktığı loglar.</summary>
     public Access.Scope Scope => Project is null && Service.Length == 0 ? Access.Scope.All : new([new(Project ?? "*", Service.Length > 0 ? [Service] : [])]);
     public static readonly Rule[] Defaults =

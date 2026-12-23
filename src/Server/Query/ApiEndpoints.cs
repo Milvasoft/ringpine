@@ -42,13 +42,17 @@ public static class ApiEndpoints
         api.MapGet("/logs/{id}/context", async (LogQueries q, ulong id, int? each, CancellationToken ct) => await q.Get(id, ct) is { } r ? Results.Json(await q.Context(r, Math.Clamp(each ?? 25, 1, 200), ct)) : Results.NotFound());
         api.MapGet("/traces/{id}", async (LogQueries q, string id, CancellationToken ct) => Results.Json(await q.Trace(id, 1000, ct)));
 
-        api.MapGet("/patterns", async (LogQueries q, string? from, string? to, string? service, string? env, string? level, string? sort, int? limit, CancellationToken ct) =>
+        api.MapGet("/patterns", async (HttpContext c, LogQueries q, Issues issues, string? state, string? from, string? to, string? service, string? env, string? level, string? sort, int? limit, CancellationToken ct) =>
         {
             var (f, t) = TimeArg.Range(from, to);
-            var rows = await q.Patterns(f, t, f - (t - f), f, service, env, level, Math.Clamp(limit ?? 200, 1, 1000), sort ?? "score", ct);
-            return Results.Json(await q.WithTrend(rows, f - (t - f), f, t, ct));
+            var rows = await q.Patterns(f, t, f - (t - f), f, service, env, level, state is null ? Math.Clamp(limit ?? 200, 1, 1000) : 1000, sort ?? "score", ct);
+            var all = await issues.All(ct);
+            var now = DateTime.UtcNow;
+            // state: open, resolved, ignored, mine (bana atananlar); boşsa hepsi
+            if (state is not null) rows = rows.Where(p => all.GetValueOrDefault(Issue.KeyOf(p)) is var i && (state == "mine" ? i is not null && i.Assignee == c.Actor().Id : (i?.State(now) ?? "open") == state)).Take(Math.Clamp(limit ?? 200, 1, 1000)).ToList();
+            return Results.Json((await q.WithTrend(rows, f - (t - f), f, t, ct)).Zip(rows, (o, p) => issues.Attach(o, all.GetValueOrDefault(Issue.KeyOf(p)), now)));
         });
-        api.MapGet("/patterns/{id}", async (LogQueries all, MetaStore m, ulong id, string? service, string? within, string? from, string? to, CancellationToken ct) =>
+        api.MapGet("/patterns/{id}", async (LogQueries all, Issues issues, MetaStore m, ulong id, string? service, string? within, string? from, string? to, CancellationToken ct) =>
         {
             var q = all.Within(within);
             var p = await q.Pattern(id, ct);
@@ -58,7 +62,8 @@ public static class ApiEndpoints
             var histogram = q.Histogram($"pattern = {id}", f, t, 80, ct);
             var res = (await m.List("resolution", ct)).Select(r => r.Value).Where(q.Sees).ToList();
             var match = IncidentPacketBuilder.Similar(p, res.Select(r => ("", r)).ToList()).Select(x => new { resolution = x.Item1, why = x.Item2 });
-            return Results.Json(new { patterns = p, samples = await samples, histogram = await histogram, from = f, to = t, step = Step(t - f, 80), resolutions = match });
+            var tracked = await issues.All(ct);
+            return Results.Json(new { patterns = p.Select(x => issues.Attach(System.Text.Json.Nodes.JsonObject.Create(x)!, tracked.GetValueOrDefault(Issue.KeyOf(x)), DateTime.UtcNow)), samples = await samples, histogram = await histogram, from = f, to = t, step = Step(t - f, 80), resolutions = match });
         });
 
         api.MapGet("/services", async (LogQueries q, string? from, string? to, CancellationToken ct) => { var (f, t) = TimeArg.Range(from, to); return Results.Json(await q.Services(f, t, ct)); });

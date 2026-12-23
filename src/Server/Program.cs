@@ -35,7 +35,7 @@ builder.Services.AddHttpContextAccessor().AddScoped<IncidentPacketBuilder>().Add
 builder.Services.AddSingleton<Bootstrap>().AddHostedService(p => p.GetRequiredService<Bootstrap>());
 if (s.Ingests) builder.Services.AddHostedService<Shipper>().AddHostedService(p => p.GetRequiredService<Usage>());
 builder.Services.AddSingleton<AlertWorker>().AddHostedService(p => p.GetRequiredService<AlertWorker>());
-builder.Services.AddSingleton<Backups>();
+builder.Services.AddSingleton<Backups>().AddSingleton<Issues>();
 if (s.Queries) builder.Services.AddHostedService<Janitor>().AddHostedService(p => p.GetRequiredService<Backups>());
 if (s.TrustProxy) builder.Services.Configure<ForwardedHeadersOptions>(o => { o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost; o.KnownIPNetworks.Clear(); o.KnownProxies.Clear(); });
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
@@ -61,6 +61,8 @@ if (s.Queries)
     AlertEndpoints.Map(app);
     RetentionEndpoints.Map(app);
     Backups.Map(app);
+    Issues.Map(app);
+    Workspace.Map(app);
     Explain.Map(app);
     app.MapMcp("/mcp").Need(Perm.Logs);
     app.MapFallback("/api/{**path}", () => Results.StatusCode(404)).Need(null);

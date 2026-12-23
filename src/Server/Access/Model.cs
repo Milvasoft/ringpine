@@ -3,8 +3,8 @@ namespace LogServer.Access;
 /// <summary>Yetkiler. Roller bunlardan oluşur; her uç bunlardan birini ister.</summary>
 public static class Perm
 {
-    public const string Logs = "logs.read", Ai = "ai.use", Fixes = "fixes.write", Deploys = "deploys.write", Alerts = "alerts.write", Keys = "keys.manage", System = "system.read", Activity = "activity.read", Settings = "settings.manage", Users = "users.manage", Projects = "projects.manage", Export = "logs.export", Delete = "logs.delete";
-    public static readonly string[] All = [Logs, Export, Ai, Fixes, Deploys, Alerts, Keys, Delete, System, Activity, Projects, Settings, Users];
+    public const string Logs = "logs.read", Ai = "ai.use", Fixes = "fixes.write", Deploys = "deploys.write", Alerts = "alerts.write", Keys = "keys.manage", System = "system.read", Activity = "activity.read", Settings = "settings.manage", Users = "users.manage", Projects = "projects.manage", Export = "logs.export", Delete = "logs.delete", Dashboards = "dashboards.write";
+    public static readonly string[] All = [Logs, Export, Ai, Fixes, Deploys, Alerts, Dashboards, Keys, Delete, System, Activity, Projects, Settings, Users];
     /// <summary>Sunucunun bütününü ilgilendirenler: proje ya da servisle sınırlı bir role verilemez.</summary>
     public static readonly HashSet<string> Whole = [System, Activity, Settings, Users, Projects, Delete];
     public static readonly HashSet<string> ReadKey = [Logs, Export, System, Fixes, Deploys], IngestKey = [Deploys];
@@ -25,7 +25,7 @@ public sealed record Role(string Id, string Name, string Description, string[] P
     public static readonly Role[] Defaults =
     [
         new("admin", "Admin", "", Perm.All),
-        new("member", "Member", "", [Perm.Logs, Perm.Export, Perm.Ai, Perm.Fixes, Perm.Deploys, Perm.Alerts, Perm.System]),
+        new("member", "Member", "", [Perm.Logs, Perm.Export, Perm.Ai, Perm.Fixes, Perm.Deploys, Perm.Alerts, Perm.Dashboards, Perm.System]),
         new("viewer", "Viewer", "", [Perm.Logs]),
     ];
 }

@@ -8,22 +8,32 @@ namespace LogServer.Alerts;
 /// <summary>Zil, uyarı kuralları ve bildirim kanalları.</summary>
 public static class AlertEndpoints
 {
-    public sealed record RuleRequest(string? Name, string? Kind, bool Enabled, string? Query, string? Service, string? Env, long Threshold, int Minutes, string[]? Channels, string? Project = null);
+    public sealed record RuleRequest(string? Name, string? Kind, bool Enabled, string? Query, string? Service, string? Env, double Threshold, int Minutes, string[]? Channels, string? Project = null, Measure? Measure = null);
     public sealed record ChannelRequest(string? Kind, string? Name, bool Enabled, string? Target, string? Secret, string? Host, int Port, string? UserName, string? From, string? Security);
+
+    public sealed record MuteRequest(DateTime? Until);
 
     private static string[] Kinds(Actor a) => [.. new[] { "alert", "system" }.Where(k => (k != "system" || a.Can(Perm.System)) && a.User?.Hide?.Contains(k) != true)];
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/notices", async (HttpContext c, Notices n, DateTime? before, int? limit, CancellationToken ct) => Results.Json(await n.List(Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), before?.ToUniversalTime(), limit ?? 50, ct))).Need(Perm.Logs);
-        app.MapGet("/api/notices/unread", async (HttpContext c, Notices n, MetaStore m, CancellationToken ct) => Results.Json(new { count = await n.Unread(Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), await ReadAt(m, c.Me(), ct), ct), since = await ReadAt(m, c.Me(), ct) })).Need(Perm.Logs);
+        app.MapGet("/api/notices", async (HttpContext c, Notices n, DateTime? before, int? limit, CancellationToken ct) => Results.Json(await n.List(Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), c.Actor().Id, before?.ToUniversalTime(), limit ?? 50, ct))).Need(Perm.Logs);
+        app.MapGet("/api/notices/unread", async (HttpContext c, Notices n, MetaStore m, CancellationToken ct) => Results.Json(new { count = await n.Unread(Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), c.Me().Id, await ReadAt(m, c.Me(), ct), ct), since = await ReadAt(m, c.Me(), ct) })).Need(Perm.Logs);
         app.MapPost("/api/notices/read", async (HttpContext c, MetaStore m, CancellationToken ct) => { await m.Put("read", c.Me().Id, $"\"{DateTime.UtcNow:O}\"", ct); return Results.NoContent(); }).Need(Perm.Logs);
 
-        app.MapGet("/api/rules", async (HttpContext c, MetaStore m, Notices n, CancellationToken ct) => { var s = await n.States(ct); return Results.Json(m.Rules.Where(r => Watches(c.Actor().Scope(Perm.Logs), r)).Select(r => new { mine = Owns(c, r), project = r.Project is null ? null : Project.Shown(r.Project), r.Id, r.Name, r.Kind, r.Enabled, r.Query, r.Service, r.Env, r.Threshold, r.Minutes, r.Channels, status = s.GetValueOrDefault(r.Id).Status, last = s.TryGetValue(r.Id, out var x) ? x.Ts : (DateTime?)null })); }).Need(Perm.Logs);
+        app.MapGet("/api/rules", async (HttpContext c, MetaStore m, Notices n, CancellationToken ct) => { var s = await n.States(ct); return Results.Json(m.Rules.Where(r => Watches(c.Actor().Scope(Perm.Logs), r)).Select(r => new { mine = Owns(c, r), project = r.Project is null ? null : Project.Shown(r.Project), r.MutedUntil, r.Measure, r.Id, r.Name, r.Kind, r.Enabled, r.Query, r.Service, r.Env, r.Threshold, r.Minutes, r.Channels, status = s.GetValueOrDefault(r.Id).Status, last = s.TryGetValue(r.Id, out var x) ? x.Ts : (DateTime?)null })); }).Need(Perm.Logs);
         var rules = app.MapGroup("/api/rules").Need(Perm.Alerts);
         rules.MapPost("", async (HttpContext c, MetaStore m, Activity log, RuleRequest r, CancellationToken ct) => { var x = Build(c, m, Guid.NewGuid().ToString("N")[..12], r); await m.Save("rule", x.Id, x, ct); await log.Add(c, "rule.create", x.Name, x.Kind); return Results.Json(new { x.Id }, statusCode: 201); });
-        rules.MapPut("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, RuleRequest r, CancellationToken ct) => { var old = m.Rules.FirstOrDefault(x => x.Id == id && Owns(c, x)) ?? throw new KeyNotFoundException(); var x = Build(c, m, id, r); await m.Save("rule", id, x, ct); await log.Add(c, "rule.update", x.Name, x.Enabled == old.Enabled ? "" : x.Enabled ? "enabled" : "disabled"); return Results.NoContent(); });
+        rules.MapPut("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, RuleRequest r, CancellationToken ct) => { var old = m.Rules.FirstOrDefault(x => x.Id == id && Owns(c, x)) ?? throw new KeyNotFoundException(); var x = Build(c, m, id, r) with { MutedUntil = old.MutedUntil }; await m.Save("rule", id, x, ct); await log.Add(c, "rule.update", x.Name, x.Enabled == old.Enabled ? "" : x.Enabled ? "enabled" : "disabled"); return Results.NoContent(); });
         rules.MapDelete("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) => { var x = m.Rules.FirstOrDefault(r => r.Id == id && Owns(c, r)) ?? throw new KeyNotFoundException(); await m.Delete("rule", id, ct); await log.Add(c, "rule.delete", x.Name); return Results.NoContent(); });
+        rules.MapPut("/{id}/mute", async (HttpContext c, MetaStore m, Activity log, string id, MuteRequest r, CancellationToken ct) =>
+        {
+            var x = m.Rules.FirstOrDefault(v => v.Id == id && Owns(c, v)) ?? throw new KeyNotFoundException();
+            if (r.Until is { } u && (u.ToUniversalTime() <= DateTime.UtcNow || u.ToUniversalTime() > DateTime.UtcNow.AddDays(366))) throw new ArgumentException("until_invalid");
+            await m.Save("rule", id, x with { MutedUntil = r.Until?.ToUniversalTime() }, ct);
+            await log.Add(c, "rule.mute", x.Name, r.Until is { } w ? $"{w.ToUniversalTime():yyyy-MM-dd HH:mm} UTC" : "off");
+            return Results.NoContent();
+        });
         // Eşik seçerken yol gösterir: şu anki sayı ve son bir gündeki en yüksek/en düşük pencere
         rules.MapPost("/preview", async (HttpContext c, MetaStore m, ClickHouse db, RuleRequest r, CancellationToken ct) =>
         {
@@ -31,6 +41,14 @@ public static class AlertEndpoints
             if (!c.Actor().Scope(Perm.Logs).Covers(x.Scope)) throw new ArgumentException("out_of_scope");
             var q = new LogQueries(db, x.Scope);
             var now = DateTime.UtcNow;
+            if (x.Measure is { } measure)
+            {
+                // Bir günün pencere büyüklüğündeki dilimleri; bütün dilimlerin tek sorguda çıkması için adım pencere kadardır
+                var ms = new Measures(db, x.Scope);
+                var day = (await ms.Series(measure, now.AddDays(-1), now, x.Minutes * 60, 1, ct)).SelectMany(l => l.Points).Select(p => p.V).ToList();
+                return Results.Json(new { now = await ms.Value(measure, now.AddMinutes(-x.Minutes), now, ct), min = day.Count > 0 ? day.Min() : (double?)null, max = day.Count > 0 ? day.Max() : (double?)null });
+            }
+
             var (n, _) = await q.Count(x.Query, now.AddMinutes(-x.Minutes), now, ct);
             var (min, max) = await q.Extremes(x.Query, x.Minutes, ct);
             return Results.Json(new { now = n, min, max });
@@ -72,16 +90,20 @@ public static class AlertEndpoints
 
     private static Rule Build(HttpContext c, MetaStore m, string id, RuleRequest r)
     {
-        if (r.Kind is not ("new_error" or "above" or "below" or "system")) throw new ArgumentException("kind must be new_error, above, below or system");
+        if (r.Kind is not ("new_error" or "above" or "below" or "metric_above" or "metric_below" or "system")) throw new ArgumentException("kind must be new_error, above, below, metric_above, metric_below or system");
         if (r.Kind == "system" && m.Rules.Any(x => x.Id != id && x.Kind == "system")) throw new ArgumentException("rule_system_one");
         var count = r.Kind is "above" or "below";
+        var metric = r.Kind is "metric_above" or "metric_below";
+        var measure = metric ? (r.Measure ?? throw new ArgumentException("measure_source")).Checked() with { Group = "", Service = "" } : null;
+        if (measure is { Source: "logs" }) throw new ArgumentException("measure_source");
+        if (!double.IsFinite(r.Threshold)) throw new ArgumentException("rule_threshold");
         var query = count ? AccessEndpoints.Text(r.Query, 2000) : "";
         QueryLang.Compile(query, []); // yazım hatası varsa konumuyla döner
-        if (count && r.Minutes is < 1 or > 1440) throw new ArgumentException("rule_minutes");
+        if ((count || metric) && r.Minutes is < 1 or > 1440) throw new ArgumentException("rule_minutes");
         if (r.Kind == "above" && r.Threshold < 0 || r.Kind == "below" && r.Threshold < 1) throw new ArgumentException("rule_threshold");
         var project = r.Kind == "system" || string.IsNullOrEmpty(r.Project) ? null : Project.Stored(r.Project);
         if (project is not null && m.Projects.All(p => p.Id != project)) throw new ArgumentException("project_unknown");
-        var x = new Rule(id, AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 100), "name_required"), r.Kind, r.Enabled, query, r.Kind != "system" ? AccessEndpoints.Text(r.Service, 200) : "", r.Kind == "new_error" ? AccessEndpoints.Text(r.Env, 200) : "", count ? r.Threshold : 0, count ? r.Minutes : 5, [.. (r.Channels ?? []).Where(v => m.Channels.Any(y => y.Id == v)).Distinct()], project);
+        var x = new Rule(id, AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 100), "name_required"), r.Kind, r.Enabled, query, r.Kind != "system" ? AccessEndpoints.Text(r.Service, 200) : "", r.Kind == "new_error" ? AccessEndpoints.Text(r.Env, 200) : "", count || metric ? r.Threshold : 0, count || metric ? r.Minutes : 5, [.. (r.Channels ?? []).Where(v => m.Channels.Any(y => y.Id == v)).Distinct()], project, measure);
         return Owns(c, x) ? x : throw new ArgumentException("out_of_scope");
     }
 

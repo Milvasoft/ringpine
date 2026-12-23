@@ -13,10 +13,11 @@ public sealed record PacketRequest(DateTime? From, DateTime? To, string? Service
 /// Olay paketi: bir hatayı anlamak için gereken en küçük kanıt kümesi. AI kullanmadan, sabit kurallarla üretilir.
 /// Neden iddia etmez; her satır neden seçildiğini söyler ve ham kayda geri dönmek için kimlik taşır.
 /// </summary>
-public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
+public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issues issues)
 {
     private readonly LogQueries _all = logs;
     private readonly MetaStore _meta = meta;
+    private readonly Issues _issues = issues;
 
     public async Task<(string Text, JsonElement Data)> Build(PacketRequest r, CancellationToken ct)
     {
@@ -39,7 +40,8 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
         var beforeTask = _logs.Services(baseFrom, from, ct);
         var resolutionsTask = _meta.List("resolution", ct);
         var changedTask = _logs.Patterns(from, to, baseFrom, from, r.Service, r.Env, null, 1000, "change", ct, gone: true);
-        var patterns = await patternsTask;
+        // Birinin bilerek yok saydığı kalıp şüpheli diye sunulmaz, ama sayısı yazılır
+        var (patterns, ignored) = await _issues.WithoutIgnored(await patternsTask, ct);
         var before = (await beforeTask).ToDictionary(Place);
         var now = (await servicesTask).ToDictionary(Place);
 
@@ -111,6 +113,7 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta)
         }
 
         b.Section("Suspicious patterns: new (never seen before the window) or grown (more than 2x the earlier rate, corrected for traffic)");
+        if (ignored > 0) b.Try($"({ignored} pattern{(ignored == 1 ? "" : "s")} marked as ignored by people left out)");
         b.Line($"\"timeline\" is the count in {Parts} equal parts of the window, {F(span.TotalMinutes / Parts)} minutes each.");
         if (suspicious.Count == 0) b.Line("(none: no new or growing warning/error pattern in this window)");
         var shown = 0;

@@ -133,6 +133,7 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
         var lines = new List<string>();
         string title, path = "";
         static string Q(params (string, string)[] p) => string.Join('&', p.Where(x => x.Item2.Length > 0).Select(x => x.Item1 + "=" + Uri.EscapeDataString(x.Item2)));
+        static string F(double v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
         string At(DateTime? t) => t?.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture) ?? "";
         switch (d.Kind)
         {
@@ -143,9 +144,22 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                 if (ps.Length > 5) lines.Add(L($"and {ps.Length - 5} more", $"ve {ps.Length - 5} tane daha"));
                 path = ps.Length == 1 ? "/patterns/" + ps[0].Id + (d.Project.Length > 0 ? "?project=" + d.Project : "") : "/incident?" + Q(("project", d.Project == "*" ? "" : Project.Shown(d.Project)), ("service", d.Service), ("env", d.Env), ("from", At(d.From)), ("to", At(d.To)));
                 break;
+            case "regressed" or "assigned":
+                var list = d.Patterns ?? [];
+                title = d.Kind == "assigned" ? L($"{d.Detail} assigned you an error in {where}", $"{d.Detail} size bir hata atadı: {where}") : L($"A resolved error is back in {where}", $"Çözülen hata geri geldi: {where}");
+                foreach (var p in list.Take(5)) lines.Add($"{(p.ExceptionType.Length > 0 ? p.ExceptionType + ": " : "")}{(p.Template.Length > 300 ? p.Template[..300] + "…" : p.Template)}{(p.Version.Length > 0 ? $" ({p.Version})" : "")}");
+                path = list.Length > 0 ? "/patterns/" + list[0].Id + (d.Project.Length > 0 ? "?project=" + d.Project : "") : "/patterns";
+                break;
+            case "metric_above" or "metric_below":
+                title = n.Status == "resolved" ? L($"Back to normal: {d.Rule}", $"Normale döndü: {d.Rule}") : d.Rule;
+                var what = d.Metric.Length > 0 ? d.Metric : L("Request duration", "İstek süresi") + (d.Agg.Length > 0 ? $" ({d.Agg})" : "");
+                var unit = d.Metric.Length > 0 ? "" : " ms";
+                lines.Add(L($"{what}: {F(d.Count)}{unit} over the last {d.Minutes} minutes, limit {F(d.Threshold)}{unit}", $"{what}: son {d.Minutes} dakikada {F(d.Count)}{unit}, sınır {F(d.Threshold)}{unit}"));
+                path = "/services?" + Q(("project", d.Project == "*" ? "" : Project.Shown(d.Project)), ("from", At(d.From)), ("to", At(d.To)));
+                break;
             case "above" or "below":
                 title = n.Status == "resolved" ? L($"Back to normal: {d.Rule}", $"Normale döndü: {d.Rule}") : d.Rule;
-                lines.Add(d.Kind == "above" ? L($"{d.Count} lines in the last {d.Minutes} minutes, limit {d.Threshold}", $"Son {d.Minutes} dakikada {d.Count} satır, sınır {d.Threshold}") : L($"Only {d.Count} lines in the last {d.Minutes} minutes, expected at least {d.Threshold}", $"Son {d.Minutes} dakikada yalnızca {d.Count} satır, en az {d.Threshold} bekleniyordu"));
+                lines.Add(d.Kind == "above" ? L($"{F(d.Count)} lines in the last {d.Minutes} minutes, limit {F(d.Threshold)}", $"Son {d.Minutes} dakikada {F(d.Count)} satır, sınır {F(d.Threshold)}") : L($"Only {F(d.Count)} lines in the last {d.Minutes} minutes, expected at least {F(d.Threshold)}", $"Son {d.Minutes} dakikada yalnızca {F(d.Count)} satır, en az {F(d.Threshold)} bekleniyordu"));
                 if (d.Query.Length > 0) lines.Add(L("Search: ", "Arama: ") + d.Query);
                 if (d.Sample.Length > 0 && n.Status != "resolved") lines.Add(L("Last line: ", "Son satır: ") + d.Sample);
                 path = "/logs?" + Q(("project", d.Project == "*" ? "" : Project.Shown(d.Project)), ("q", d.Service.Length > 0 ? $"service = \"{d.Service}\"" + (d.Query.Length > 0 ? $" and ({d.Query})" : "") : d.Query), ("from", At(d.From)), ("to", At(d.To)));
@@ -171,7 +185,7 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                 };
                 if (d.Host.Length > 0) lines.Add(L("Server: ", "Sunucu: ") + d.Host);
                 if (d.Problem == "database" && n.Status != "resolved") lines.Add(L("New lines are kept in the disk queue.", "Yeni satırlar disk kuyruğunda tutuluyor."));
-                if (d.Problem == "quota") lines.Add(d.Query == "day" ? L($"{d.Threshold} MB per day. Lines sent with this key are refused until midnight UTC.", $"Günde {d.Threshold} MB. Bu anahtarla gönderilen satırlar gece yarısına (UTC) kadar kabul edilmiyor.") : L($"{d.Threshold} lines per minute. Lines above it are refused for the rest of the minute.", $"Dakikada {d.Threshold} satır. Fazlası dakikanın sonuna kadar kabul edilmiyor."));
+                if (d.Problem == "quota") lines.Add(d.Query == "day" ? L($"{F(d.Threshold)} MB per day. Lines sent with this key are refused until midnight UTC.", $"Günde {F(d.Threshold)} MB. Bu anahtarla gönderilen satırlar gece yarısına (UTC) kadar kabul edilmiyor.") : L($"{F(d.Threshold)} lines per minute. Lines above it are refused for the rest of the minute.", $"Dakikada {F(d.Threshold)} satır. Fazlası dakikanın sonuna kadar kabul edilmiyor."));
                 else if (d.Detail.Length > 0 && d.Problem != "disk" && n.Status != "resolved") lines.Add(d.Detail);
                 path = "/system";
                 break;
