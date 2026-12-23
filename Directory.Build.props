@@ -2,7 +2,7 @@
   <PropertyGroup>
     <!-- Ad tek yerden gelir: brand.json. Degistirmek icin: node tools/rename.mjs <YeniAd> -->
     <Brand>Ringpine</Brand>
-    <Version>0.1.0</Version>
+    <Version>0.1.2</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

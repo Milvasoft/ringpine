@@ -60,6 +60,7 @@ type sender struct {
 	ctx      context.Context
 	abort    context.CancelFunc
 	once     sync.Once
+	said     sync.Once
 	dropped  atomic.Int64
 	reported int64
 	quiet    bool
@@ -152,6 +153,12 @@ func (h *Handler) Close() error {
 		h.s.abort()
 		<-h.s.done
 	}
+	// Lines that nobody will see in the UI, not even as a number.
+	h.s.said.Do(func() {
+		if n := h.s.dropped.Load() - h.s.reported; n > 0 {
+			say(fmt.Sprintf("%d log lines were not delivered before the application closed", n))
+		}
+	})
 	return nil
 }
 
@@ -268,11 +275,18 @@ func level(l slog.Level) string {
 	return "fatal"
 }
 
-func (s *sender) put(line []byte) {
+func (s *sender) isClosing() bool {
 	select {
 	case <-s.closing:
-		return
+		return true
 	default:
+		return false
+	}
+}
+
+func (s *sender) put(line []byte) {
+	if s.isClosing() {
+		return
 	}
 	select {
 	case s.queue <- line:
@@ -292,7 +306,7 @@ func (s *sender) loop() {
 			s.deliver(batch)
 		}
 		batch, size, timer = nil, 0, nil
-		if n := s.dropped.Load() - s.reported; n > 0 && s.ctx.Err() == nil && !s.quiet {
+		if n := s.dropped.Load() - s.reported; n > 0 && s.ctx.Err() == nil && !s.quiet && !s.isClosing() { // while closing, Close says it
 			s.reported += n
 			e := map[string]any{"@t": time.Now().UTC().Format(time.RFC3339Nano), "@l": "warn", "@m": strconv.FormatInt(n, 10) + " log lines were dropped before they could be sent", "Dropped": n, "logger": strings.ToLower(prefix)}
 			for k, v := range s.common {
@@ -411,6 +425,8 @@ func (s *sender) deliver(lines [][]byte) {
 func (s *sender) complain(text string) {
 	if !s.quiet {
 		s.quiet = true
-		fmt.Fprintf(os.Stderr, "[%s] %s\n", strings.ToLower(prefix), text)
+		say(text)
 	}
 }
+
+func say(text string) { fmt.Fprintf(os.Stderr, "[%s] %s\n", strings.ToLower(prefix), text) }

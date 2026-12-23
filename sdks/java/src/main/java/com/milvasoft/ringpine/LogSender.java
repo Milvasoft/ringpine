@@ -34,7 +34,8 @@ public final class LogSender implements AutoCloseable {
     private final AtomicLong dropped = new AtomicLong();
     private final Thread worker;
     private final Thread hook;
-    private long reported;
+    private final AtomicLong pending = new AtomicLong(); // taken from the queue, no answer yet
+    private volatile long reported;
     private boolean complained;
     private volatile boolean closed, abort;
 
@@ -106,6 +107,7 @@ public final class LogSender implements AutoCloseable {
                     else if (closed || System.nanoTime() >= until) break;
                 }
             } catch (InterruptedException e) { if (batch.isEmpty()) continue; }
+            pending.set(batch.size());
             deliver(batch);
             batch.clear();
             long lost = dropped.get() - reported;
@@ -123,9 +125,9 @@ public final class LogSender implements AutoCloseable {
                 HttpRequest r = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30)).header("Content-Type", "application/vnd.serilog.clef").header("Content-Encoding", "gzip").header("X-Api-Key", key).header("X-Batch-Id", id).POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
                 HttpResponse<String> a = http.send(r, HttpResponse.BodyHandlers.ofString());
                 int c = a.statusCode();
-                if (c < 300) { complained = false; return; }
+                if (c < 300) { settle(lines.size(), false); complained = false; return; }
                 if (c == 413 && lines.size() > 1) { int h = lines.size() / 2; deliver(new ArrayList<>(lines.subList(0, h))); deliver(new ArrayList<>(lines.subList(h, lines.size()))); return; }
-                if (c >= 400 && c < 500 && c != 408 && c != 429) { dropped.addAndGet(lines.size()); complain("the server refused " + lines.size() + " log lines: " + c + " " + a.body()); return; }
+                if (c >= 400 && c < 500 && c != 408 && c != 429) { settle(lines.size(), true); complain("the server refused " + lines.size() + " log lines: " + c + " " + a.body()); return; }
                 try { after = Long.parseLong(a.headers().firstValue("Retry-After").orElse("0")) * 1000; } catch (NumberFormatException ignored) { }
                 complain("server answered " + c + "; will keep trying");
             } catch (IOException e) { complain("cannot reach " + uri + ": " + e + "; will keep trying"); } catch (InterruptedException e) { if (abort) break; }
@@ -135,15 +137,22 @@ public final class LogSender implements AutoCloseable {
                 try { Thread.sleep(50); } catch (InterruptedException ignored) { }
             wait = Math.min(wait * 2, 30_000);
         }
-        dropped.addAndGet(lines.size());
+        settle(lines.size(), true);
     }
 
-    private void complain(String text) { if (complained) return; complained = true; System.err.println("[" + PREFIX.toLowerCase() + "] " + text); }
+    private void settle(int lines, boolean lost) { if (lost) dropped.addAndGet(lines); pending.addAndGet(-lines); }
+
+    private void complain(String text) { if (complained) return; complained = true; say(text); }
+
+    private static void say(String text) { System.err.println("[" + PREFIX.toLowerCase() + "] " + text); }
 
     @Override public void close() {
         if (closed) return;
         closed = true;
         try { worker.join(CLOSE_MS); if (worker.isAlive()) { abort = true; worker.interrupt(); worker.join(1000); } } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        // Lines that nobody will see in the UI, not even as a number.
+        long lost = dropped.addAndGet(queue.size()) - reported + pending.get();
+        if (lost > 0) say(lost + " log lines were not delivered before the application closed");
         if (Thread.currentThread() != hook) try { Runtime.getRuntime().removeShutdownHook(hook); } catch (IllegalStateException ignored) { }
     }
 

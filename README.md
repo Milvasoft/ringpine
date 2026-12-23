@@ -52,7 +52,7 @@ Log.Logger = new LoggerConfiguration()
 | Node, pino, winston | `npm install @milvasoft/ringpine-node` | [sdks/node](sdks/node) |
 | Browser | `npm install @milvasoft/ringpine-browser` | [sdks/browser](sdks/browser) |
 | Python | `pip install ringpine-client` | [sdks/python](sdks/python) |
-| Java (Logback, Log4j2) | `com.milvasoft:ringpine-client:0.1.0` | [sdks/java](sdks/java) |
+| Java (Logback, Log4j2) | `com.milvasoft:ringpine-client:0.1.2` | [sdks/java](sdks/java) |
 | Go | `go get github.com/Milvasoft/ringpine/sdks/go` | [sdks/go](sdks/go) |
 | PHP | `composer require milvasoft/ringpine` | [sdks/php](sdks/php) |
 | Ruby | `gem install ringpine-client` | [sdks/ruby](sdks/ruby) |

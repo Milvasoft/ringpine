@@ -56,7 +56,7 @@ impl Options {
 pub fn layer(url: &str, key: &str, service: &str) -> (ServerLayer, Guard) { Options::new(url, key, service).build() }
 
 #[derive(Default)]
-struct State { queue: VecDeque<Vec<u8>>, busy: bool, hurry: bool, closed: bool, abort: bool, dropped: u64, reported: u64, complained: bool }
+struct State { queue: VecDeque<Vec<u8>>, pending: usize, busy: bool, hurry: bool, closed: bool, abort: bool, dropped: u64, reported: u64, complained: bool }
 
 struct Shared { state: Mutex<State>, changed: Condvar, common: Map<String, Value>, o: Options }
 
@@ -85,13 +85,17 @@ impl Drop for Guard {
         let until = Instant::now() + self.shared.o.close_timeout;
         let Some(t) = self.thread.take() else { return };
         while !t.is_finished() && Instant::now() < until { std::thread::sleep(Duration::from_millis(10)); }
-        if !t.is_finished() {
-            // The request in flight may still take a while; the process should not wait for it.
-            self.shared.lock().abort = true;
-            self.shared.changed.notify_all();
-            return;
-        }
-        let _ = t.join();
+        // The request in flight may still take a while; the process should not wait for it.
+        if t.is_finished() { let _ = t.join(); }
+        let mut s = self.shared.lock();
+        s.abort = true;
+        s.dropped += s.queue.len() as u64;
+        s.queue.clear();
+        let lost = s.dropped - s.reported + s.pending as u64;
+        drop(s);
+        self.shared.changed.notify_all();
+        // Lines that nobody will see in the UI, not even as a number.
+        if lost > 0 { say(&format!("{lost} log lines were not delivered before the application closed")); }
     }
 }
 
@@ -121,6 +125,7 @@ impl Shared {
                 lines.push(l);
             }
             s.busy = true;
+            s.pending = lines.len();
             drop(s);
             self.deliver(&lines);
             let mut s = self.lock();
@@ -150,13 +155,13 @@ impl Shared {
         let id = format!("{:016x}{:016x}", random(), random()); // the server drops a second copy of the same batch
         let mut wait = Duration::from_millis(500);
         loop {
-            if self.lock().abort { self.lock().dropped += lines.len() as u64; return; }
+            if self.lock().abort { self.settle(lines.len(), true); return; }
             let mut pause = wait;
             match ureq::post(&url).timeout(Duration::from_secs(30)).set("Content-Type", "application/vnd.serilog.clef").set("Content-Encoding", "gzip").set("X-Api-Key", &self.o.key).set("X-Batch-Id", &id).send_bytes(&body) {
-                Ok(_) => { self.lock().complained = false; return; }
+                Ok(_) => { self.settle(lines.len(), false); self.lock().complained = false; return; }
                 Err(ureq::Error::Status(413, _)) if lines.len() > 1 => { let (a, b) = lines.split_at(lines.len() / 2); self.deliver(a); self.deliver(b); return; }
                 Err(ureq::Error::Status(c, r)) if (400..500).contains(&c) && c != 408 && c != 429 => {
-                    self.lock().dropped += lines.len() as u64;
+                    self.settle(lines.len(), true);
                     self.complain(&format!("the server refused {} log lines: {c} {}", lines.len(), r.into_string().unwrap_or_default()));
                     return;
                 }
@@ -174,11 +179,19 @@ impl Shared {
         }
     }
 
+    fn settle(&self, lines: usize, lost: bool) {
+        let mut s = self.lock();
+        s.pending -= lines;
+        if lost { s.dropped += lines as u64; }
+    }
+
     fn complain(&self, text: &str) {
         let mut s = self.lock();
-        if !s.complained { s.complained = true; eprintln!("[{}] {text}", PREFIX.to_lowercase()); }
+        if !s.complained { s.complained = true; say(text); }
     }
 }
+
+fn say(text: &str) { let _ = writeln!(std::io::stderr(), "[{}] {text}", PREFIX.to_lowercase()); }
 
 fn random() -> u64 { std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), 0) }
 

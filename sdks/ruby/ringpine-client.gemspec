@@ -1,6 +1,6 @@
 Gem::Specification.new do |s|
   s.name = "ringpine-client"
-  s.version = "0.1.0"
+  s.version = "0.1.2"
   s.summary = "Logger that sends to the Ringpine log server."
   s.authors = ["Milvasoft"]
   s.homepage = "https://github.com/Milvasoft/ringpine"

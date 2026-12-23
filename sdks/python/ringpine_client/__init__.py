@@ -46,9 +46,6 @@ class RingpineHandler(logging.Handler):
         common = {"service": service or os.path.basename(sys.argv[0] or "python"), "env": env or get(_PREFIX + "_ENV"), "version": version or get(_PREFIX + "_VERSION"), "commit": commit or get(_PREFIX + "_COMMIT"), "host": socket.gethostname()}
         self._common = {k: v for k, v in common.items() if v}
         self._limit, self._batch, self._period, self._close_timeout = queue_limit, batch_size, period, close_timeout
-        self.dropped = 0
-        self._reported = 0
-        self._complained = False
         self._start()
         if hasattr(os, "register_at_fork"):
             os.register_at_fork(after_in_child=self._start)
@@ -57,8 +54,11 @@ class RingpineHandler(logging.Handler):
         # Threads do not survive a fork, and the parent still sends what it had queued.
         self._queue: collections.deque[bytes] = collections.deque()
         self._cond = threading.Condition()
-        self._closed = self._abort = self._hurry = False
+        self._closed = self._abort = self._hurry = self._complained = False
         self._busy = False
+        self.dropped = 0
+        self._reported = 0
+        self._pending = 0  # taken from the queue, no answer yet
         self._late = 0.0
         self._thread: threading.Thread | None = None
 
@@ -114,6 +114,7 @@ class RingpineHandler(logging.Handler):
                     lines.append(self._queue.popleft())
                     size += len(lines[-1])
                 self._busy = True
+                self._pending = len(lines)
             try:
                 self._deliver(lines)
             finally:
@@ -138,6 +139,7 @@ class RingpineHandler(logging.Handler):
             try:
                 with urllib.request.urlopen(req, timeout=30) as r:
                     r.read()
+                self._settle(len(lines))
                 self._complained = False
                 return
             except urllib.error.HTTPError as e:
@@ -148,7 +150,7 @@ class RingpineHandler(logging.Handler):
                     self._deliver(lines[half:])
                     return
                 if 400 <= e.code < 500 and e.code not in (408, 429):
-                    self.dropped += len(lines)
+                    self._settle(len(lines), True)
                     self._complain(f"the server refused {len(lines)} log lines: {e.code} {body}")
                     return
                 try:
@@ -164,12 +166,25 @@ class RingpineHandler(logging.Handler):
                 closed = self._closed
                 self._cond.wait_for(lambda: self._abort or self._closed != closed, max(0.0, until - time.monotonic()))
             wait = min(wait * 2, 30.0)
-        self.dropped += len(lines)
+        self._settle(len(lines), True)
+
+    def _settle(self, n: int, lost: bool = False) -> None:
+        with self._cond:
+            self._pending -= n
+            if lost:
+                self.dropped += n
 
     def _complain(self, text: str) -> None:
         if not self._complained:
             self._complained = True
+            self._say(text)
+
+    @staticmethod
+    def _say(text: str) -> None:
+        try:
             print(f"[{_PREFIX.lower()}] {text}", file=sys.stderr)
+        except (OSError, ValueError):  # stderr is closed
+            pass
 
     def flush(self, timeout: float | None = None) -> bool:
         """Waits until everything queued so far is handled. Returns False when the time ran out first."""
@@ -194,4 +209,11 @@ class RingpineHandler(logging.Handler):
                 with self._cond:
                     self._abort = True
                     self._cond.notify_all()
+        if not already:
+            with self._cond:
+                self.dropped += len(self._queue)
+                self._queue.clear()
+                lost = self.dropped - self._reported + self._pending
+            if lost > 0:
+                self._say(f"{lost} log lines were not delivered before the application closed")
         super().close()

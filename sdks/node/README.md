@@ -14,4 +14,4 @@ pino: `pino({ transport: { target: '@milvasoft/ringpine-node/pino', options: { u
 
 winston: `new RingpineTransport({ url, key, service })` from `@milvasoft/ringpine-node/winston` (also install `winston-transport`)
 
-Log calls never wait for the network. When the process ends by itself, waiting lines are sent first. Before `process.exit()` call `await log.close()`.
+Log calls never wait for the network. When the process ends by itself, waiting lines are sent first. Before `process.exit()` call `await log.close()`. Closing waits at most 5 seconds; if lines are left after that, their number is written to standard error.

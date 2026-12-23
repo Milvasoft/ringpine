@@ -23,6 +23,7 @@ export class Sender {
     this.queue = []
     this.dropped = 0
     this.reported = 0
+    this.pending = 0 // taken from the queue, no answer yet
     this.closed = false
     this.running = null
     this.timer = null
@@ -30,6 +31,9 @@ export class Sender {
     // Nothing else is left to do in the process: send the rest, but do not keep it alive for ever.
     this.onExit = () => { if (this.queue.length || this.running) this.close() }
     process.on('beforeExit', this.onExit)
+    // process.exit() leaves no time to send: at least say what is lost.
+    this.onEnd = () => this.sayLost()
+    process.on('exit', this.onEnd)
   }
 
   /** `front`: our own note about lost lines; it must fit even when the queue is full. */
@@ -54,6 +58,7 @@ export class Sender {
     while (this.queue.length && !this.aborted) {
       let bytes = 0, n = 0
       while (n < this.queue.length && n < this.o.batchSize && bytes < MAX_BYTES) bytes += this.queue[n++].length
+      this.pending = n
       await this.deliver(this.queue.splice(0, n))
       if (this.dropped > this.reported && !this.closed && !this.complained) {
         const lost = this.dropped - this.reported
@@ -67,14 +72,14 @@ export class Sender {
     const id = randomUUID() // the server drops a second copy of the same batch
     let wait = 500
     for (;;) {
-      if (this.aborted) { this.dropped += lines.length; return }
+      if (this.aborted) { this.settle(lines.length, true); return }
       let after = 0
       try {
         const r = await fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/vnd.serilog.clef', 'content-encoding': 'gzip', 'x-api-key': this.key, 'x-batch-id': id }, body: await zip(lines.join('\n'), { level: 1 }), signal: AbortSignal.any([AbortSignal.timeout(30_000), this.stop.signal]) })
         const text = await r.text().catch(() => '')
-        if (r.ok) { this.complained = false; return }
+        if (r.ok) { this.settle(lines.length); this.complained = false; return }
         if (r.status === 413 && lines.length > 1) { const h = lines.length >> 1; await this.deliver(lines.slice(0, h)); await this.deliver(lines.slice(h)); return }
-        if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) { this.dropped += lines.length; this.complain(`the server refused ${lines.length} log lines: ${r.status} ${text}`); return }
+        if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) { this.settle(lines.length, true); this.complain(`the server refused ${lines.length} log lines: ${r.status} ${text}`); return }
         after = Number(r.headers.get('retry-after')) * 1000 || 0
         this.complain(`server answered ${r.status}; will keep trying`)
       } catch (e) { if (this.aborted) continue; this.complain(`cannot reach ${this.url}: ${e.cause?.message ?? e.message}; will keep trying`) }
@@ -83,6 +88,8 @@ export class Sender {
       wait = Math.min(wait * 2, 30_000)
     }
   }
+
+  settle(n, lost) { this.pending -= n; if (lost) this.dropped += n }
 
   sleep(ms) { return new Promise((done) => { const t = setTimeout(done, ms); if (!this.closed) t.unref(); this.wakeUp = () => { clearTimeout(t); done() } }) }
 
@@ -99,10 +106,19 @@ export class Sender {
     this.closed = true
     process.off('beforeExit', this.onExit)
     this.wakeUp?.()
-    if (!(await this.flush())) { this.aborted = true; this.dropped += this.queue.length; this.queue = []; this.stop.abort(); this.wakeUp?.() }
+    if (!(await this.flush())) { this.aborted = true; this.dropped += this.queue.length; this.queue = []; this.sayLost(); this.stop.abort(); this.wakeUp?.() } else this.sayLost()
   }
 
-  complain(text) { if (this.complained) return; this.complained = true; try { writeSync(2, `[${PREFIX.toLowerCase()}] ${text}\n`) } catch { /* no stderr */ } }
+  /** Once, at the end: lines that nobody will see in the UI, not even as a number. */
+  sayLost() {
+    process.off('exit', this.onEnd)
+    const lost = this.dropped - this.reported + this.queue.length + this.pending
+    if (lost > 0) this.say(`${lost} log lines were not delivered before the application closed`)
+  }
+
+  complain(text) { if (this.complained) return; this.complained = true; this.say(text) }
+
+  say(text) { try { writeSync(2, `[${PREFIX.toLowerCase()}] ${text}\n`) } catch { /* no stderr */ } }
 }
 
 export function errorText(e) {

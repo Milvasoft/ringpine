@@ -18,4 +18,4 @@ builder.Logging.AddRingpine("http://localhost:8080", "YOUR_KEY", service: "check
 <targets><target name="remote" type="Ringpine" url="http://localhost:8080" key="YOUR_KEY" service="checkout" /></targets>
 ```
 
-Log calls never wait for the network. Close the logger when the application ends (`Log.CloseAndFlush()`, disposing the host, `LogManager.Shutdown()`), so the last lines are sent.
+Log calls never wait for the network. Close the logger when the application ends (`Log.CloseAndFlush()`, disposing the host, `LogManager.Shutdown()`), so the last lines are sent. Closing waits at most 5 seconds; if lines are left after that, their number is written to standard error.

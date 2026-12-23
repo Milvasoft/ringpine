@@ -24,7 +24,6 @@ module RingpineClient
       @uri = URI(url.to_s.sub(%r{/+\z}, "") + "/ingest")
       @key, @limit, @period, @close_timeout = key.to_s, queue_limit, period, close_timeout
       @common = { service: service || File.basename($PROGRAM_NAME.to_s), env: env || ENV["#{PREFIX}_ENV"] || ENV["RAILS_ENV"] || ENV["RACK_ENV"], version: version || ENV["#{PREFIX}_VERSION"], commit: commit || ENV["#{PREFIX}_COMMIT"], host: Socket.gethostname }.reject { |_, v| v.to_s.empty? }
-      @dropped = @reported = 0
       reset
       at_exit { close }
     end
@@ -56,11 +55,17 @@ module RingpineClient
     def close
       return if @closed || @pid != Process.pid
       @lock.synchronize { @closed = true; @cond.broadcast }
-      return unless @thread
-      return if @thread.join(@close_timeout)
-      @abort = true
-      @lock.synchronize { @cond.broadcast }
-      @thread.join(1)
+      if @thread && !@thread.join(@close_timeout)
+        @lock.synchronize { @abort = true; @cond.broadcast }
+        @thread.join(1)
+      end
+      # Lines that nobody will see in the UI, not even as a number.
+      lost = @lock.synchronize do
+        @dropped += @queue.size
+        @queue.clear
+        @dropped - @reported + @pending
+      end
+      say("#{lost} log lines were not delivered before the application closed") if lost.positive?
     end
 
     private
@@ -68,6 +73,8 @@ module RingpineClient
     def reset
       @pid, @queue, @lock, @cond, @thread = Process.pid, [], Mutex.new, ConditionVariable.new, nil
       @closed = @abort = @busy = @hurry = @complained = false
+      @dropped = @reported = 0
+      @pending = 0 # taken from the queue, no answer yet
     end
 
     def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -97,6 +104,7 @@ module RingpineClient
             n += 1
           end
           @busy = true
+          @pending = n
           @queue.shift(n)
         end
         deliver(lines)
@@ -119,13 +127,14 @@ module RingpineClient
           r = Net::HTTP.start(@uri.host, @uri.port, use_ssl: @uri.scheme == "https", open_timeout: 10, read_timeout: 30) { |h| h.post(@uri.path, body, "Content-Type" => "application/vnd.serilog.clef", "Content-Encoding" => "gzip", "X-Api-Key" => @key, "X-Batch-Id" => id) }
           code = r.code.to_i
           if code < 300
+            settle(lines.size)
             @complained = false
             return
           elsif code == 413 && lines.size > 1
             lines.each_slice((lines.size / 2.0).ceil) { |half| deliver(half) }
             return
           elsif code.between?(400, 499) && ![408, 429].include?(code)
-            @lock.synchronize { @dropped += lines.size }
+            settle(lines.size, lost: true)
             complain("the server refused #{lines.size} log lines: #{code} #{r.body}")
             return
           end
@@ -140,14 +149,23 @@ module RingpineClient
         @lock.synchronize { @cond.wait(@lock, stop - now) while now < stop && !@abort && @closed == before }
         wait = [wait * 2, 30.0].min
       end
-      @lock.synchronize { @dropped += lines.size }
+      settle(lines.size, lost: true)
+    end
+
+    def settle(count, lost: false)
+      @lock.synchronize do
+        @pending -= count
+        @dropped += count if lost
+      end
     end
 
     def complain(text)
       return if @complained
       @complained = true
-      warn "[#{PREFIX.downcase}] #{text}"
+      say(text)
     end
+
+    def say(text) = warn("[#{PREFIX.downcase}] #{text}")
 
     def plain(v)
       case v

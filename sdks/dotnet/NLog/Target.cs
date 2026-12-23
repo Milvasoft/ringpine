@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using NLog;
 using NLog.Common;
 using NLog.Config;
@@ -9,7 +10,10 @@ namespace LogClient.NLogTarget;
 [Target("Ringpine")]
 public sealed class ServerTarget : TargetWithContext
 {
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
     private LogSender? _sender;
+    private LogSenderOptions _options = new();
+    private long _late;
 
     [RequiredParameter] public string Url { get; set; } = "";
     [RequiredParameter] public string Key { get; set; } = "";
@@ -23,12 +27,20 @@ public sealed class ServerTarget : TargetWithContext
     protected override void InitializeTarget()
     {
         base.InitializeTarget();
-        _sender = new LogSender(new() { Url = Url, Key = Key, Service = Service, Env = Env, Version = Version, Commit = Commit });
+        _sender = new LogSender(_options = new() { CloseTimeout = Wait, Url = Url, Key = Key, Service = Service, Env = Env, Version = Version, Commit = Commit });
     }
 
-    protected override void CloseTarget() { _sender?.Dispose(); _sender = null; base.CloseTarget(); }
+    protected override void CloseTarget()
+    {
+        // Shutdown() flushes and then closes: the waiting time is not spent twice.
+        var late = Interlocked.Read(ref _late);
+        if (late != 0 && Stopwatch.GetTimestamp() - late < Stopwatch.Frequency) _options.CloseTimeout = TimeSpan.FromMilliseconds(200);
+        _sender?.Dispose();
+        _sender = null;
+        base.CloseTarget();
+    }
 
-    protected override void FlushAsync(AsyncContinuation done) => (_sender?.FlushAsync(TimeSpan.FromSeconds(10)) ?? Task.FromResult(true)).ContinueWith(_ => done(null));
+    protected override void FlushAsync(AsyncContinuation done) => (_sender?.FlushAsync(Wait) ?? Task.FromResult(true)).ContinueWith(t => { Interlocked.Exchange(ref _late, t.Result ? 0 : Stopwatch.GetTimestamp()); done(null); });
 
     protected override void Write(LogEventInfo e)
     {

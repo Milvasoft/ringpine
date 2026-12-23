@@ -11,7 +11,7 @@ Every SDK does the same thing, so that switching languages brings no surprises. 
    - 429, 408, 5xx or no connection: the same batch is retried, after 0.5 s doubling up to 30 s (`Retry-After` wins when present).
    - 413: the batch is halved and retried; a single event that is too large is dropped and counted.
    - Other 4xx: the batch cannot succeed; it is dropped, counted, and one line is written to standard error.
-6. **Close** sends what is left, for at most 5 seconds.
+6. **Close** sends what is left, for at most 5 seconds. Lines that were lost and could not be reported in the UI are never lost silently: the SDK writes one line to standard error, `[ringpine] 1202 log lines were not delivered before the application closed`. The number includes a batch that was sent but not answered in time. The same line appears when the application ends without closing the SDK, where the language can notice it (.NET, Node.js). PHP keeps such lines in its spool file and writes the line only when that fails too. A browser page has no moment to report it.
 7. **No loss, no doubles.** If the connection breaks after the server saved a batch but before the answer arrived, the SDK sends the batch again and the server recognises its id, also after a crash of the server. The server remembers ids for at least 10 minutes. A batch can still appear twice when it comes back later than that, when the retry reaches another server of a cluster, or when PHP takes it from its spool file.
 
 ## Event fields

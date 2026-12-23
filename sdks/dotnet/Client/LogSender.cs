@@ -56,6 +56,8 @@ public sealed class LogSender : IDisposable
     private readonly Task _loop;
     private int _count;
     private long _dropped;
+    private long _reported;
+    private int _said;
     private int _flushWaiting;
     private int _pending;
     private bool _complained;
@@ -77,6 +79,7 @@ public sealed class LogSender : IDisposable
         Common("commit", options.Commit ?? Env("COMMIT") ?? (info?.Length > 1 ? info[1] : null));
         Common("host", Environment.MachineName);
         _loop = Task.Run(Loop);
+        AppDomain.CurrentDomain.ProcessExit += OnExit;
     }
 
     /// <summary>Lines that could not be delivered and were given up.</summary>
@@ -119,18 +122,32 @@ public sealed class LogSender : IDisposable
         _stop.Cancel();
         Wake();
         if (!_loop.Wait(_options.CloseTimeout)) { _abort.Cancel(); try { _loop.Wait(1000); } catch (AggregateException) { } }
+        SayLost();
         _http.Dispose();
+    }
+
+    // Closed without Dispose, for example without Log.CloseAndFlush(): at least say what is lost.
+    private void OnExit(object? sender, EventArgs e) => SayLost();
+
+    // Once, at the end: lines that nobody will see in the UI, not even as a number.
+    private void SayLost()
+    {
+        AppDomain.CurrentDomain.ProcessExit -= OnExit;
+        if (Interlocked.Exchange(ref _said, 1) == 1) return;
+        var lost = Dropped - Interlocked.Read(ref _reported) + Volatile.Read(ref _count) + Volatile.Read(ref _pending);
+        if (lost > 0) Say($"{lost} log lines were not delivered before the application closed");
     }
 
     private void Wake() { try { if (_wake.CurrentCount == 0) _wake.Release(); } catch (SemaphoreFullException) { } }
     private static string? Env(string name) => Environment.GetEnvironmentVariable(Prefix + "_" + name) is { Length: > 0 } v ? v : null;
     private void Common(string key, string? value) { if (!string.IsNullOrEmpty(value)) _common.Add(new(key, value!)); }
-    private void Complain(string text) { if (_complained) return; _complained = true; Console.Error.WriteLine($"[{Prefix.ToLowerInvariant()}] {text}"); }
+    private void Complain(string text) { if (_complained) return; _complained = true; Say(text); }
+    private static void Say(string text) => Console.Error.WriteLine($"[{Prefix.ToLowerInvariant()}] {text}");
+    private void Settle(int lines, bool lost = false) { if (lost) Interlocked.Add(ref _dropped, lines); Interlocked.Add(ref _pending, -lines); }
 
     private async Task Loop()
     {
         var batch = new List<byte[]>();
-        long reported = 0;
         while (true)
         {
             var closing = _stop.IsCancellationRequested;
@@ -140,14 +157,15 @@ public sealed class LogSender : IDisposable
             while (batch.Count < _options.BatchSize && bytes < MaxBatchBytes && _queue.TryDequeue(out var line)) { Interlocked.Increment(ref _pending); Interlocked.Decrement(ref _count); batch.Add(line); bytes += line.Length; }
             if (batch.Count == 0) continue;
             try { await Deliver(batch).ConfigureAwait(false); }
-            catch (OperationCanceledException) { Interlocked.Add(ref _dropped, batch.Count); return; }
+            catch (OperationCanceledException) { Interlocked.Add(ref _dropped, Volatile.Read(ref _pending)); return; }
             finally { batch.Clear(); Volatile.Write(ref _pending, 0); }
             var lost = Dropped;
+            var reported = Interlocked.Read(ref _reported);
             if (lost > reported && !_complained && !_stop.IsCancellationRequested)
             {
                 var r = new LogRecord { Level = "warn", Template = "{Dropped} log lines were dropped before they could be sent", Message = $"{lost - reported} log lines were dropped before they could be sent", Logger = Prefix.ToLowerInvariant() };
                 r.Attributes.Add(new("Dropped", lost - reported));
-                reported = lost;
+                Interlocked.Exchange(ref _reported, lost);
                 Send(r, true);
             }
         }
@@ -166,7 +184,7 @@ public sealed class LogSender : IDisposable
                 using var content = Body(lines);
                 content.Headers.TryAddWithoutValidation("X-Batch-Id", id);
                 using var r = await _http.PostAsync("ingest", content, _abort.Token).ConfigureAwait(false);
-                if (r.IsSuccessStatusCode) { _complained = false; return; }
+                if (r.IsSuccessStatusCode) { Settle(lines.Count); _complained = false; return; }
                 var code = (int)r.StatusCode;
                 if (code == 413 && lines.Count > 1)
                 {
@@ -177,7 +195,7 @@ public sealed class LogSender : IDisposable
 
                 if (code is >= 400 and < 500 && code is not (408 or 429))
                 {
-                    Interlocked.Add(ref _dropped, lines.Count);
+                    Settle(lines.Count, true);
                     Complain($"the server refused {lines.Count} log lines: {code} {await r.Content.ReadAsStringAsync().ConfigureAwait(false)}");
                     return;
                 }

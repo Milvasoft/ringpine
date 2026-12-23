@@ -22,6 +22,7 @@ final class Handler extends AbstractProcessingHandler
     private float $since = 0;
     private bool $complained = false;
     private bool $closing = false;
+    private int $said = 0;
     /** @var array<string, string> */
     private array $common;
     private string $spool;
@@ -37,9 +38,13 @@ final class Handler extends AbstractProcessingHandler
             // Registered again at shutdown, so lines logged by other shutdown functions are included.
             register_shutdown_function(function (): void {
                 $this->closing = true;
-                if ($this->lines === []) { return; }
-                if (function_exists('fastcgi_finish_request')) { fastcgi_finish_request(); }
-                $this->flush();
+                if ($this->lines !== []) {
+                    if (function_exists('fastcgi_finish_request')) { fastcgi_finish_request(); }
+                    $this->flush();
+                }
+                // Neither sent nor kept in the spool file, and not mentioned yet.
+                $lost = $this->dropped - $this->said;
+                if ($lost > 0) { $this->say("$lost log lines were not delivered before the application closed"); }
             });
         });
     }
@@ -97,7 +102,7 @@ final class Handler extends AbstractProcessingHandler
                 foreach (array_chunk($lines, (int) ceil(count($lines) / 2)) as $half) { if (!$this->deliver($half, $seconds)) { $this->store($half); } }
                 return true;
             }
-            if ($code >= 400 && $code < 500 && $code !== 408 && $code !== 429) { $this->dropped += count($lines); $this->complain('the server refused ' . count($lines) . " log lines: $code $answer"); return true; }
+            if ($code >= 400 && $code < 500 && $code !== 408 && $code !== 429) { $this->dropped += count($lines); if (!$this->complained) { $this->said += count($lines); } $this->complain('the server refused ' . count($lines) . " log lines: $code $answer"); return true; }
             $this->complain($code ? "server answered $code" : "cannot reach {$this->url}: $error");
             if (microtime(true) + $wait > $until) { return false; }
             usleep((int) ($wait * 1e6));
@@ -122,7 +127,9 @@ final class Handler extends AbstractProcessingHandler
         foreach (array_chunk($lines, self::BATCH) as $chunk) { if (!$this->deliver($chunk, 1.0)) { $this->store($chunk); } }
     }
 
-    private function complain(string $text): void { if (!$this->complained) { $this->complained = true; error_log('[' . strtolower(self::PREFIX) . '] ' . $text); } }
+    private function complain(string $text): void { if (!$this->complained) { $this->complained = true; $this->say($text); } }
+
+    private function say(string $text): void { error_log('[' . strtolower(self::PREFIX) . '] ' . $text); }
 
     /** @param array<mixed> $context */
     private function render(string $template, array $context): string

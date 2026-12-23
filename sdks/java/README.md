@@ -1,6 +1,6 @@
 # Ringpine log server: Java client
 
-[Ringpine](https://github.com/Milvasoft/ringpine) is an open-source log server that shows what broke, not only the lines that mention it. Maven coordinates: `com.milvasoft:ringpine-client:0.1.0`.
+[Ringpine](https://github.com/Milvasoft/ringpine) is an open-source log server that shows what broke, not only the lines that mention it. Maven coordinates: `com.milvasoft:ringpine-client:0.1.2`.
 
 This client sends to the Ringpine **log server**. It adds an appender to the logging library you already use.
 

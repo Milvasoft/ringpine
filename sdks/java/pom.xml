@@ -3,7 +3,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.milvasoft</groupId>
   <artifactId>ringpine-client</artifactId>
-  <version>0.1.0</version>
+  <version>0.1.2</version>
   <name>Ringpine client</name>
   <description>Appenders for SLF4J/logback-classic and Log4j2 that send to the Ringpine log server.</description>
   <url>https://github.com/Milvasoft/ringpine</url>
