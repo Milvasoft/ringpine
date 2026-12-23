@@ -186,14 +186,15 @@ public static class ApiEndpoints
         }).Need(Perm.Projects);
     }
 
-    private static async Task<IResult> System_(LogQueries q, MetaStore m, IngestStats st, DiskQueue dq, SpanQueue sq, Pipeline p, Bootstrap b, Settings s, CancellationToken ct)
+    private static async Task<IResult> System_(LogQueries q, MetaStore m, IngestStats st, DiskQueue dq, SpanQueue sq, Pipeline p, Bootstrap b, Settings s, ClickHouse ch, CancellationToken ct)
     {
-        List<JsonElement> storage = [];
+        List<LogQueries.TableSize> storage = [];
         if (b.DatabaseUp) try { storage = await q.Storage(ct); } catch (Exception e) when (e is ClickHouseException or HttpRequestException) { }
         return Results.Json(new
         {
             version = typeof(Settings).Assembly.GetName().Version!.ToString(3), database = b.DatabaseUp, started = st.Started, role = s.Role, retentionDays = m.Retention.Days, maskPersonal = s.MaskPersonal,
             ingest = new { st.Accepted, st.AcceptedBytes, st.Shipped, st.Spans, st.RejectedBusy, st.RejectedBad, st.RejectedAuth, st.RejectedQuota, st.RejectedByDb, st.Truncated, st.ClockSkew, st.Repeated, st.ShipErrors, st.LastShipError, lastShipped = st.LastShipped == DateTime.MinValue ? (DateTime?)null : st.LastShipped, masked = p.Masked, patternOverflow = p.PatternOverflow },
+            hosts = ch.Cluster ? ch.Hosts.Select(h => new { h.Name, shard = h.Shard + 1, replica = h.Replica + 1, h.State, h.Error }) : null,
             queue = new { rows = dq.Rows, bytes = dq.Bytes, max = s.QueueMaxBytes, full = dq.Full(0) }, spanQueue = new { rows = sq.Queue.Rows, bytes = sq.Queue.Bytes }, storage,
         });
     }

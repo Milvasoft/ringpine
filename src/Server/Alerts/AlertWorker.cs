@@ -24,7 +24,7 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
     private readonly Settings _s = settings;
     private readonly ILogger<AlertWorker> _log = log;
     private readonly HashSet<string> _trouble = [];
-    private DateTime? _downSince;
+    private DateTime? _downSince, _awaySince;
     private long _rejected;
 
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -112,9 +112,14 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
         if (_boot.Works && _s.Queries && _meta.Retention.DiskPercent is > 0 and var limit)
         {
             // Her sunucu değil, kirayı alan haber verir; veritabanı diski ortaktır
-            var full = (await RetentionEndpoints.Disks(_ch, default)).Select(d => (Name: Str(d, "name"), Used: Num(d, "total") > 0 ? 100 - 100 * Num(d, "free") / Num(d, "total") : 0)).MaxBy(d => d.Used);
+            var full = (await RetentionEndpoints.Disks(_ch, default)).Select(d => (d.Host, Used: d.Total > 0 ? 100 - 100 * d.Free / d.Total : 0)).MaxBy(d => d.Used);
             if (_trouble.Contains("disk") || full.Used >= limit) if (await _meta.Lease("disk", TimeSpan.FromSeconds(_s.AlertSeconds * 3 + 10), default)) await Switch("disk", full.Used >= (_trouble.Contains("disk") ? limit - 3 : limit), $"{full.Used:0}%");
         }
+
+        // Kopya kapalıyken her şey çalışır; bu yüzden ayrıca haber verilir. Kısa kesinti sayılmaz.
+        var away = _ch.Cluster ? _ch.Hosts.Where(h => h.State == 0).ToArray() : [];
+        _awaySince = away.Length == 0 ? null : _awaySince ?? now;
+        if (_boot.Works && (_trouble.Contains("replica") || _awaySince is { } a && now - a > TimeSpan.FromMinutes(1)) && await _meta.Lease("replica", TimeSpan.FromSeconds(_s.AlertSeconds * 3 + 10), default)) await Switch("replica", away.Length > 0, string.Join(", ", away.Select(h => h.Name)));
 
         if (!_s.Ingests) return;
         var share = _queue.Bytes / (double)_s.QueueMaxBytes;

@@ -190,6 +190,8 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                 {
                     ("database", "resolved") => L("The database is reachable again", "Veritabanına yeniden ulaşılıyor", "数据库已恢复连接", "La base de données est de nouveau joignable"),
                     ("database", _) => L("The log database is not reachable", "Log veritabanına ulaşılamıyor", "无法连接日志数据库", "La base de données des logs est injoignable"),
+                    ("replica", "resolved") => L("All database servers are running again", "Bütün veritabanı sunucuları yeniden çalışıyor", "所有数据库服务器均已恢复运行", "Tous les serveurs de base de données fonctionnent à nouveau"),
+                    ("replica", _) => L("A database server is down; the others go on", "Bir veritabanı sunucusu kapalı; diğerleri çalışmaya devam ediyor", "一台数据库服务器已停止，其余服务器仍在运行", "Un serveur de base de données est arrêté ; les autres continuent"),
                     ("queue", "resolved") => L("The log queue is back to normal", "Log kuyruğu normale döndü", "日志队列已恢复正常", "La file des logs est revenue à la normale"),
                     ("queue", _) => L("The log queue is filling up", "Log kuyruğu doluyor", "日志队列即将写满", "La file des logs se remplit"),
                     ("disk", "resolved") => L("The database disk has room again", "Veritabanı diskinde yeniden yer var", "数据库磁盘空间已恢复", "Le disque de la base a de nouveau de la place"),

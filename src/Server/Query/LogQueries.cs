@@ -416,8 +416,10 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
             """, a, ct);
     }
 
-    public Task<List<JsonElement>> Storage(CancellationToken ct) =>
-        _ch.Query("SELECT table, sum(rows) AS rows, sum(bytes_on_disk) AS bytes, sum(data_uncompressed_bytes) AS raw, count() AS parts, toString(min(min_time)) AS oldest FROM system.parts WHERE active AND database = {db:String} GROUP BY table ORDER BY bytes DESC", new Dictionary<string, object> { ["db"] = Db }, ct);
+    public sealed record TableSize(string Table, double Rows, double Bytes, double Raw, double Parts, string Oldest);
+    public async Task<List<TableSize>> Storage(CancellationToken ct) =>
+        [.. (await _ch.QueryShards("SELECT table, sum(rows) AS rows, sum(bytes_on_disk) AS bytes, sum(data_uncompressed_bytes) AS raw, count() AS parts, toString(min(min_time)) AS oldest FROM system.parts WHERE active AND database = {db:String} GROUP BY table", new Dictionary<string, object> { ["db"] = Db }, ct))
+            .GroupBy(r => Str(r, "table")).Select(g => new TableSize(g.Key, g.Sum(r => Num(r, "rows")), g.Sum(r => Num(r, "bytes")), g.Sum(r => Num(r, "raw")), g.Sum(r => Num(r, "parts")), g.Min(r => Str(r, "oldest"))!)).OrderByDescending(t => t.Bytes)];
 
     public static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) ? v.ValueKind == JsonValueKind.String ? v.GetString()! : v.ValueKind == JsonValueKind.Null ? "" : v.GetRawText() : "";
     public static double Num(JsonElement e, string name) => double.TryParse(Str(e, name), CultureInfo.InvariantCulture, out var d) ? d : 0;

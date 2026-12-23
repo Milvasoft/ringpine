@@ -7,7 +7,7 @@
     { "tour": "nav-deploys", "label": "Deploys", "does": "Releases and versions of each service, what changed and when" },
     { "tour": "nav-fixes", "label": "Known fixes", "does": "Recorded causes and solutions of earlier errors" },
     { "tour": "nav-connect", "label": "Connect", "does": "Send logs from an application, API keys, AI agents (MCP), AI key" },
-    { "tour": "nav-system", "label": "System", "does": "Health of the log server: queue, refused requests, disk use, retention, masked values" },
+    { "tour": "nav-system", "label": "System", "does": "Health of the log server and its database servers: queue, refused requests, disk use, replicas, retention, masked values" },
     { "tour": "nav-theme", "label": "Appearance", "open": ["nav-account"], "does": "Dark or light appearance" },
     { "tour": "nav-language", "label": "Language", "open": ["nav-account"], "does": "Interface language: English, Turkish, Chinese or French" },
     { "tour": "nav-sign-out", "label": "Sign out", "open": ["nav-account"], "does": "Log out of this browser" },

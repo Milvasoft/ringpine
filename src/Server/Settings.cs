@@ -6,7 +6,10 @@ public sealed class Settings
     public static readonly string Brand = typeof(Settings).Assembly.GetName().Name!.Split('.')[0];
     public static readonly string Prefix = Brand.ToUpperInvariant() + "_";
 
+    /// <summary>Birden çok adres küme demektir: "," aynı veriyi tutan kopyaları, ";" veriyi paylaşan parçaları ayırır.</summary>
     public string ClickHouseUrl = "http://localhost:8123";
+    /// <summary>Birden çok parça varsa, ClickHouse ayarındaki (remote_servers) kümenin adı.</summary>
+    public string ClickHouseCluster = Brand.ToLowerInvariant();
     public string ClickHouseUser = "default";
     public string ClickHousePassword = "";
     public string Database = "logs";
@@ -56,6 +59,7 @@ public sealed class Settings
         bool B(string k, bool d) => c[Prefix + k] is { Length: > 0 } v ? v is "1" or "true" or "on" or "yes" : d;
         var x = new Settings();
         x.ClickHouseUrl = S("CLICKHOUSE_URL", x.ClickHouseUrl).TrimEnd('/');
+        x.ClickHouseCluster = S("CLICKHOUSE_CLUSTER", x.ClickHouseCluster);
         x.ClickHouseUser = S("CLICKHOUSE_USER", x.ClickHouseUser);
         x.ClickHousePassword = S("CLICKHOUSE_PASSWORD", x.ClickHousePassword);
         x.Database = S("DATABASE", x.Database);
@@ -90,6 +94,8 @@ public sealed class Settings
         x.BackupDir = S("BACKUP_DIR", "");
         x.JanitorSeconds = (int)Math.Clamp(L("JANITOR_SECONDS", x.JanitorSeconds), 1, 3600);
         if (!System.Text.RegularExpressions.Regex.IsMatch(x.Database, "^[A-Za-z_][A-Za-z0-9_]*$")) throw new InvalidOperationException("invalid database name");
+        if (x.ClickHouseUrl.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is var urls && (urls.Length == 0 || urls.Any(u => !Uri.TryCreate(u, UriKind.Absolute, out var a) || a.Scheme is not ("http" or "https")))) throw new InvalidOperationException($"{Prefix}CLICKHOUSE_URL must be an address like http://host:8123, or several of them: ',' between replicas, ';' between shards");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(x.ClickHouseCluster, "^[A-Za-z0-9_-]+$")) throw new InvalidOperationException("invalid cluster name");
         if (x.Role is not ("all" or "ingest" or "query")) throw new InvalidOperationException($"{Prefix}ROLE must be all, ingest or query");
         if (x.RetentionDays is < 1 or > 3650) throw new InvalidOperationException($"{Prefix}RETENTION_DAYS must be between 1 and 3650");
         return x;

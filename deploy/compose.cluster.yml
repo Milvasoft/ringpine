@@ -1,0 +1,54 @@
+# Two shards with two replicas each, and three keepers:
+#   docker compose -f docker-compose.yml -f deploy/compose.cluster.yml up -d
+# On one machine this only shows how it works. For real use put every database on its own machine.
+x-database: &database
+  image: clickhouse/clickhouse-server:26.8
+  restart: unless-stopped
+  depends_on: [keeper-1, keeper-2, keeper-3]
+  ulimits: { nofile: { soft: 262144, hard: 262144 } }
+  healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"], interval: 5s, timeout: 3s, retries: 30 }
+x-environment: &environment
+  CLICKHOUSE_USER: logs
+  CLICKHOUSE_PASSWORD: ${DB_PASSWORD:-logs}
+  CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+x-keeper: &keeper
+  image: clickhouse/clickhouse-keeper:26.8
+  restart: unless-stopped
+services:
+  server:
+    depends_on:
+      database-1b: { condition: service_healthy }
+      database-2a: { condition: service_healthy }
+      database-2b: { condition: service_healthy }
+    environment:
+      # "," between replicas of the same data, ";" between shards
+      RINGPINE_CLICKHOUSE_URL: http://database:8123,http://database-1b:8123;http://database-2a:8123,http://database-2b:8123
+  database:
+    depends_on: [keeper-1, keeper-2, keeper-3]
+    environment: { DB_HOST: database }
+    volumes: [./deploy/cluster/clickhouse.xml:/etc/clickhouse-server/config.d/cluster.xml:ro]
+  database-1b:
+    <<: *database
+    environment: { <<: *environment, DB_HOST: database-1b }
+    volumes: [logs-1b:/var/lib/clickhouse, ./deploy/clickhouse.xml:/etc/clickhouse-server/config.d/logs.xml:ro, ./deploy/cluster/clickhouse.xml:/etc/clickhouse-server/config.d/cluster.xml:ro]
+  database-2a:
+    <<: *database
+    environment: { <<: *environment, DB_HOST: database-2a }
+    volumes: [logs-2a:/var/lib/clickhouse, ./deploy/clickhouse.xml:/etc/clickhouse-server/config.d/logs.xml:ro, ./deploy/cluster/clickhouse.xml:/etc/clickhouse-server/config.d/cluster.xml:ro]
+  database-2b:
+    <<: *database
+    environment: { <<: *environment, DB_HOST: database-2b }
+    volumes: [logs-2b:/var/lib/clickhouse, ./deploy/clickhouse.xml:/etc/clickhouse-server/config.d/logs.xml:ro, ./deploy/cluster/clickhouse.xml:/etc/clickhouse-server/config.d/cluster.xml:ro]
+  keeper-1:
+    <<: *keeper
+    environment: { KEEPER_ID: 1 }
+    volumes: [keeper-1:/var/lib/clickhouse-keeper, ./deploy/cluster/keeper.xml:/etc/clickhouse-keeper/keeper_config.xml:ro]
+  keeper-2:
+    <<: *keeper
+    environment: { KEEPER_ID: 2 }
+    volumes: [keeper-2:/var/lib/clickhouse-keeper, ./deploy/cluster/keeper.xml:/etc/clickhouse-keeper/keeper_config.xml:ro]
+  keeper-3:
+    <<: *keeper
+    environment: { KEEPER_ID: 3 }
+    volumes: [keeper-3:/var/lib/clickhouse-keeper, ./deploy/cluster/keeper.xml:/etc/clickhouse-keeper/keeper_config.xml:ro]
+volumes: { logs-1b: {}, logs-2a: {}, logs-2b: {}, keeper-1: {}, keeper-2: {}, keeper-3: {} }

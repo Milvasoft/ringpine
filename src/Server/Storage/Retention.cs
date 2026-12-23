@@ -110,7 +110,7 @@ public sealed class Janitor(ClickHouse ch, MetaStore meta, Bootstrap boot, Setti
             var n = (await _ch.Query($"SELECT count() AS n, countIf({old}) AS x FROM {_ch.Db}.logs WHERE toDate(ts) = toDate({{day:String}})", a, ct, seconds: 60))[0];
             if (LogQueries.Num(n, "x") == 0) continue;
             _log.LogInformation("Retention: removing {Rows} of {All} lines of {Day}", LogQueries.Str(n, "x"), LogQueries.Str(n, "n"), Day(day));
-            if (LogQueries.Str(n, "x") == LogQueries.Str(n, "n")) await _ch.Execute($"ALTER TABLE {_ch.Db}.logs DROP PARTITION '{Day(day)}'", ct);
+            if (LogQueries.Str(n, "x") == LogQueries.Str(n, "n")) await _ch.OnShards($"ALTER TABLE {_ch.Db}.logs DROP PARTITION '{Day(day)}'", ct);
             else await Mutate("logs", $"DELETE IN PARTITION '{Day(day)}' WHERE {old}", a, ct);
         }
     }
@@ -127,25 +127,37 @@ public sealed class Janitor(ClickHouse ch, MetaStore meta, Bootstrap boot, Setti
         {
             if (total <= r.MaxGb * (1L << 30)) return;
             _log.LogWarning("Size limit of {Max} GB is exceeded; {What} {Day}", r.MaxGb, cold ? "moving to cold storage:" : "dropping", Day(day.Key));
-            foreach (var p in day) { await _ch.Execute($"ALTER TABLE {_ch.Db}.{p.Table} {(cold ? "MOVE" : "DROP")} PARTITION '{Day(p.Day)}'{(cold ? " TO VOLUME 'cold'" : "")}", ct); total -= p.Bytes; }
+            foreach (var p in day)
+            {
+                // Taşıma her sunucunun kendi diskindedir, atma ise kopyalara kendiliğinden geçer
+                if (cold) await Move(p.Table, Day(p.Day), ct); else await _ch.OnShards($"ALTER TABLE {_ch.Db}.{p.Table} DROP PARTITION '{Day(p.Day)}'", ct);
+                total -= p.Bytes;
+            }
         }
     }
 
+    private async Task Move(string table, string day, CancellationToken ct)
+    {
+        foreach (var h in _ch.Hosts.Where(h => !_ch.Cluster || h.State > 0))
+            if (!_ch.Cluster || (await _ch.Read(h, "SELECT 1 AS x FROM system.parts WHERE active AND database = {db:String} AND table = {t:String} AND partition = {d:String} AND disk_name IN (SELECT name FROM system.disks WHERE lower(type) = 'local') LIMIT 1", new Dictionary<string, object> { ["db"] = _ch.Db, ["t"] = table, ["d"] = day }, 20, ct)).Count > 0)
+                await _ch.Run(h, $"ALTER TABLE {_ch.Db}.{table} MOVE PARTITION '{day}' TO VOLUME 'cold'", ct);
+    }
+
     private async Task<List<(DateTime Day, long Bytes)>> Partitions(string table, CancellationToken ct) =>
-        (await _ch.Query("SELECT partition AS d, sumIf(bytes_on_disk, disk_name IN (SELECT name FROM system.disks WHERE lower(type) = 'local')) AS b FROM system.parts WHERE active AND database = {db:String} AND table = {t:String} GROUP BY d ORDER BY d", new Dictionary<string, object> { ["db"] = _ch.Db, ["t"] = table }, ct))
-            .Select(x => (DateTime.Parse(LogQueries.Str(x, "d"), System.Globalization.CultureInfo.InvariantCulture), (long)LogQueries.Num(x, "b"))).ToList();
+        (await _ch.QueryShards("SELECT partition AS d, sumIf(bytes_on_disk, disk_name IN (SELECT name FROM system.disks WHERE lower(type) = 'local')) AS b FROM system.parts WHERE active AND database = {db:String} AND table = {t:String} GROUP BY d ORDER BY d", new Dictionary<string, object> { ["db"] = _ch.Db, ["t"] = table }, ct))
+            .Select(x => (DateTime.Parse(LogQueries.Str(x, "d"), System.Globalization.CultureInfo.InvariantCulture), (long)LogQueries.Num(x, "b"))).GroupBy(x => x.Item1).Select(g => (g.Key, g.Sum(x => x.Item2))).OrderBy(x => x.Key).ToList();
 
     private static string Day(DateTime d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
-    private async Task<bool> Busy(string table, CancellationToken ct) => (await _ch.Query("SELECT latest_fail_reason AS e FROM system.mutations WHERE database = {db:String} AND table = {t:String} AND NOT is_done AND NOT is_killed", new Dictionary<string, object> { ["db"] = _ch.Db, ["t"] = table }, ct)).Count > 0;
+    private async Task<bool> Busy(string table, CancellationToken ct) => (await _ch.QueryShards("SELECT latest_fail_reason AS e FROM system.mutations WHERE database = {db:String} AND table = {t:String} AND NOT is_done AND NOT is_killed", new Dictionary<string, object> { ["db"] = _ch.Db, ["t"] = table }, ct)).Count > 0;
 
     /// <summary>Tablodan satır siler ve bitmesini bekler.</summary>
     private async Task Mutate(string table, string command, Dictionary<string, object> args, CancellationToken ct)
     {
-        await _ch.Execute($"ALTER TABLE {_ch.Db}.{table} {command}", ct, "&mutations_sync=0&allow_nondeterministic_mutations=1", args);
+        await _ch.OnShards($"ALTER TABLE {_ch.Db}.{table} {command}", ct, "&mutations_sync=0&allow_nondeterministic_mutations=1", args);
         while (await Busy(table, ct))
         {
-            var why = (await _ch.Query("SELECT latest_fail_reason AS e FROM system.mutations WHERE database = {db:String} AND table = {t:String} AND NOT is_done AND latest_fail_reason != '' LIMIT 1", new Dictionary<string, object> { ["db"] = _ch.Db, ["t"] = table }, ct)).FirstOrDefault();
+            var why = (await _ch.QueryShards("SELECT latest_fail_reason AS e FROM system.mutations WHERE database = {db:String} AND table = {t:String} AND NOT is_done AND latest_fail_reason != '' LIMIT 1", new Dictionary<string, object> { ["db"] = _ch.Db, ["t"] = table }, ct)).FirstOrDefault();
             if (why.ValueKind == JsonValueKind.Object) _log.LogWarning("Deleting from {Table} is being retried by the database: {Error}", table, LogQueries.Str(why, "e").Split('\n')[0]);
             await _meta.Lease("janitor", TimeSpan.FromMinutes(5), ct);
             await Task.Delay(500, ct);
@@ -190,7 +202,7 @@ public sealed class Janitor(ClickHouse ch, MetaStore meta, Bootstrap boot, Setti
         const string Minutes = "minute >= toStartOfMinute({m0:DateTime64(9, 'UTC')}) AND minute <= {m1:DateTime64(9, 'UTC')}";
         var touched = $"SELECT {Keys} FROM {_ch.Db}.logs WHERE {m}";
         await Mutate("pattern_minutes", $"DELETE WHERE {Minutes} AND ({Keys}) IN ({touched})", a, ct);
-        await _ch.Execute($"INSERT INTO {_ch.Db}.pattern_minutes ({Keys}, minute, level, version, count) SELECT {Keys}, toStartOfMinute(ts) AS minute, level, version, count() FROM {_ch.Db}.logs WHERE ts >= toStartOfMinute({{m0:DateTime64(9, 'UTC')}}) AND ts < toStartOfMinute({{m1:DateTime64(9, 'UTC')}}) + INTERVAL 1 MINUTE AND ({Keys}) IN ({touched}) AND NOT ({m}) GROUP BY {Keys}, minute, level, version", ct, "", a);
+        await _ch.OnShards($"INSERT INTO {_ch.Db}.pattern_minutes ({Keys}, minute, level, version, count) SELECT {Keys}, toStartOfMinute(ts) AS minute, level, version, count() FROM {_ch.Db}.logs WHERE ts >= toStartOfMinute({{m0:DateTime64(9, 'UTC')}}) AND ts < toStartOfMinute({{m1:DateTime64(9, 'UTC')}}) + INTERVAL 1 MINUTE AND ({Keys}) IN ({touched}) AND NOT ({m}) GROUP BY {Keys}, minute, level, version", ct, "", a);
         await Mutate("patterns", $"DELETE WHERE ({Keys}) IN ({touched}) AND ({Keys}) NOT IN (SELECT {Keys} FROM {_ch.Db}.logs WHERE NOT ({m}))", a, ct);
         foreach (var t in new[] { "versions", "durations" })
             await Mutate(t, $"DELETE WHERE (project, env, service) IN (SELECT project, env, service FROM {_ch.Db}.logs WHERE {m}) AND (project, env, service) NOT IN (SELECT project, env, service FROM {_ch.Db}.logs WHERE NOT ({m}))", a, ct);
@@ -213,8 +225,13 @@ public static class RetentionEndpoints
             var r = m.Retention;
             var a = new Dictionary<string, object> { ["db"] = ch.Db };
             // Gün başına ortalama boyut, süre seçerken "bu kadar yer ister" diyebilmek içindir
-            var use = (await ch.Query("SELECT table, sum(bytes_on_disk) AS bytes, sum(rows) AS n, min(partition) AS oldest, uniqExactIf(partition, partition < toString(today())) AS days, sumIf(bytes_on_disk, partition < toString(today())) AS past FROM system.parts WHERE active AND database = {db:String} AND table IN ('logs', 'metrics', 'spans') GROUP BY table", a, ct))
-                .Select(x => new { table = LogQueries.Str(x, "table"), bytes = LogQueries.Num(x, "bytes"), rows = LogQueries.Num(x, "n"), oldest = LogQueries.Str(x, "oldest"), perDay = LogQueries.Num(x, "days") > 0 ? LogQueries.Num(x, "past") / LogQueries.Num(x, "days") : LogQueries.Num(x, "bytes") });
+            var use = (await ch.QueryShards("SELECT table, partition AS day, sum(bytes_on_disk) AS bytes, sum(rows) AS n, partition < toString(today()) AS past FROM system.parts WHERE active AND database = {db:String} AND table IN ('logs', 'metrics', 'spans') GROUP BY table, day", a, ct))
+                .GroupBy(x => LogQueries.Str(x, "table")).Select(g =>
+                {
+                    var past = g.Where(x => LogQueries.Num(x, "past") > 0).ToList();
+                    var days = past.Select(x => LogQueries.Str(x, "day")).Distinct().Count();
+                    return new { table = g.Key, bytes = g.Sum(x => LogQueries.Num(x, "bytes")), rows = g.Sum(x => LogQueries.Num(x, "n")), oldest = g.Min(x => LogQueries.Str(x, "day")), perDay = days > 0 ? past.Sum(x => LogQueries.Num(x, "bytes")) / days : g.Sum(x => LogQueries.Num(x, "bytes")) };
+                });
             return Results.Json(new { r.Days, r.MetricDays, r.TraceDays, r.MaxGb, r.DiskPercent, r.ColdDays, rules = r.Rules.Select(x => new { project = x.Project is null ? null : Project.Shown(x.Project), x.Service, x.Env, x.Levels, x.Days }), fromSettings = m.RetentionSaved, use, disks = await Disks(ch, ct), cold = await Schema.HasCold(ch, ct) });
         }).Need(Perm.Settings);
         app.MapPut("/api/settings/retention", async (HttpContext c, MetaStore m, Activity log, PolicyRequest r, CancellationToken ct) =>
@@ -255,5 +272,9 @@ public static class RetentionEndpoints
 
     private static async Task<long> Count(ClickHouse ch, Purge p, CancellationToken ct) { var a = new Dictionary<string, object>(); var m = Janitor.Match(p, a); return (long)LogQueries.Num((await ch.Query($"SELECT count() AS n FROM {ch.Db}.logs WHERE {m}", a, ct, seconds: 60))[0], "n"); }
 
-    public static Task<List<JsonElement>> Disks(ClickHouse ch, CancellationToken ct) => ch.Query("SELECT name, lower(type) AS type, free_space AS free, total_space AS total FROM system.disks WHERE lower(type) = 'local' ORDER BY name", null, ct);
+    public sealed record Disk(string Name, string Host, double Free, double Total);
+    /// <summary>Veritabanı sunucularının yerel diskleri. Kümede sunucu adı da gelir.</summary>
+    public static async Task<List<Disk>> Disks(ClickHouse ch, CancellationToken ct) =>
+        [.. (await Task.WhenAll(ch.Hosts.Where(h => !ch.Cluster || h.State > 0).Select(async h => (await ch.Read(h, "SELECT name, free_space AS free, total_space AS total FROM system.disks WHERE lower(type) = 'local' ORDER BY name", null, 20, ct))
+            .Select(d => new Disk(LogQueries.Str(d, "name"), ch.Cluster ? h.Name : "", LogQueries.Num(d, "free"), LogQueries.Num(d, "total")))))).SelectMany(d => d)];
 }

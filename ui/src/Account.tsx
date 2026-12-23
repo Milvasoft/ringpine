@@ -27,6 +27,7 @@ function describe(n: Notice): { title: string; text: string; code: string; to: s
     case 'database': return { title: t(over ? 'n.dbUp' : 'n.dbDown'), text: host, code: over ? '' : d.detail, to: '/system' }
     case 'queue': return { title: t(over ? 'n.queueOk' : 'n.queue'), text: host, code: over ? '' : d.detail, to: '/system' }
     case 'disk': return { title: over ? t('n.diskOk') : tf('n.disk', { p: d.detail }), text: host, code: '', to: '/settings/retention' }
+    case 'replica': return { title: t(over ? 'n.replicaOk' : 'n.replica'), text: over ? '' : d.detail, code: '', to: '/system' }
     case 'backup': return { title: t('n.backup'), text: host, code: d.detail, to: '/settings/backups' }
     case 'quota': return { title: tf('n.quota', { key: d.detail }), text: tf(d.query === 'day' ? 'n.quotaDay' : 'n.quotaMinute', { x: num(d.threshold) }), code: '', to: '/connect?tab=keys' }
     case 'rejected': return { title: t('n.rejected'), text: host, code: d.detail, to: '/system' }
@@ -34,7 +35,7 @@ function describe(n: Notice): { title: string; text: string; code: string; to: s
   }
 }
 export function NoticeLine({ n, fresh = false, onGo }: { n: Notice; fresh?: boolean; onGo?: () => void }) {
-  const x = describe(n), tone = n.status === 'resolved' ? '' : /above|below|assigned/.test(n.data.kind) || ['channel', 'disk', 'quota'].includes(n.data.problem) ? 'warn' : 'error'
+  const x = describe(n), tone = n.status === 'resolved' ? '' : /above|below|assigned/.test(n.data.kind) || ['channel', 'disk', 'quota', 'replica'].includes(n.data.problem) ? 'warn' : 'error'
   return (
     <Link to={x.to} className={'notice' + (fresh ? ' fresh' : '')} onClick={onGo}>
       <i className={'dot ' + tone} aria-hidden="true" />

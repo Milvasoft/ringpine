@@ -27,13 +27,15 @@ public sealed class Shipper(DiskQueue queue, SpanQueue spans, ClickHouse ch, Set
 
     private async Task Ship(DiskQueue queue, string table, string columns, DiskQueue.Segment seg, CancellationToken stop)
     {
+        // Parti hep aynı parçaya yeniden gider, çünkü tekrarı ancak orası tanır; yalnızca hiç gitmediği kesinse parça değişir
+        var key = queue.NodeId + seg.Name;
+        var (shard, maybe) = (_ch.Pick(key), false);
         for (var attempt = 0; ; attempt++)
         {
             while (_boot.Paused) await Task.Delay(500, stop);
             try
             {
-                using var content = new SegmentContent(seg.Path);
-                await _ch.Insert(table, columns, content, queue.NodeId + ":" + seg.Name, stop);
+                await _ch.Insert(table, columns, () => new SegmentContent(seg.Path), queue.NodeId + ":" + seg.Name, shard, stop);
                 queue.Complete(seg);
                 if (queue == _queue) Interlocked.Add(ref _stats.Shipped, seg.Rows);
                 _stats.LastShipped = DateTime.UtcNow;
@@ -49,6 +51,8 @@ public sealed class Shipper(DiskQueue queue, SpanQueue spans, ClickHouse ch, Set
             }
             catch (Exception e) when (e is HttpRequestException or ClickHouseException or IOException or TaskCanceledException && !stop.IsCancellationRequested)
             {
+                maybe |= !ClickHouse.NeverSent(e);
+                if (!maybe) shard = _ch.Pick(key);
                 Interlocked.Increment(ref _stats.ShipErrors);
                 _stats.LastShipError = e.Message;
                 if (attempt % 10 == 0) _log.LogWarning("Database write failed, will retry: {Error}", e.Message.Split('\n')[0]);
@@ -87,6 +91,8 @@ public sealed class Bootstrap(ClickHouse ch, MetaStore meta, Settings settings, 
             try
             {
                 if (!_ready.Task.IsCompleted) { await Schema.Apply(_ch, _s, stop); _log.LogInformation("Database schema is ready"); }
+                // Boş diskle geri gelen bir kopyanın tabloları yeniden kurulur, verisini diğer kopyadan alır
+                if (await _ch.Watch(stop)) await Schema.Apply(_ch, _s, stop);
                 await _meta.Refresh(stop);
                 DatabaseUp = true;
                 _ready.TrySetResult();

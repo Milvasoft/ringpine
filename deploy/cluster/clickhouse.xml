@@ -1,0 +1,27 @@
+<clickhouse>
+  <!-- The same file on every database server. -->
+  <zookeeper>
+    <node><host>keeper-1</host><port>9181</port></node>
+    <node><host>keeper-2</host><port>9181</port></node>
+    <node><host>keeper-3</host><port>9181</port></node>
+  </zookeeper>
+  <!-- The name other replicas reach this server by. -->
+  <interserver_http_host from_env="DB_HOST"/>
+  <interserver_http_credentials><user>replica</user><password from_env="CLICKHOUSE_PASSWORD"/></interserver_http_credentials>
+  <!-- Only needed with more than one shard. The order must be the same as in RINGPINE_CLICKHOUSE_URL. -->
+  <remote_servers>
+    <ringpine>
+      <secret from_env="CLICKHOUSE_PASSWORD"/>
+      <shard>
+        <internal_replication>true</internal_replication>
+        <replica><host>database</host><port>9000</port></replica>
+        <replica><host>database-1b</host><port>9000</port></replica>
+      </shard>
+      <shard>
+        <internal_replication>true</internal_replication>
+        <replica><host>database-2a</host><port>9000</port></replica>
+        <replica><host>database-2b</host><port>9000</port></replica>
+      </shard>
+    </ringpine>
+  </remote_servers>
+</clickhouse>

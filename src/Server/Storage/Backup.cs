@@ -10,8 +10,9 @@ using LogServer.Query;
 namespace LogServer.Storage;
 
 /// <summary>Yedeğin içindeki kısa bilgi dosyası. En son yazılır; bu dosyası olmayan yedek yarım kalmıştır.</summary>
+/// <param name="Shards">Kümeden alındıysa parça sayısı: her parça kendi klasöründedir (s1, s2, …). Tek sunucuda 0.</param>
 /// <param name="Base">Artımlı yedekte dayandığı yedek; tam yedekte boş.</param>
-public sealed record BackupInfo(string Name, string Base, DateTime Created, double Bytes, double Seconds, string Version, string By, string Db);
+public sealed record BackupInfo(string Name, string Base, DateTime Created, double Bytes, double Seconds, string Version, string By, string Db, int Shards = 0);
 
 /// <param name="Hour">Her gün bu saatte (UTC).</param>
 /// <param name="Keep">En son kaç yedek kalsın; artımlı yedeğin dayandıkları ayrıca kalır.</param>
@@ -190,9 +191,16 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
             // Zincir bir sonraki tam yedeğe kadar uzar; zincirdeki tek bozuk dosya sonrakileri de bozacağı için sınırlıdır
             var chain = 0;
             for (var b = all.FirstOrDefault(); b is not null && b.Base.Length > 0; b = all.FirstOrDefault(x => x.Name == b.Base)) chain++;
-            var from = all.Count > 0 && chain + 1 < p.FullEvery ? all[0].Name : "";
-            var bytes = await Run($"BACKUP DATABASE {_ch.Db} TO {Store.Sql(name)}", from.Length > 0 ? $"base_backup = {Store.Sql(from)}" : "", ct);
-            var info = new BackupInfo(name, from, DateTime.UtcNow, bytes, (DateTime.UtcNow - job.Started).TotalSeconds, typeof(Settings).Assembly.GetName().Version!.ToString(3), by, _ch.Db);
+            var shards = _ch.Cluster ? _ch.Shards : 0;
+            var from = all.Count > 0 && chain + 1 < p.FullEvery && all[0].Shards == shards ? all[0].Name : "";
+            var bytes = 0.0;
+            foreach (var i in Enumerable.Range(0, _ch.Shards))
+            {
+                var part = shards == 0 ? "" : "/s" + (i + 1);
+                bytes += await Run(_ch.Active(i), $"BACKUP DATABASE {_ch.Db} TO {Store.Sql(name + part)}", from.Length > 0 ? $"base_backup = {Store.Sql(from + part)}" : "", ct);
+            }
+
+            var info = new BackupInfo(name, from, DateTime.UtcNow, bytes, (DateTime.UtcNow - job.Started).TotalSeconds, typeof(Settings).Assembly.GetName().Version!.ToString(3), by, _ch.Db, shards);
             await Store.Put(info, ct);
             await Prune(p.Keep, ct);
             _log.LogInformation("Backup {Name} is ready ({Mb} MB)", name, (long)(bytes / 1048576));
@@ -237,14 +245,14 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
     }
 
     /// <summary>Komutu arka planda başlatır ve bitene kadar izler. Kopyalanan bayt sayısını döndürür.</summary>
-    private async Task<double> Run(string sql, string settings, CancellationToken ct)
+    private async Task<double> Run(DbHost h, string sql, string settings, CancellationToken ct)
     {
         var id = Guid.NewGuid().ToString("N");
-        await _ch.Execute($"{sql} SETTINGS id = '{id}'{(settings.Length > 0 ? ", " + settings : "")} ASYNC", ct);
+        await _ch.Run(h, $"{sql} SETTINGS id = '{id}'{(settings.Length > 0 ? ", " + settings : "")} ASYNC", ct);
         while (true)
         {
             await Task.Delay(500, ct);
-            var r = (await _ch.Query("SELECT toString(status) AS s, error AS e, compressed_size AS b FROM system.backups WHERE id = {id:String}", new Dictionary<string, object> { ["id"] = id }, ct)).FirstOrDefault();
+            var r = (await _ch.Read(h, "SELECT toString(status) AS s, error AS e, compressed_size AS b FROM system.backups WHERE id = {id:String}", new Dictionary<string, object> { ["id"] = id }, 20, ct)).FirstOrDefault();
             if (r.ValueKind != JsonValueKind.Object) throw new ClickHouseException(0, "the database lost track of the job (was it restarted?)");
             var status = LogQueries.Str(r, "s");
             if (status is "BACKUP_CREATED" or "RESTORED") return LogQueries.Num(r, "b");
@@ -267,16 +275,35 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
             var info = (await Store.List(ct)).FirstOrDefault(b => b.Name == name) ?? throw new KeyNotFoundException();
             Last = job;
             _log.LogWarning("Restoring {Name}; the current data will be kept in {Db}", name, old);
-            await _ch.Execute($"DROP DATABASE IF EXISTS {side} SYNC", ct);
-            await _ch.Execute($"CREATE DATABASE {side}", ct);
-            await Run($"RESTORE DATABASE {info.Db} AS {side} FROM {Store.Sql(name)}", "create_database = 'if-not-exists'", ct);
-            // Görünümler yeniden kurulur; yedektekiler eski ada bakıyor olabilir
-            var next = await Tables(side, ct);
-            if (next.All(t => t.Name != "meta")) throw new ClickHouseException(0, "the backup has no settings table; it is not a backup of this product");
-            foreach (var v in next.Where(t => t.View)) await _ch.Execute($"DROP TABLE {side}.{v.Name} SYNC", ct);
+            if (_ch.Cluster && _ch.Hosts.Any(h => h.State == 0)) throw new ClickHouseException(0, "every database server must be running to restore; not reachable: " + string.Join(", ", _ch.Hosts.Where(h => h.State == 0).Select(h => h.Name)));
+            var next = side;
+            if (!_ch.Cluster && info.Shards == 0) await Open(_ch.Hosts[0], info, "", side, ct);
+            else
+            {
+                // Küme varsa ya da yedek kümeden geldiyse tablolar birebir uymaz: satırlar yeni tablolara kopyalanır
+                next = db + "_next";
+                await _ch.OnHosts($"DROP DATABASE IF EXISTS {next}_all SYNC", ct);
+                await _ch.OnHosts($"DROP DATABASE IF EXISTS {next} SYNC", ct);
+                await Schema.Create(_ch, _s, next, Guid.NewGuid().ToString("N"), ct);
+                await Schema.Shared(_ch, _s, next, ct);
+                var host = _ch.Hosts[0];
+                foreach (var part in info.Shards == 0 ? [""] : Enumerable.Range(1, info.Shards).Select(i => "/s" + i))
+                {
+                    await Open(host, info, part, side, ct);
+                    foreach (var table in (await Tables(host, side, ct)).Select(x => x.Name).ToList())
+                    {
+                        var to = (await Columns(host, next, table, ct)).ToHashSet();
+                        if (to.Count == 0) continue;
+                        var columns = string.Join(", ", (await Columns(host, side, table, ct)).Where(to.Contains));
+                        await _ch.Run(host, $"INSERT INTO {next}{(_ch.Shards > 1 && ClickHouse.Spread.Contains(table) ? "_all" : "")}.{table} ({columns}) SELECT {columns} FROM {side}.{table}", ct, "&insert_deduplicate=0&max_partitions_per_insert_block=0&distributed_foreground_insert=1", slow: true);
+                    }
+                }
 
-            await _ch.Execute($"CREATE DATABASE IF NOT EXISTS {db}", ct);
-            var now = await Tables(db, ct);
+                await _ch.OnHosts($"DROP DATABASE IF EXISTS {next}_all SYNC", ct);
+            }
+
+            await _ch.OnHosts($"CREATE DATABASE IF NOT EXISTS {db}", ct);
+            var fresh = (await Tables(_ch.Hosts[0], db, ct)).Count == 0;
             if (live)
             {
                 // Bütün sunucular yazmayı bıraksın; işareti en geç beş saniyede bir okurlar
@@ -285,13 +312,18 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
                 await Task.Delay(8000, ct);
             }
 
-            await _ch.Execute($"DROP DATABASE IF EXISTS {old} SYNC", ct);
-            await _ch.Execute($"CREATE DATABASE {old}", ct);
-            foreach (var v in now.Where(t => t.View)) await _ch.Execute($"DROP TABLE {db}.{v.Name} SYNC", ct);
-            await _ch.Execute("RENAME TABLE " + string.Join(", ", now.Where(t => !t.View).Select(t => $"{db}.{t.Name} TO {old}.{t.Name}").Concat(next.Where(t => !t.View).Select(t => $"{side}.{t.Name} TO {db}.{t.Name}"))), ct);
+            await _ch.OnHosts($"DROP DATABASE IF EXISTS {old} SYNC", ct);
+            await _ch.OnHosts($"CREATE DATABASE {old}", ct);
+            foreach (var h in _ch.Hosts)
+            {
+                var now = await Tables(h, db, ct);
+                foreach (var v in now.Where(x => x.View)) await _ch.Run(h, $"DROP TABLE {db}.{v.Name} SYNC", ct);
+                await _ch.Run(h, "RENAME TABLE " + string.Join(", ", now.Where(x => !x.View).Select(x => $"{db}.{x.Name} TO {old}.{x.Name}").Concat((await Tables(h, next, ct)).Select(x => $"{next}.{x.Name} TO {db}.{x.Name}"))), ct);
+            }
+
             await Schema.Apply(_ch, _s, ct); // eski sürümün yedeği de güncel tablolara gelir
             await _meta.Refresh(ct);
-            if (now.Count == 0) await _ch.Execute($"DROP DATABASE IF EXISTS {old} SYNC", ct);
+            if (fresh) await _ch.OnHosts($"DROP DATABASE IF EXISTS {old} SYNC", ct);
             _log.LogInformation("Restored {Name}", name);
             await Note(job with { Status = "done", Finished = DateTime.UtcNow });
         }
@@ -303,13 +335,29 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
         }
         finally
         {
-            try { await _ch.Execute($"DROP DATABASE IF EXISTS {side} SYNC", CancellationToken.None); } catch (Exception e) when (e is ClickHouseException or HttpRequestException or TaskCanceledException) { _log.LogWarning("Could not remove {Db}: {Error}", side, e.Message.Split('\n')[0]); }
+            try { await _ch.Run(_ch.Hosts[0], $"DROP DATABASE IF EXISTS {side} SYNC"); foreach (var x in new[] { "_next_all", "_next" }) await _ch.OnHosts($"DROP DATABASE IF EXISTS {db}{x} SYNC"); } catch (Exception e) when (e is ClickHouseException or HttpRequestException or TaskCanceledException) { _log.LogWarning("Could not remove {Db}: {Error}", side, e.Message.Split('\n')[0]); }
             _one.Release();
         }
     }
 
-    private async Task<List<(string Name, bool View)>> Tables(string db, CancellationToken ct) =>
-        (await _ch.Query("SELECT name AS t, engine AS e FROM system.tables WHERE database = {db:String}", new Dictionary<string, object> { ["db"] = db }, ct)).Select(r => (LogQueries.Str(r, "t"), LogQueries.Str(r, "e") == "MaterializedView")).ToList();
+    /// <summary>Yedeği (kümede bir parçasını) tek sunucuda yan veritabanına açar. Görünümler atılır; eski ada bakıyor olabilirler ve sonra yeniden kurulurlar.</summary>
+    private async Task Open(DbHost h, BackupInfo info, string part, string side, CancellationToken ct)
+    {
+        await _ch.Run(h, $"DROP DATABASE IF EXISTS {side} SYNC", ct);
+        await _ch.Run(h, $"CREATE DATABASE {side}", ct);
+        // Kümeden gelen tablolar Keeper ister; burada kopyasız olarak önceden kurulur
+        if (part.Length > 0) foreach (var sql in Schema.Statements(_s, side)) await _ch.Run(h, sql, ct);
+        await Run(h, $"RESTORE DATABASE {info.Db} AS {side} FROM {Store!.Sql(info.Name + part)}", "create_database = 'if-not-exists'" + (part.Length > 0 ? ", create_table = 'if-not-exists', allow_different_table_def = 1, allow_different_database_def = 1" : ""), ct);
+        var tables = await Tables(h, side, ct);
+        if (tables.All(t => t.Name != "meta")) throw new ClickHouseException(0, "the backup has no settings table; it is not a backup of this product");
+        foreach (var v in tables.Where(t => t.View)) await _ch.Run(h, $"DROP TABLE {side}.{v.Name} SYNC", ct);
+    }
+
+    private async Task<List<string>> Columns(DbHost h, string db, string table, CancellationToken ct) =>
+        [.. (await _ch.Read(h, "SELECT name FROM system.columns WHERE database = {db:String} AND table = {t:String} ORDER BY position", new Dictionary<string, object> { ["db"] = db, ["t"] = table }, 20, ct)).Select(r => LogQueries.Str(r, "name"))];
+
+    private async Task<List<(string Name, bool View)>> Tables(DbHost h, string db, CancellationToken ct) =>
+        (await _ch.Read(h, "SELECT name AS t, engine AS e FROM system.tables WHERE database = {db:String}", new Dictionary<string, object> { ["db"] = db }, 20, ct)).Select(r => (LogQueries.Str(r, "t"), LogQueries.Str(r, "e") == "MaterializedView")).ToList();
 
     /// <summary>Komut satırından: --backups, --backup, --restore ad|latest. Sunucu çalışmıyorken de kullanılır.</summary>
     public async Task<int> Cli(string[] args)
@@ -317,6 +365,7 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
         if (Store is null) { Console.Error.WriteLine($"No backup place is set. Use {Settings.Prefix}BACKUP_S3_URL or {Settings.Prefix}BACKUP_DIR."); return 2; }
         try
         {
+            if (args is not ["--backups"]) await _ch.Watch(default);
             if (args is ["--backup"]) { await Schema.Apply(_ch, _s, default); await _meta.Refresh(default); var b = await Create(await Plan(default), "command line", default); Console.WriteLine(b.Name); return 0; }
             var all = await Store.List(default);
             if (args is ["--backups"]) { foreach (var b in all) Console.WriteLine($"{b.Name}  {b.Created:yyyy-MM-dd HH:mm} UTC  {b.Bytes / 1048576:0.0} MB  {(b.Base.Length > 0 ? "changes since " + b.Base : "full")}"); return 0; }
@@ -337,8 +386,8 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
             List<BackupInfo> all = [];
             var error = "";
             try { all = await b.Store.List(ct); } catch (Exception e) when (e is AmazonServiceException or AmazonClientException or IOException or UnauthorizedAccessException or HttpRequestException) { error = b.Clean(e.Message); }
-            var kept = (await ch.Query("SELECT sum(bytes_on_disk) AS b FROM system.parts WHERE database = {d:String}", new Dictionary<string, object> { ["d"] = ch.Db + "_before_restore" }, ct))[0];
-            return Results.Json(new { configured = true, where = b.Store.Where, plan = await b.Plan(ct), job = await b.Current(ct), error, items = all, previousBytes = LogQueries.Num(kept, "b") });
+            var kept = (await ch.QueryShards("SELECT sum(bytes_on_disk) AS b FROM system.parts WHERE database = {d:String}", new Dictionary<string, object> { ["d"] = ch.Db + "_before_restore" }, ct)).Sum(r => LogQueries.Num(r, "b"));
+            return Results.Json(new { configured = true, where = b.Store.Where, plan = await b.Plan(ct), job = await b.Current(ct), error, items = all, previousBytes = kept });
         });
         api.MapPut("/plan", async (HttpContext c, MetaStore m, Activity log, BackupPlan p, CancellationToken ct) =>
         {
@@ -369,6 +418,6 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
             _ = Task.Run(async () => { try { await b.Restore(name, live: true, CancellationToken.None); await log.Add(id, who, ip, "backup.restore", name, "", true); } catch (Exception) { /* sonucu iş kaydında */ } }, CancellationToken.None);
             return Results.StatusCode(202);
         }).Need(Perm.Users);
-        app.MapDelete("/api/backups/previous", async (HttpContext c, ClickHouse ch, Activity log, CancellationToken ct) => { await ch.Execute($"DROP DATABASE IF EXISTS {ch.Db}_before_restore SYNC", ct); await log.Add(c, "backup.delete", "before restore"); return Results.NoContent(); }).Need(Perm.Users);
+        app.MapDelete("/api/backups/previous", async (HttpContext c, ClickHouse ch, Activity log, CancellationToken ct) => { await ch.OnHosts($"DROP DATABASE IF EXISTS {ch.Db}_before_restore SYNC", ct); await log.Add(c, "backup.delete", "before restore"); return Results.NoContent(); }).Need(Perm.Users);
     }
 }

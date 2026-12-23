@@ -1,0 +1,122 @@
+// Veritabanı kümesi: iki parça, her birinde iki kopya, üç Keeper. deploy/compose.cluster.yml dosyasını olduğu gibi kullanır.
+//   dotnet build src/Server && node tests/cluster/run.mjs        Docker ister. Kendi açtığı her şeyi sonunda kaldırır.
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { N, bucket, cleanup, dbPassword, report, root, s3Key, s3Secret, server, sleep, sql, until } from '../features/lib.mjs'
+
+const env = { ...process.env, DB_PASSWORD: dbPassword, TEST_S3_SECRET: s3Secret, COMPOSE_PROJECT_NAME: N.replace('features', 'cluster') }
+const compose = (...a) => execFileSync('docker', ['compose', '-f', join(root, 'docker-compose.yml'), '-f', join(root, 'deploy/compose.cluster.yml'), '-f', join(root, 'tests/cluster/ports.yml'), ...a], { encoding: 'utf8', env, cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+const DB = { a: 18161, a2: 18162, b: 18163, b2: 18164 }, name = { a: 'database', a2: 'database-1b', b: 'database-2a', b2: 'database-2b' }, S3 = 18165
+const url = (k) => `http://localhost:${DB[k]}`, CLUSTER = `${url('a')},${url('a2')};${url('b')},${url('b2')}`
+const store = { BACKUP_S3_URL: `http://host.docker.internal:${S3}/backups/x`, BACKUP_S3_KEY: s3Key, BACKUP_S3_SECRET: s3Secret }
+const r = report('cluster'), { ok } = r, opened = []
+const each = (q) => Promise.all(Object.values(DB).map((p) => sql(q, p).then(Number, () => -1)))
+const down = () => { try { compose('down', '-v', '--timeout', '1') } catch (e) { console.log(String(e.stderr)) } }
+
+down()
+try {
+  compose('up', '-d', 'database', 'database-1b', 'database-2a', 'database-2b', 'keeper-1', 'keeper-2', 'keeper-3', 's3')
+  await bucket('backups', S3)
+  for (const p of Object.values(DB)) if (!(await until(async () => (await sql("SELECT count() FROM system.zookeeper WHERE path = '/'", p)) !== '', 90e3))) throw new Error('database did not start')
+  const s = await server('logs', 18166, { CLICKHOUSE_URL: CLUSTER, JANITOR_SECONDS: 1, SHIPPERS: 4, FLUSH_MS: 500, ...store }); opened.push(s)
+  const c = s.client(); await c.login()
+  const hosts = async () => (await c.get('/system')).d.hosts, states = async () => (await hosts()).map((h) => h.state).join('')
+
+  // ---- giriş ve sorgu
+  let sent = 0, stop = false, lost = 0
+  const batch = async (n, extra = {}) => { const x = await s.send(Array.from({ length: n }, (_, i) => ({ '@l': i % 10 ? 'Information' : 'Error', '@mt': 'order {n} {what}', n: sent + i, what: i % 2 ? 'paid' : 'packed', service: i % 3 ? 'web' : 'api', duration_ms: i, ...extra }))); if (x.ok) sent += n; else lost++ }
+  for (let i = 0; i < 30; i++) { await batch(100); await sleep(60) }
+  const total = async (who = c) => Number((await who.post('/dashboards/data', { from: '6h', kind: 'number', measure: { source: 'logs' } })).d.value)
+  ok('every line is counted once', await until(async () => (await total()) === sent), [await total(), sent])
+  const n = await each('SELECT count() FROM logs.logs')
+  ok('both shards have lines, replicas are equal', await until(async () => { const [a, a2, b, b2] = await each('SELECT count() FROM logs.logs'); return a > 0 && b > 0 && a === a2 && b === b2 && a + b === sent }), n)
+  const all = await c.get('/search?from=1h&limit=200&query=' + encodeURIComponent('level = error and what = packed'))
+  ok('search over both shards', all.d.rows?.length === 200 && all.d.rows.every((x, i, l) => !i || x.ts <= l[i - 1].ts), all.d.error)
+  const pat = (await c.get('/patterns?from=1h')).d
+  ok('patterns are merged', pat.length === 4 && pat.reduce((a, p) => a + Number(p.after ?? p.count ?? p.n), 0) === sent, pat.slice?.(0, 4))
+  const svc = (await c.get('/services?from=1h')).d
+  ok('services', svc.length === 2 && svc.reduce((a, x) => a + Number(x.total), 0) === sent && svc.every((x) => Number(x.p95) > 0), svc)
+  const top = (await c.post('/dashboards/data', { from: '1h', kind: 'top', measure: { source: 'logs', group: 'what' } })).d
+  ok('group by attribute', top.rows?.reduce((a, x) => a + x.value, 0) === sent, top)
+  // İzin adımları ayrı partilerde gider, böylece iki parçaya dağılır
+  const T = '0af7651916cd43dd8448eb211c80319c', at = (ms) => String(BigInt(Date.now() - 5000 + ms) * 1000000n)
+  for (let i = 0; i < 8; i++) {
+    await fetch(s.base + '/v1/traces', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'test-ingest' }, body: JSON.stringify({ resourceSpans: [{ resource: { attributes: [{ key: 'service.name', value: { stringValue: 'svc' + i } }] }, scopeSpans: [{ spans: [{ traceId: T, spanId: String(i + 1).repeat(16), ...(i && { parentSpanId: '1'.repeat(16) }), name: 'step ' + i, kind: i ? 1 : 2, startTimeUnixNano: at(i), endTimeUnixNano: at(100 + i), ...(i === 5 && { status: { code: 2 } }) }] }] }] }) })
+    await sleep(150)
+  }
+  const tr = await until(async () => { const d = (await c.get('/traces?from=1h&errors=true')).d; return d.length === 1 && Number(d[0].spans) === 8 && d })
+  ok('trace with steps on both shards', tr && tr[0].name === 'step 0' && Number(tr[0].errors) === 1 && (await c.get(`/traces/${T}/spans`)).d.length === 8, tr)
+  const packet = (await c.get('/incident?from=1h')).d
+  ok('incident packet', packet.text?.includes('order') && !packet.error, packet)
+  const key = (await c.post('/keys', { name: 'agent', scope: 'read' })).d.secret, mcp = s.client(key)
+  ok('agent tools', JSON.stringify(await mcp.mcp('search_logs', { query: 'what = paid', from: '1h' })).includes('paid'))
+  ok('system page', (await c.get('/system')).d.storage.find((x) => x.table === 'logs').rows === sent && (await states()) === '2222', await hosts())
+
+  // ---- bir kopya kapanır; yazmaya ve okumaya ara verilmez
+  const flow = (async () => { while (!stop) { await batch(20); await sleep(100) } })()
+  compose('stop', '-t', '2', name.a)
+  const t0 = Date.now()
+  ok('reads go on when a replica stops', await until(async () => (await total()) > 0, 20e3, 100)); console.log(`     answered again after ${Date.now() - t0} ms`)
+  ok('settings can be written without the first replica', (await c.post('/users', { userName: 'ann', name: 'Ann', roles: ['viewer'], password: 'long-password-1' })).s < 300)
+  ok('the page shows which one is down', await until(async () => (await states()) === '0222'), await hosts())
+  await sleep(1500); compose('start', name.a)
+  ok('it is used again once it has caught up', await until(async () => (await states()) === '2222', 60e3), await hosts())
+  ok('the user is on the returned replica', await until(async () => (await sql("SELECT count() FROM logs.meta FINAL WHERE kind = 'user' AND value LIKE '%Ann%'", DB.a)) === '1'))
+
+  // ---- bir kopya diskini kaybeder
+  const id = compose('ps', '-aq', name.b2).trim(), vol = env.COMPOSE_PROJECT_NAME + '_logs-2b'
+  execFileSync('docker', ['rm', '-f', id]); execFileSync('docker', ['volume', 'rm', vol])
+  await until(async () => (await states())[3] === '0')
+  compose('up', '-d', name.b2)
+  ok('an empty replica gets its tables and data back', await until(async () => { const [, , b, b2] = await each('SELECT count() FROM logs.logs'); return b2 > 0 && Math.abs(b - b2) < 200 && (await states()) === '2222' }, 90e3), [await each('SELECT count() FROM logs.logs'), await hosts()])
+
+  // ---- bir parça tümüyle kapanır; satırlar diğerine gider ya da kuyrukta bekler
+  compose('stop', '-t', '2', name.b, name.b2)
+  await sleep(4000)
+  compose('start', name.b, name.b2)
+  await until(async () => (await states()) === '2222', 60e3)
+  stop = true; await flow
+  ok('nothing is lost and nothing is written twice', await until(async () => (await total()) === sent, 120e3), [await total(), sent, lost])
+  ok('replicas are equal again', await until(async () => { const [a, a2, b, b2] = await each('SELECT count() FROM logs.logs'); return a === a2 && b === b2 && a + b === sent }, 60e3), await each('SELECT count() FROM logs.logs'))
+
+  // ---- silme ve saklama
+  const from = new Date(Date.now() - 6 * 3600e3).toISOString(), to = new Date().toISOString(), q = 'service = api and what = packed'
+  const pre = (await c.post('/logs/purge/preview', { query: q, from, to })).d.count
+  await c.post('/logs/purge', { query: q, from, to, expect: pre })
+  ok('chosen lines are deleted on every shard and replica', await until(async () => (await each("SELECT count() FROM logs.logs WHERE service = 'api' AND attrs['what'] = 'packed'")).every((x) => x === 0) && (await total()) === sent - pre, 60e3), [pre, await total(), sent])
+  ok('retention is set everywhere', (await c.put('/settings/retention', { days: 12, metricDays: 5, traceDays: 3, maxGb: 0, diskPercent: 0, coldDays: 0, rules: [{ levels: ['error'], days: 20 }] })).s === 204 && await until(async () => (await each("SELECT count() FROM system.tables WHERE database = 'logs' AND ((name = 'logs' AND create_table_query LIKE '%toIntervalDay(20)%') OR (name = 'spans' AND create_table_query LIKE '%toIntervalDay(3)%'))")).every((x) => x === 2)))
+
+  // ---- yedek: küme → küme, küme → tek sunucu, tek sunucu → küme
+  const backup = async (x) => { const k = (await x.get('/backups')).d.items.length; await x.post('/backups'); return until(async () => { const d = (await x.get('/backups')).d; return d.job?.status === 'failed' ? { error: d.job.error } : d.items.length > k && d.job?.status === 'done' && d.items[0] }, 60e3) }
+  const kept = await total(), full = await backup(c)
+  ok('backup of the cluster', full?.shards === 2, full)
+  await batch(50); await until(async () => (await total()) === kept + 50)
+  const inc = await backup(c)
+  ok('only what is new the second time', inc?.base === full?.name && inc.bytes < full.bytes, inc)
+  await batch(50)
+  const restore = async (x, b) => { await x.post(`/backups/${b}/restore`); return until(async () => { const d = await x.get('/backups'); if (d.s === 401) await x.login(); return d.d.job?.kind === 'restore' && d.d.job.status !== 'running' && d.d.job }, 90e3) }
+  const back = await restore(c, inc.name)
+  ok('restored on the cluster', back?.status === 'done' && await until(async () => (await total()) === kept + 50 && (await states()) === '2222'), [back, await total(), kept])
+  ok('restored lines are on both shards and replicas', await until(async () => { const [a, a2, b, b2] = await each('SELECT count() FROM logs.logs'); return a > 0 && b > 0 && a === a2 && b === b2 && a + b === kept + 50 }), await each('SELECT count() FROM logs.logs'))
+  await batch(10)
+  ok('new lines arrive after the restore', await until(async () => (await total()) === kept + 60), [await total(), kept])
+  await s.stop()
+  const one = await server('solo', 18167, { CLICKHOUSE_URL: url('a'), ...store }); opened.push(one)
+  const o = one.client(); await o.login()
+  const moved = await restore(o, inc.name)
+  const o2 = one.client(); await o2.login()
+  ok('a cluster backup opens on a single server', moved?.status === 'done' && await until(async () => (await total(o2)) === kept + 50), [moved, await total(o2)])
+  const single = await backup(o2)
+  await one.stop()
+  const two = await server('second', 18168, { CLICKHOUSE_URL: CLUSTER, ...store }); opened.push(two)
+  const w = two.client(); await w.login()
+  const grown = await restore(w, single.name)
+  const w2 = two.client(); await w2.login()
+  ok('a single server moves to a cluster by its backup', single.shards === 0 && grown?.status === 'done' && await until(async () => (await total(w2)) === kept + 50) && (await sql('SELECT count() FROM second.logs', DB.b)) > 0, [grown, await total(w2)])
+  ok('users come along', (await w2.get('/users')).d.some((u) => u.userName === 'ann'))
+} catch (e) { r.bad++; console.log('FAIL ' + e.stack) } finally {
+  for (const x of opened) { if (r.bad) console.log(x.out.split('\n').filter((l) => /warn|fail|crit|Exception/.test(l)).slice(-14).map((l) => '     server: ' + l.slice(0, 400)).join('\n')); await x.stop() }
+  if (!process.env.KEEP) down(); cleanup()
+}
+console.log(r.bad ? `\n${r.bad} of ${r.n} checks failed` : `\nall ${r.n} checks passed`)
+process.exit(r.bad ? 1 : 0)

@@ -7,10 +7,8 @@ public static class Schema
 {
     private const string Engine = "SETTINGS non_replicated_deduplication_window = 10000";
 
-    public static IEnumerable<string> Statements(Settings s)
+    public static IEnumerable<string> Statements(Settings s, string db)
     {
-        var db = s.Database;
-        yield return $"CREATE DATABASE IF NOT EXISTS {db}";
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.logs (
               id UInt64 CODEC(Delta(8), ZSTD(1)),
@@ -170,16 +168,75 @@ public static class Schema
             if (!has.Contains(table)) await ch.Execute($"ALTER TABLE {db}.{table} ADD COLUMN project LowCardinality(String){(extra.Length > 0 ? ", " + extra : "")}", ct);
     }
 
+    /// <summary>
+    /// Eksik tabloları kurar. Kümede kopyalar birbirini tablonun kimliğiyle (UUID) bulur: bir sunucuda olan tablo diğerlerine aynı kimlikle ve aynı tanımla açılır.
+    /// Boş diskle geri gelen sunucu da böyle onarılır.
+    /// </summary>
+    /// <param name="salt">Yeni tabloların kimliğini değiştirir; geri yüklemede eskileriyle karışmaz.</param>
+    public static async Task Create(ClickHouse ch, Settings s, string db, string salt, CancellationToken ct)
+    {
+        await ch.OnHosts($"CREATE DATABASE IF NOT EXISTS {db}", ct);
+        if (!ch.Cluster) { foreach (var sql in Statements(s, db)) await ch.Execute(sql, ct); return; }
+        var hosts = ch.Hosts.Where(h => h.State > 0).ToArray();
+        var have = new Dictionary<(DbHost, string), string>();
+        foreach (var h in hosts)
+            foreach (var r in await ch.Read(h, "SELECT name, toString(uuid) AS id, engine FROM system.tables WHERE database = {db:String} AND engine LIKE '%MergeTree'", new Dictionary<string, object> { ["db"] = db }, 20, ct))
+            {
+                // Tek sunucunun tabloları kopyalanamaz; yanına boş bir sunucu eklemek sessizce yarım bir küme kurardı
+                if (!r.GetProperty("engine").GetString()!.StartsWith("Replicated", StringComparison.Ordinal)) throw new ClickHouseException(0, $"{h.Name} holds the tables of a single database server. Make a backup with only that address, start a cluster with an empty database, and restore it there");
+                have[(h, r.GetProperty("name").GetString()!)] = r.GetProperty("id").GetString()!;
+            }
+        await Task.WhenAll(Statements(s, db).Select(async sql =>
+        {
+            var table = System.Text.RegularExpressions.Regex.Match(sql, @"EXISTS \w+\.(\w+)").Groups[1].Value;
+            var ids = hosts.Where(h => have.ContainsKey((h, table))).Select(h => have[(h, table)]).Distinct().ToArray();
+            if (ids.Length > 1) throw new ClickHouseException(0, $"{table} is not the same table on every database server; remove the database {db} from the server that was away and it will be filled again");
+            // Kimlik ada bağlıdır: aynı anda açılan iki sunucu aynı tabloyu kurar
+            var id = ids.FirstOrDefault() ?? new Guid(MD5.HashData(System.Text.Encoding.UTF8.GetBytes($"{db}.{table}.{salt}"))).ToString();
+            await Task.WhenAll(hosts.Where(h => !have.ContainsKey((h, table))).Select(async h =>
+            {
+                var from = hosts.Where(x => have.ContainsKey((x, table))).OrderByDescending(x => x.Shard == h.Shard).FirstOrDefault();
+                var create = from is null ? Replicated(sql, h, id) : Moved((await ch.Read(from, $"SELECT create_table_query AS q FROM system.tables WHERE database = {{db:String}} AND name = {{t:String}} SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1", new Dictionary<string, object> { ["db"] = db, ["t"] = table }, 20, ct))[0].GetProperty("q").GetString()!, h);
+                try { await ch.Run(h, create, ct); }
+                catch (ClickHouseException e) when (e.Code == 253 && hosts.FirstOrDefault(x => x.Shard == h.Shard && x != h) is { } other)
+                {
+                    // Bu sunucu diskini kaybetmiş: Keeper'daki eski kaydı silinir, tablo boş açılıp diğer kopyadan dolar
+                    await ch.Run(other, $"SYSTEM DROP REPLICA 'r{h.Replica + 1}' FROM ZKPATH '{Path(id, h)}'", ct);
+                    await ch.Run(h, create, ct);
+                }
+            }));
+        }));
+    }
+
+    private static string Path(string id, DbHost h) => $"/{Settings.Brand.ToLowerInvariant()}/tables/{id}/s{h.Shard + 1}";
+    private static string Replicated(string sql, DbHost h, string id) => System.Text.RegularExpressions.Regex.Replace(
+        System.Text.RegularExpressions.Regex.Replace(sql, @"(EXISTS \w+\.\w+)", $"$1 UUID '{id}'"), @"ENGINE = (\w*)MergeTree(?:\((\w+)\))?", m => $"ENGINE = Replicated{m.Groups[1].Value}MergeTree('{Path(id, h)}', 'r{h.Replica + 1}'{(m.Groups[2].Success ? ", " + m.Groups[2].Value : "")})")
+        .Replace(Engine, "SETTINGS replicated_deduplication_window = 10000, replicated_deduplication_window_seconds = 604800");
+    private static string Moved(string sql, DbHost h) => System.Text.RegularExpressions.Regex.Replace(sql, @"(Replicated\w*MergeTree\('[^']*/s)\d+', 'r\d+'", $"${{1}}{h.Shard + 1}', 'r{h.Replica + 1}'");
+
+    /// <summary>Birden çok parça varsa okuma bunların üstünden olur: her tablo için bütün parçaları birleştiren görünüm.</summary>
+    public static async Task Shared(ClickHouse ch, Settings s, string db, CancellationToken ct)
+    {
+        if (ch.Shards == 1) return;
+        await ch.OnHosts($"CREATE DATABASE IF NOT EXISTS {db}_all", ct);
+        await Task.WhenAll(ClickHouse.Spread.Select(t => ch.OnHosts($"CREATE OR REPLACE TABLE {db}_all.{t} AS {db}.{t} ENGINE = Distributed('{s.ClickHouseCluster}', '{db}', '{t}', rand())", ct)));
+    }
+
     public static async Task Apply(ClickHouse ch, Settings s, CancellationToken ct)
     {
-        foreach (var sql in Statements(s)) await ch.Execute(sql, ct);
-        await AddProject(ch, s.Database, ct);
-        var views = (await ch.Query("SELECT name, as_select AS q FROM system.tables WHERE database = {db:String} AND engine = 'MaterializedView'", new Dictionary<string, object> { ["db"] = s.Database }, ct)).ToDictionary(r => r.GetProperty("name").GetString()!, r => r.GetProperty("q").GetString()!);
-        foreach (var (table, query) in Views(s.Database))
+        await Create(ch, s, s.Database, "", ct);
+        if (!ch.Cluster) await AddProject(ch, s.Database, ct);
+        await Task.WhenAll(ch.Hosts.Where(h => !ch.Cluster || h.State > 0).Select(async h =>
         {
-            if (!views.TryGetValue(table + "_mv", out var old)) await ch.Execute($"CREATE MATERIALIZED VIEW IF NOT EXISTS {s.Database}.{table}_mv TO {s.Database}.{table} AS\n{query}", ct);
-            else if (!old.TrimStart().StartsWith("SELECT project,", StringComparison.Ordinal)) await ch.Execute($"ALTER TABLE {s.Database}.{table}_mv MODIFY QUERY\n{query}", ct);
-        }
+            var views = (await ch.Read(h, "SELECT name, as_select AS q FROM system.tables WHERE database = {db:String} AND engine = 'MaterializedView'", new Dictionary<string, object> { ["db"] = s.Database }, 20, ct)).ToDictionary(r => r.GetProperty("name").GetString()!, r => r.GetProperty("q").GetString()!);
+            foreach (var (table, query) in Views(s.Database))
+            {
+                if (!views.TryGetValue(table + "_mv", out var old)) await ch.Run(h, $"CREATE MATERIALIZED VIEW IF NOT EXISTS {s.Database}.{table}_mv TO {s.Database}.{table} AS\n{query}", ct);
+                else if (!old.TrimStart().StartsWith("SELECT project,", StringComparison.Ordinal)) await ch.Run(h, $"ALTER TABLE {s.Database}.{table}_mv MODIFY QUERY\n{query}", ct);
+            }
+        }));
+
+        await Shared(ch, s, s.Database, ct);
 
         var saved = (await ch.Query($"SELECT value AS v FROM {s.Database}.meta FINAL WHERE kind = 'setting' AND key = 'retention' AND deleted = 0", null, ct)).FirstOrDefault();
         await ApplyRetention(ch, s, saved.ValueKind == System.Text.Json.JsonValueKind.Object ? System.Text.Json.JsonSerializer.Deserialize<Retention>(saved.GetProperty("v").GetString()!)! : Retention.Default(s), ct);
@@ -192,14 +249,20 @@ public static class Schema
     public static async Task ApplyRetention(ClickHouse ch, Settings s, Retention r, CancellationToken ct)
     {
         var cold = await HasCold(ch, ct);
+        foreach (var h in ch.Hosts.Where(h => !ch.Cluster || h.State > 0)) await ApplyRetention(ch, h, s, r, cold, ct);
+    }
+
+    // Kopyalanan tabloda süreyi ilk sunucu değiştirir, diğerleri aynısını almış olur; saklama düzeni ise her sunucuda ayrı ayarlanır
+    private static async Task ApplyRetention(ClickHouse ch, DbHost h, Settings s, Retention r, bool cold, CancellationToken ct)
+    {
         var derived = Math.Max(r.Longest, 90);
         foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", r.Longest), ("metrics", "toDateTime(ts)", r.MetricDays), ("spans", "toDateTime(ts)", r.TraceDays), ("pattern_minutes", "minute", derived), ("durations", "minute", derived), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
         {
-            var def = (await ch.Query("SELECT create_table_query AS q FROM system.tables WHERE database = {db:String} AND name = {t:String}", new Dictionary<string, object> { ["db"] = s.Database, ["t"] = table }, ct))[0].GetProperty("q").GetString()!;
+            var def = (await ch.Read(h, "SELECT create_table_query AS q FROM system.tables WHERE database = {db:String} AND name = {t:String}", new Dictionary<string, object> { ["db"] = s.Database, ["t"] = table }, 20, ct))[0].GetProperty("q").GetString()!;
             var move = cold && r.ColdDays > 0 && r.ColdDays < days && Janitor.Daily.Contains(table);
-            if (cold && Janitor.Daily.Contains(table) && !def.Contains("storage_policy = 'tiered'", StringComparison.Ordinal)) await ch.Execute($"ALTER TABLE {s.Database}.{table} MODIFY SETTING storage_policy = 'tiered'", ct);
+            if (cold && Janitor.Daily.Contains(table) && !def.Contains("storage_policy = 'tiered'", StringComparison.Ordinal)) await ch.Run(h, $"ALTER TABLE {s.Database}.{table} MODIFY SETTING storage_policy = 'tiered'", ct);
             if (!def.Contains($"toIntervalDay({days})", StringComparison.Ordinal) || move != def.Contains("TO VOLUME 'cold'", StringComparison.Ordinal) || (move && !def.Contains($"toIntervalDay({r.ColdDays}) TO VOLUME", StringComparison.Ordinal)))
-                await ch.Execute($"ALTER TABLE {s.Database}.{table} MODIFY TTL {(move ? $"{column} + INTERVAL {r.ColdDays} DAY TO VOLUME 'cold', " : "")}{column} + INTERVAL {days} DAY DELETE", ct, "&materialize_ttl_after_modify=" + (move ? 1 : 0));
+                await ch.Run(h, $"ALTER TABLE {s.Database}.{table} MODIFY TTL {(move ? $"{column} + INTERVAL {r.ColdDays} DAY TO VOLUME 'cold', " : "")}{column} + INTERVAL {days} DAY DELETE", ct, "&materialize_ttl_after_modify=" + (move ? 1 : 0));
         }
     }
 

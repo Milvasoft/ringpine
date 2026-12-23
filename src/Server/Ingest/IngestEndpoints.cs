@@ -138,7 +138,8 @@ public static class IngestEndpoints
                 if (format == Format.Metrics)
                 {
                     var (rows, n) = IsJson(c) ? OtlpMetrics.ParseJson(data, who) : OtlpMetrics.Parse(data.Span, who);
-                    if (n > 0) await sp.GetRequiredService<ClickHouse>().Execute($"INSERT INTO {s.Database}.metrics (ts, name, service, env, host, kind, unit, value, count, attrs, project) FORMAT JSONEachRow\n{rows}", c.RequestAborted, "&async_insert=1&wait_for_async_insert=1");
+                    var ch = sp.GetRequiredService<ClickHouse>();
+                    if (n > 0) await ch.Execute($"INSERT INTO {s.Database}.metrics (ts, name, service, env, host, kind, unit, value, count, attrs, project) FORMAT JSONEachRow\n{rows}", c.RequestAborted, "&async_insert=1&wait_for_async_insert=1", shard: ch.Pick(Guid.NewGuid().ToString()));
                     sp.GetRequiredService<Usage>().Add(who, n, data.Length);
                     return (200, null);
                 }
