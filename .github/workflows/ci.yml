@@ -43,6 +43,8 @@ jobs:
         with: { node-version: 22 }
       # The tests reach the S3 test store by the same name from the host and from containers.
       - run: echo '127.0.0.1 host.docker.internal' | sudo tee -a /etc/hosts
+      # The interface is not built here; one page is enough to test that addresses open it.
+      - run: mkdir -p src/Server/wwwroot && echo '<!doctype html><title>Ringpine</title>' > src/Server/wwwroot/index.html
       - run: dotnet build src/Server
       - run: node tests/${{ matrix.suite }}/run.mjs
 
