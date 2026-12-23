@@ -22,6 +22,10 @@ It is open source and runs on your own server. No AI is needed to produce this p
 
 ![The log page: search, filters by level and service, a chart of errors and warnings, and the lines](docs/images/logs.png)
 
+![A dashboard: errors, requests and p95 as numbers, errors by service over time, the most frequent error types, and durations](docs/images/dashboard.png)
+
+![A trace: the steps of one failed request in three services, and its log lines below](docs/images/trace.png)
+
 Status: 0.3, not yet used in production.
 
 ## Start
