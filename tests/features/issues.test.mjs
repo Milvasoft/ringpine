@@ -16,13 +16,14 @@ export default async function (ok, { port, opened }) {
   ok('unknown pattern is refused', (await c.put('/issues', { items: [{ service: 'api', patternId: '12345' }], status: 'resolved' })).s === 404)
 
   // ---- yok say
-  ok('ignore', (await set(noise, { status: 'ignored', until: new Date(Date.now() + 15000).toISOString() })).s === 204)
+  ok('ignore', (await set(noise, { status: 'ignored', until: new Date(Date.now() + 600e3).toISOString() })).s === 204)
   ok('ignored leaves the open list', !(await find('Noise', 'open')) && (await find('Noise', 'ignored')).issue.status === 'ignored')
   const packet = (await c.get('/incident?from=1h')).d.text
   ok('ignored leaves the packet', !packet.includes('Noise') && packet.includes('Payment failed') && packet.includes('1 pattern'), packet)
   const agent = s.client((await c.post('/keys', { name: 'a', scope: 'read' })).d.secret)
   const mcp = await agent.mcp('list_patterns', { min_level: 'error' })
   ok('ignored leaves the AI list and is counted', !mcp.includes('Noise') && mcp.includes('(1 pattern'), mcp)
+  await set(noise, { status: 'ignored', until: new Date(Date.now() + 8000).toISOString() }) // kısa süre ancak burada: yavaş makinede yukarıdakilerden önce dolmasın
   ok('ignore ends by itself', await until(async () => !!(await find('Noise', 'open')), 30e3))
 
   // ---- ata
