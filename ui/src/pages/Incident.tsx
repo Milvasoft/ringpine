@@ -4,7 +4,7 @@ import { clock, day, lasting, num, t, tErr, tf, useLang, when, type Key } from '
 import { ApiError, copy, qs, setParams, useApi, useLocation, type Deploy, type Log, type Pattern, type Resolution } from '../lib'
 import { useCan } from '../me'
 import { RangePicker } from '../range'
-import { Bar, Code, Err, Head, Icon, InfoTip, Link, Lv, Tabs, useToast } from '../ui'
+import { Bar, Code, Err, Head, Icon, InfoTip, Link, Lv, ProjectTag, Tabs, useToast } from '../ui'
 import { WithLog, codeOf } from './LogDrawer'
 import { Fix, ServiceFilter, State } from './Patterns'
 
@@ -37,7 +37,7 @@ export function Incident() {
             {d.similar.length > 0 && <div className="card"><header><h2>{t('earlierFixes')}</h2></header>{d.similar.map((x) => <div className="item stack" style={{ gap: 6 }} key={x.resolution.id}><Link to={`/patterns/${x.resolution.patternId}`} className="row"><b>{x.resolution.service}</b><span className="mono cut">{x.resolution.template}</span></Link><Fix r={x.resolution} why={x.why} /></div>)}</div>}
           </div>
           {side && <div className="col">
-            {d.deploys.length > 0 && <div className="card"><header><h2>{t('deploys')}</h2></header>{d.deploys.map((x) => <div className="item" key={x.service + x.env + x.version}><DeployLine d={x} hits={d.patterns.filter((p) => p.isNew && p.pattern.service === x.service && p.pattern.first_version === x.version).map((p) => p.pattern.source_file)} /></div>)}</div>}
+            {d.deploys.length > 0 && <div className="card"><header><h2>{t('deploys')}</h2></header>{d.deploys.map((x) => <div className="item" key={x.project + x.service + x.env + x.version}><DeployLine d={x} hits={d.patterns.filter((p) => p.isNew && p.pattern.project === x.project && p.pattern.service === x.service && p.pattern.first_version === x.version).map((p) => p.pattern.source_file)} /></div>)}</div>}
             {chain.data && chain.data.length > 1 && <div className="card"><header><h2 className="grow">{t('requestChain')}</h2><Link className="link" to={`/traces/${encodeURIComponent(d.traceId!)}`}>{t('openTrace')}</Link></header><Chain rows={chain.data.slice(0, 20)} sel={sel} onPick={setSel} /></div>}
           </div>}
         </div>
@@ -53,7 +53,7 @@ function Finding({ d }: { d: Packet['data'] }) {
   const x = d.patterns.find((p) => p.isNew && bad(p.pattern)) ?? d.patterns.find((p) => bad(p.pattern)) ?? d.patterns[0]
   if (!x) return <div className="finding"><h2>{t('nothingSuspicious')}</h2></div>
   const p = x.pattern, n = Number(p.count), kind = t(((bad(p) ? 'kindError' : 'kindWarn') + (n === 1 ? '1' : '')) as Key)
-  const dep = x.isNew ? d.deploys.find((y) => y.service === p.service && Date.parse(y.time) <= Date.parse(p.first_seen) + 60e3 && (!p.first_version || p.first_version === y.version)) : undefined
+  const dep = x.isNew ? d.deploys.find((y) => y.project === p.project && y.service === p.service && Date.parse(y.time) <= Date.parse(p.first_seen) + 60e3 && (!p.first_version || p.first_version === y.version)) : undefined
   const v = { n: num(n), kind, what: dep ? `${dep.service} ${dep.version}` : p.service, e: num(p.expected) }
   const gap = dep ? Date.parse(p.first_seen) - Date.parse(dep.time) : 0
   return <div className="finding"><h2>{tf(dep ? 'afterDeploy' : x.isNew ? 'newIn' : Number(p.no_history) ? 'firstIn' : 'grewIn', v)}</h2>
@@ -65,8 +65,8 @@ function Suspicious({ d }: { d: Packet['data'] }) {
   const dep = d.deploys.find((x) => Math.abs(Date.parse(x.time) - Date.parse(d.from)) < 1000), hm = (s: string) => clock(s, false).slice(0, 5)
   return <section className="card sus">
     <div className="g hr"><h2>{t('suspicious')}</h2><div className="when" aria-hidden="true">{cut > 14 && <span style={{ left: 0 }}>{hm(d.baseFrom)}</span>}<span style={{ left: `${cut}%`, transform: 'translateX(-50%)' }}>{hm(d.from)}</span>{cut < 86 && <span style={{ right: 0 }}>{hm(d.to)}</span>}</div><span className="num">{t('count')}</span><span className="row" style={{ justifyContent: 'flex-end', gap: 5 }}><InfoTip text={t('expectedTip')} />{t('expectedCol')}</span></div>
-    {d.patterns.map(({ pattern: p, sample, spread }) => <div className="g it" key={p.pattern_id + p.service + p.env}>
-      <div className="stack" style={{ gap: 4 }}><div className="row wrap"><Lv l={p.level} /><b>{p.service}</b><State p={p} />{p.first_version && Number(p.is_new) > 0 && <span className="faint">{p.first_version}</span>}</div>
+    {d.patterns.map(({ pattern: p, sample, spread }) => <div className="g it" key={p.project + p.pattern_id + p.service + p.env}>
+      <div className="stack" style={{ gap: 4 }}><div className="row wrap"><Lv l={p.level} /><b>{p.service}</b><ProjectTag id={p.project} /><State p={p} />{p.first_version && Number(p.is_new) > 0 && <span className="faint">{p.first_version}</span>}</div>
         <Link to={`/patterns/${p.pattern_id}`} className="mono"><b className="any" style={{ fontWeight: 600 }}>{p.template}</b></Link>
         {codeOf(p) && <span className="mono faint cut" title={codeOf(p)}>{[p.source_file && p.source_file.split(/[\\/]/).pop() + (p.source_line ? `:${p.source_line}` : ''), p.source_function.split('.').pop(), p.exception_type.split('.').pop()].filter(Boolean).join('  ')}</span>}
         {sample && sample.message !== p.template && <span className="mono faint cut" title={sample.message}>{sample.message}</span>}
@@ -76,7 +76,7 @@ function Suspicious({ d }: { d: Packet['data'] }) {
     <div className="g over" aria-hidden="true"><div><i className="mark" style={{ left: `${cut}%` }} />{dep && <span className="flag" style={{ left: `${cut}%` }}>{dep.version}</span>}</div></div>
   </section>
 }
-const Quiet = ({ title, tip, rows }: { title: string; tip?: string; rows: { p: Pattern; text: string; side: string }[] }) => <div className="card"><header><h2>{title}</h2>{tip && <InfoTip text={tip} />}</header><ul className="quietlist">{rows.map(({ p, text, side }) => <li key={p.pattern_id + p.service + p.env}><span className="soft cut">{p.service}</span><Link to={`/patterns/${p.pattern_id}`} className="mono cut">{text}</Link><span className="faint nowrap">{side}</span></li>)}</ul></div>
+const Quiet = ({ title, tip, rows }: { title: string; tip?: string; rows: { p: Pattern; text: string; side: string }[] }) => <div className="card"><header><h2>{title}</h2>{tip && <InfoTip text={tip} />}</header><ul className="quietlist">{rows.map(({ p, text, side }) => <li key={p.project + p.pattern_id + p.service + p.env}><span className="soft cut">{p.service}</span><Link to={`/patterns/${p.pattern_id}`} className="mono cut">{text}</Link><span className="faint nowrap">{side}</span></li>)}</ul></div>
 function Chain({ rows, sel, onPick }: { rows: Log[]; sel: Log | null; onPick: (l: Log) => void }) {
   const t0 = Date.parse(rows[0].ts), total = Math.max(1, Date.parse(rows[rows.length - 1].ts) - t0)
   return <div className="body"><div className="lines">{rows.map((x) => { const ms = Date.parse(x.ts) - t0; return <button key={x.id} className={`line ${x.level}${sel?.id === x.id ? ' on' : ''}`} style={{ gap: 0 }} aria-expanded={sel?.id === x.id} onClick={() => onPick(x)}><span className="row"><span className="msg grow cut" title={x.message}>{x.message}</span><span className="mono faint nowrap">+{num(ms)} ms</span></span><span className="svc">{x.service}</span><span className="rail"><i style={{ left: `calc((100% - 8px) * ${ms / total})` }} /></span></button> })}</div></div>
@@ -94,7 +94,7 @@ const sameFile = (src: string, f: string) => { const a = src.replaceAll('\\', '/
 export function DeployLine({ d, hits }: { d: Deploy; hits?: string[] }) {
   const [all, setAll] = useState(false)
   const files = d.files.map((f) => ({ f, hit: !!hits?.some((h) => sameFile(h, f)) })).sort((a, b) => Number(b.hit) - Number(a.hit)), shown = all ? files : files.slice(0, hits ? 6 : 3)
-  return <div className="stack" style={{ gap: 8 }}><div><div className="row wrap" style={{ gap: '2px 8px' }}><b style={{ fontSize: 15 }}>{d.service}</b>{d.env && <span className="soft">{d.env}</span>}<span className="mono soft">{d.previousVersion && `${d.previousVersion} → `}<b style={{ color: 'var(--text)' }}>{d.version}</b></span><span className="grow" /><span className="faint">{when(d.time)}</span></div>{(d.message || d.commit) && <p className="soft">{d.message} {d.commit && <span className="mono faint">{d.commit.slice(0, 12)}</span>}</p>}</div>
+  return <div className="stack" style={{ gap: 8 }}><div><div className="row wrap" style={{ gap: '2px 8px' }}><b style={{ fontSize: 15 }}>{d.service}</b>{d.env && <span className="soft">{d.env}</span>}<ProjectTag id={d.project} /><span className="mono soft">{d.previousVersion && `${d.previousVersion} → `}<b style={{ color: 'var(--text)' }}>{d.version}</b></span><span className="grow" /><span className="faint">{when(d.time)}</span></div>{(d.message || d.commit) && <p className="soft">{d.message} {d.commit && <span className="mono faint">{d.commit.slice(0, 12)}</span>}</p>}</div>
     {files.length > 0 && <div><h3 className="faint" style={{ fontSize: 13, fontWeight: 500, marginBottom: 2 }}>{t('changedFiles')}</h3><ul className="files">{shown.map(({ f, hit }) => <li key={f} className={hit ? 'hit' : ''}><span className="grow any">{f}</span>{hit && <span>{t('errorLineHere')}</span>}</li>)}</ul>{files.length > shown.length && <button className="link" style={{ fontSize: 13 }} onClick={() => setAll(true)}>{tf('moreFiles', { n: files.length - shown.length })}</button>}</div>}</div>
 }
 

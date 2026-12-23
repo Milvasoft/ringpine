@@ -1,7 +1,7 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ago, t, clock, date, day, num, when } from '../i18n'
 import { copy, go, qs, quote, useApi, useLocation, useMedia, useStored, type Log } from '../lib'
-import { Bar, Drawer, Err, Icon, Link, Lv, Tabs, useToast } from '../ui'
+import { Bar, Drawer, Err, Icon, Link, Lv, ProjectTag, Tabs, useToast } from '../ui'
 
 export const codeOf = (x: { source_file: string; source_line: number; source_function: string }) => [x.source_file && x.source_file + (x.source_line ? `:${x.source_line}` : ''), x.source_function].filter(Boolean).join('  ')
 
@@ -99,7 +99,7 @@ function Details({ log, onFilter }: Props) {
   const main: [string, string, string][] = ([['service', t('service'), log.service], ['env', t('env'), log.env], ['host', t('host'), log.host], ['version', t('version'), log.version], ['commit', t('commit'), log.commit], ['trace_id', 'TraceId', log.trace_id], ['span_id', 'SpanId', log.span_id], ['exception_type', t('exceptionType'), log.exception_type]] as [string, string, string][]).filter((x) => x[2])
   const attrs = Object.entries(log.attrs)
   return <>
-    <div className="stack" style={{ gap: 9 }}><div className="row"><span lang="en" className={`badge ${log.level}`}>{log.level}</span><span className="faint">{ago(log.ts)}</span></div><h2 className="logtitle">{log.message}</h2></div>
+    <div className="stack" style={{ gap: 9 }}><div className="row"><span lang="en" className={`badge ${log.level}`}>{log.level}</span><span className="faint">{ago(log.ts)}</span><ProjectTag id={log.project} /></div><h2 className="logtitle">{log.message}</h2></div>
     <dl className="props">
       <div><dt>{t('time')}</dt><dd className="mono">{date(log.ts)} {clock(log.ts)}</dd><Actions k="time" name={t('time')} v={log.ts} /></div>
       <div><dt>{t('level')}</dt><dd><Lv l={log.level} /></dd><Actions k="level" name={t('level')} v={log.level} onFilter={onFilter} /></div>

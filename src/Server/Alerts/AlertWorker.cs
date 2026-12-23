@@ -93,7 +93,7 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
             // Ölçüm hiç gelmediyse karar verilmez, önceki durum sürer
             if (await new Measures(_ch, r.Scope).Value(m, from, to, ct) is not { } v) return;
             var over = r.Kind == "metric_above" ? v > r.Threshold : v < r.Threshold;
-            if (over != firing) await Tell(r, over ? "firing" : "resolved", new(r.Name, r.Kind, r.Service, Project: r.Project ?? "*", Count: Math.Round(v, 3), Threshold: r.Threshold, Minutes: r.Minutes, From: from, To: to, Metric: m.Source == "duration" ? "" : m.Metric, Agg: m.Agg));
+            if (over != firing) await Tell(r, over ? "firing" : "resolved", new(r.Name, r.Kind, r.Service, Project: r.Project ?? "*", Count: Math.Round(v, 3), Threshold: r.Threshold, Minutes: r.Minutes, From: from, To: to, Metric: m.Source == "duration" ? "" : m.Metric, Agg: m.Agg, Unit: await new Measures(_ch, r.Scope).Unit(m, ct)));
             return;
         }
 

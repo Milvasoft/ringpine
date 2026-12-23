@@ -38,7 +38,7 @@ public static class AccessEndpoints
             if (!r.PasswordLogin && !m.Sso.Any(x => x.Enabled)) throw new ArgumentException("sso_first");
             // Parolayla girişi kapatmak bir erişim kararıdır
             if (r.PasswordLogin != m.General.PasswordLogin && !c.Actor().Can(Perm.Users)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
-            await m.Save("setting", "general", new General(url, r.PasswordLogin, r.Language == "tr" ? "tr" : "en"), ct);
+            await m.Save("setting", "general", new General(url, r.PasswordLogin, r.Language is "tr" or "zh" or "fr" ? r.Language : "en"), ct);
             await log.Add(c, "settings.general", url, r.PasswordLogin ? "" : "password sign-in off");
             return Results.NoContent();
         }).Need(Perm.Settings);

@@ -70,7 +70,17 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
         catch (Exception e) when (e is JsonException or IOException) { _log.LogWarning(e, "Could not read the metadata cache"); }
     }
 
+    // Aynı anda iki yenileme olursa geç biten eski listeyi yazabilirdi; az önce kaydedilen değişiklik bir süre geri dönmüş görünürdü
+    private readonly SemaphoreSlim _one = new(1, 1);
+
     public async Task Refresh(CancellationToken ct)
+    {
+        await _one.WaitAsync(ct);
+        try { await Read(ct); }
+        finally { _one.Release(); }
+    }
+
+    private async Task Read(CancellationToken ct)
     {
         await SaveSessions(ct);
         var rows = (await _ch.Query($"SELECT kind, key, value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind IN ('key', 'secret', 'user', 'role', 'sso', 'setting', 'channel', 'rule', 'project', 'session') ORDER BY kind, key", null, ct))
@@ -84,7 +94,7 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
         {
             if (snap.SigningKey.Length == 0) await Put("secret", "signing", Schema.NewSecret(), ct);
             if (snap.MaskKey.Length == 0) await Put("secret", "mask", Schema.NewSecret(), ct);
-            await Refresh(ct);
+            await Read(ct);
             return;
         }
 
@@ -93,7 +103,7 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
         {
             foreach (var r in Rule.Defaults) await Put("rule", r.Id, JsonSerializer.Serialize(r), ct);
             await Put("setting", "general", JsonSerializer.Serialize(new General()), ct);
-            await Refresh(ct);
+            await Read(ct);
             return;
         }
 
@@ -101,7 +111,7 @@ public sealed class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStor
         if (snap.Users!.Count == 0 && (snap.PasswordHash.Length > 0 || _s.AdminPassword.Length > 0))
         {
             await Put("user", FirstUser, JsonSerializer.Serialize(new User(FirstUser, FirstUser, "Admin", "", ["admin"], snap.PasswordHash, true, Schema.NewSecret()[..16], DateTime.UtcNow, [])), ct);
-            await Refresh(ct);
+            await Read(ct);
             return;
         }
 

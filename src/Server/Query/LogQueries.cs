@@ -124,7 +124,7 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
     // Bir servise dışarıdan giren iş: izin başı ya da başka servisin çağırdığı adım. İç adımlar listeyi doldurmasın
     private const string Entry = "(parent_id = '' OR kind IN ('server', 'consumer'))";
 
-    /// <summary>İz listesi. Süzgeçler girişlere uygulanır; bulunan izlerin adım, hata ve servis sayıları bütün izden hesaplanır.</summary>
+    /// <summary>İz listesi. Süzgeçler girişlere uygulanır; aynı izden birden çok giriş bulunursa isteği başlatan gösterilir, adım, hata ve servis sayıları bütün izden hesaplanır.</summary>
     public Task<List<JsonElement>> Traces(string? service, string? operation, string? text, bool errors, double minMs, bool slow, DateTime from, DateTime to, int limit, CancellationToken ct)
     {
         var a = Range(from, to);
@@ -133,17 +133,18 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
         if (!string.IsNullOrEmpty(service)) { a["s"] = service; w += " AND service = {s:String}"; }
         if (!string.IsNullOrEmpty(operation)) { a["o"] = operation; w += " AND name = {o:String}"; }
         if (!string.IsNullOrEmpty(text)) { a["q"] = "%" + text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%"; w += " AND (name ILIKE {q:String} OR trace_id = lower(trim(BOTH '%' FROM {q:String})) OR arrayExists(v -> v ILIKE {q:String}, mapValues(attrs)))"; }
-        if (errors) w += " AND status = 'error'";
+        // Hata bir alt adımda olabilir: isteğin kendisi başarılı görünse de listeye girer
+        if (errors) w += $" AND trace_id IN (SELECT trace_id FROM {Db}.spans WHERE {InRange} AND {mine} AND status = 'error')";
         if (minMs > 0) { a["ms"] = minMs; w += " AND duration_ms >= {ms:Float64}"; }
         return _ch.Query($$"""
             SELECT e.trace_id AS trace_id, e.ts AS ts, e.project AS project, e.service AS service, e.env AS env, e.name AS name, e.duration_ms AS duration_ms, e.status AS status, t.spans AS spans, t.errors AS errors, t.services AS services
-            FROM (SELECT * FROM (SELECT trace_id, ts, project, service, env, name, duration_ms, status FROM {{Db}}.spans WHERE {{w}} ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}} LIMIT {{limit * 4}}) ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}} LIMIT 1 BY trace_id LIMIT {{limit}}) AS e
+            FROM (SELECT * FROM (SELECT trace_id, parent_id, ts, project, service, env, name, duration_ms, status FROM {{Db}}.spans WHERE {{w}} ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}} LIMIT {{limit * 4}}) ORDER BY parent_id = '' DESC, ts LIMIT 1 BY trace_id) AS e
             LEFT JOIN (
               SELECT trace_id, count() AS spans, countIf(status = 'error') AS errors, groupUniqArray(12)(service) AS services FROM {{Db}}.spans
               WHERE ts >= {from:DateTime64(9, 'UTC')} - INTERVAL 1 HOUR AND ts < {to:DateTime64(9, 'UTC')} + INTERVAL 1 HOUR AND {{mine}}
                 AND trace_id IN (SELECT trace_id FROM {{Db}}.spans WHERE {{w}} ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}} LIMIT {{limit * 4}})
               GROUP BY trace_id
-            ) AS t ON e.trace_id = t.trace_id ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}}
+            ) AS t ON e.trace_id = t.trace_id ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}} LIMIT {{limit}}
             """, a, ct);
     }
 

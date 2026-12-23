@@ -1,17 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { t, tErr, type Key } from './i18n'
-import { copy, go, type ApiError, type Level } from './lib'
+import { low, t, tErr, tf, type Key } from './i18n'
+import { carry, copy, go, useProjects, type ApiError, type Level } from './lib'
 
 const P: Record<string, string> = {
   logs: 'M4 6h16M4 12h16M4 18h10', patterns: 'M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z', incident: 'M12 4 3 19h18zM12 10v4M12 16.8v.2', services: 'M4 5h16v5H4zM4 14h16v5H4zM7.5 7.5h.01M7.5 16.5h.01', deploys: 'M12 15V4M7.5 8.500 12 4l4.500 4.500M5 15v4h14v-4', fixes: 'M5 12.500l4.500 4.500L19 7.500', connect: 'M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5', system: 'M4 12h4l2-6 4 12 2-6h4',
+  up: 'M7 14l5-5 5 5', traces: 'M4 6h9M8 12h9M12 18h8', dashboards: 'M4 5h7v8H4zM13 5h7v4h-7zM13 11h7v8h-7zM4 15h7v4H4z', projects: 'M4 7h6l2 2h8v10H4z', bookmark: 'M7 4h10v16l-5-4-5 4z', download: 'M12 4v11M7.5 10.500 12 15l4.500-4.500M5 19h14', mute: 'M6 16V11a6 6 0 0 1 9.500-4.900M18 11v5l1.500 2H8M10 20.500h4M4 4l16 16', clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.500l3 2', disk: 'M5 7c0-1.700 3.100-3 7-3s7 1.300 7 3-3.100 3-7 3-7-1.300-7-3zM5 7v10c0 1.700 3.100 3 7 3s7-1.300 7-3V7M5 12c0 1.700 3.100 3 7 3s7-1.300 7-3', archive: 'M4 5h16v4H4zM6 9v10h12V9M10 13h4', edit: 'M5 19l.8-3.800L15.500 5.500l3 3-9.700 9.700zM13.500 7.500l3 3', left: 'M14 7l-5 5 5 5', drag: 'M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01', dots: 'M6 12h.01M12 12h.01M18 12h.01', device: 'M4 5h16v11H4zM9 20h6',
   alerts: 'M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 20.500h4', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 20.500h4', settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM5 20c.6-3.600 3.400-5.500 7-5.500s6.400 1.900 7 5.500', users: 'M9 5a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7zM3 19c.4-3 2.700-4.500 6-4.500s5.600 1.500 6 4.500M15.500 5.300a3.500 3.500 0 0 1 0 6.400M17.500 14.800c2 .5 3.200 1.900 3.500 4.200', shield: 'M12 4l7 2.500v5c0 4.300-2.900 7.300-7 8.500-4.100-1.200-7-4.200-7-8.500v-5z', key: 'M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11 12.500 19.500 4M16 7.500l2.500 2.500', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M18.400 5.600 17 7M7 17l-1.400 1.400', moon: 'M19 14.500A7.500 7.500 0 0 1 9.500 5 7.500 7.500 0 1 0 19 14.500z',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.200 16.200 20 20', close: 'M6 6l12 12M18 6 6 18', down: 'M7 10l5 5 5-5', right: 'M10 7l5 5-5 5', check: 'M5 12.500l4.500 4.500L19 7.500', copy: 'M9 9h10v10H9zM5 15V5h10', live: 'M8 6l10 6-10 6z', stop: 'M7 7h10v10H7z', refresh: 'M19 12a7 7 0 1 1-2.100-5M19 4v4h-4', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', info: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 11v5M12 8v.2', menu: 'M4 7h16M4 12h16M4 17h16', filter: 'M4 6h16l-6 7v5l-4 1.500V13z', out: 'M10 5H5v14h5M14 8l4 4-4 4M18 12H9', table: 'M4 5h16v14H4zM4 10h16M10 5v14', chart: 'M5 19V9M12 19V5M19 19v-7', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', half: 'M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16', lang: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16', spark: 'M12 4l1.800 5.200L19 11l-5.200 1.800L12 18l-1.800-5.200L5 11l5.200-1.800z',
 }
 export const Icon = ({ n, s = 16 }: { n: string; s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>
 
 export function Link({ to, children, ...rest }: { to: string; children: ReactNode; className?: string; 'data-tour'?: string; 'aria-current'?: 'page' | undefined; onClick?: () => void }) {
-  return <a href={to} {...rest} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); rest.onClick?.(); go(to) }}>{children}</a>
+  return <a href={carry(to)} {...rest} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); rest.onClick?.(); go(to) }}>{children}</a>
 }
+/** Kaydın projesi; tek proje varken görünmez. */
+export function ProjectTag({ id }: { id: string }) { const { all, many } = useProjects(), v = id || 'default'; return many ? <span className="tag" title={t('project')}>{all.find((p) => p.id === v)?.name ?? v}</span> : null }
 export const Logo = () => <><img src="/symbol.svg" alt="" width={26} height={26} className="onlight" /><img src="/symbol-dark.svg" alt="" width={26} height={26} className="ondark" /></>
 export const Lv = ({ l }: { l: Level }) => <span className={`lv ${l}`}><i />{l}</span>
 export const Err = ({ e, retry }: { e: ApiError; retry?: () => void }) => <div className="note bad row" role="alert"><span className="grow">{tErr(e)}</span>{retry && <button className="btn small" onClick={retry}>{t('retry')}</button>}</div>
@@ -43,22 +46,47 @@ export function useDismiss(open: boolean, close: () => void) {
   return ref
 }
 
-export function Select({ value, options, onChange, label, tour, id, width, icon, up = false }: { icon?: string; up?: boolean; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void; label: string; tour?: string; id?: string; width?: number | string }) {
-  const [open, setOpen] = useState(false)
+/** Seçenek çoksa üstünde arama kutusu çıkar. `free` verilirse listede olmayan değer de yazılabilir. */
+export function Select({ value, options, onChange, label, tour, id, width, icon, up = false, free = false }: { icon?: string; up?: boolean; free?: boolean; value: string; options: { value: string; label: string; note?: string }[]; onChange: (v: string) => void; label: string; tour?: string; id?: string; width?: number | string }) {
+  const [open, setOpen] = useState(false), [q, setQ] = useState('')
   const [on, setOn] = useState(0)
   const close = useCallback(() => setOpen(false), [])
   const ref = useDismiss(open, close)
-  const list = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (open) list.current?.children[on]?.scrollIntoView({ block: 'nearest' }) }, [open, on])
-  const toggle = () => { setOn(Math.max(0, options.findIndex((o) => o.value === value))); setOpen(!open) }
+  const list = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null)
+  const find = free || options.length > 12, shown = q ? options.filter((o) => low(o.label + ' ' + (o.note ?? '')).includes(low(q))) : options, extra = free && q.trim() && !options.some((o) => o.value === q.trim()) ? q.trim() : ''
+  const all = extra ? [...shown, { value: extra, label: tf('useTyped', { v: extra }), note: undefined }] : shown
+  useEffect(() => { if (open) list.current?.querySelectorAll('[role=option]')[on]?.scrollIntoView({ block: 'nearest' }) }, [open, on])
+  const toggle = () => { setQ(''); setOn(Math.max(0, options.findIndex((o) => o.value === value))); setOpen(!open) }
+  const choose = (v: string) => { onChange(v); close(); button.current?.focus() }
   const key = (e: React.KeyboardEvent) => {
     if (!open) { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); toggle() } return }
-    if (e.key === 'ArrowDown') { e.preventDefault(); setOn(Math.min(options.length - 1, on + 1)) } else if (e.key === 'ArrowUp') { e.preventDefault(); setOn(Math.max(0, on - 1)) } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (options[on]) onChange(options[on].value); close() } else if (e.key === 'Tab') close()
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOn(Math.min(all.length - 1, on + 1)) } else if (e.key === 'ArrowUp') { e.preventDefault(); setOn(Math.max(0, on - 1)) } else if (e.key === 'Enter' || (e.key === ' ' && !find)) { e.preventDefault(); if (all[on]) choose(all[on].value) } else if (e.key === 'Tab') close()
   }
+  const now = options.find((o) => o.value === value)?.label ?? (value || t('select'))
   return (
     <div className={'select' + (icon ? ' quiet' : '')} ref={ref} style={{ width }}>
-      <button type="button" id={id} className="btn" data-tour={tour} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${options.find((o) => o.value === value)?.label ?? value}`} onClick={toggle} onKeyDown={key}>{icon && <Icon n={icon} />}<span className="cut">{options.find((o) => o.value === value)?.label ?? (value || t('select'))}</span><Icon n="down" s={14} /></button>
-      {open && <div className={'pop' + (up ? ' up' : '')} role="listbox" aria-label={label} ref={list}>{options.map((o, i) => <button type="button" key={o.value} role="option" aria-selected={o.value === value} className={'opt' + (i === on ? ' on' : '')} tabIndex={-1} onMouseEnter={() => setOn(i)} onClick={() => { onChange(o.value); close() }}><span className="cut">{o.label}</span>{o.value === value && <span className="check"><Icon n="check" s={14} /></span>}</button>)}</div>}
+      <button type="button" ref={button} id={id} className="btn" data-tour={tour} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${now}`} onClick={toggle} onKeyDown={key}>{icon && <Icon n={icon} />}<span className="cut">{now}</span><Icon n="down" s={14} /></button>
+      {open && <div className={'pop' + (up ? ' up' : '')} ref={list}>
+        {find && <input className="input popfind" type="search" autoFocus autoComplete="off" spellCheck={false} aria-label={t('search')} placeholder={t('search')} value={q} onChange={(e) => { setQ(e.target.value); setOn(0) }} onKeyDown={key} />}
+        <div role="listbox" aria-label={label}>{all.map((o, i) => <button type="button" key={o.value} role="option" aria-selected={o.value === value} className={'opt' + (i === on ? ' on' : '')} tabIndex={-1} onMouseEnter={() => setOn(i)} onClick={() => choose(o.value)}><span className="cut">{o.label}</span>{o.note && <span className="faint">{o.note}</span>}{o.value === value && <span className="check"><Icon n="check" s={14} /></span>}</button>)}{!all.length && <p className="faint" style={{ padding: '6px 10px' }}>{t('none')}</p>}</div></div>}
+    </div>
+  )
+}
+
+export interface Item { label: string; note?: string; icon?: string; tour?: string; href?: string; danger?: boolean; on?: boolean; run?: () => void }
+/** Düğmeye basınca açılan iş listesi. */
+export function Menu({ label, icon, tour, items, className = 'btn', right = true, disabled, hide = false, children }: { label: string; icon?: string; tour?: string; items: (Item | null)[]; className?: string; right?: boolean; disabled?: boolean; hide?: boolean; children?: ReactNode }) {
+  const [open, setOpen] = useState(false), close = useCallback(() => setOpen(false), []), ref = useDismiss(open, close), button = useRef<HTMLButtonElement>(null)
+  const move = (e: React.KeyboardEvent) => {
+    const l = [...(ref.current?.querySelectorAll<HTMLElement>('.pop .opt') ?? [])], i = l.indexOf(document.activeElement as HTMLElement), d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (d && l.length) { e.preventDefault(); if (!open) setOpen(true); else l[(i + d + l.length) % l.length].focus() } else if (e.key === 'Tab' && open) close()
+  }
+  useEffect(() => { if (open) ref.current?.querySelector<HTMLElement>('.pop .opt')?.focus() }, [open, ref])
+  const done = (f?: () => void) => { close(); button.current?.focus(); f?.() }
+  return (
+    <div className="select" ref={ref} onKeyDown={move}>
+      <button type="button" ref={button} className={className} data-tour={tour} disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-label={hide ? label : undefined} title={hide ? label : undefined} onClick={() => setOpen(!open)}>{icon && <Icon n={icon} />}{!hide && <><span>{label}</span><Icon n="down" s={14} /></>}</button>
+      {open && <div className={'pop' + (right ? ' right' : '')} role="menu" aria-label={label}>{items.map((x, i) => !x ? <hr key={i} /> : x.href ? <a key={x.label} role="menuitem" className="opt" data-tour={x.tour} href={x.href} download onClick={() => done()}>{x.icon && <Icon n={x.icon} />}<span className="grow">{x.label}{x.note && <small>{x.note}</small>}</span></a> : <button type="button" key={x.label + i} role="menuitem" className={'opt' + (x.danger ? ' err' : '')} data-tour={x.tour} data-tour-act={x.danger ? 'never' : undefined} onClick={() => done(x.run)}>{x.icon && <Icon n={x.icon} />}<span className="grow">{x.label}{x.note && <small>{x.note}</small>}</span>{x.on && <Icon n="check" s={14} />}</button>)}{children}</div>}
     </div>
   )
 }
@@ -148,6 +176,6 @@ export function Checks({ label, tip, tour, value, items, onChange }: { label: st
   return <div className="field" role="group" aria-label={label} data-tour={tour}><div className="label">{tip && <InfoTip text={tip} />}{label}</div><div className="checks">{items.map((i) => { const on = value.includes(i.id); return <button type="button" key={i.id} role="checkbox" aria-checked={on} disabled={i.disabled} onClick={() => onChange(on ? value.filter((x) => x !== i.id) : [...value, i.id])}><span className="tick">{on && <Icon n="check" s={12} />}</span><span className="grow">{i.label}{i.note && <small>{i.note}</small>}</span></button> })}</div></div>
 }
 /** Az seçenekli, tek tıkla değişen seçim. */
-export const Segments = ({ label, tour, value, items, onChange }: { label: string; tour?: string; value: string; items: { id: string; label: string; icon?: string }[]; onChange: (id: string) => void }) => <div className="segments" role="group" aria-label={label} data-tour={tour}>{items.map((i) => <button type="button" key={i.id} aria-pressed={i.id === value} aria-label={i.icon && i.label} title={i.icon && i.label} onClick={() => onChange(i.id)}>{i.icon ? <Icon n={i.icon} /> : i.label}</button>)}</div>
+export const Segments = ({ label, tour, value, items, onChange }: { label: string; tour?: string; value: string; items: { id: string; label: string; icon?: string; name?: string }[]; onChange: (id: string) => void }) => <div className="segments" role="group" aria-label={label} data-tour={tour}>{items.map((i) => <button type="button" key={i.id} aria-pressed={i.id === value} aria-label={i.name ?? (i.icon && i.label)} title={i.name ?? (i.icon && i.label)} onClick={() => onChange(i.id)}>{i.icon ? <Icon n={i.icon} /> : i.label}</button>)}</div>
 export const levelOptions = () => (['trace', 'debug', 'info', 'warn', 'error'] as const).map((l) => ({ value: l, label: t('andUp').replace('{l}', l) }))
 export const key = (k: string) => k as Key

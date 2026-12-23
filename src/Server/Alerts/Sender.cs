@@ -125,10 +125,25 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
         await s.DisconnectAsync(true, cts.Token);
     }
 
+    /// <summary>OpenTelemetry birimleriyle okunur sayı: "By" bayttır, "{istek}" sayılan şeyin adıdır, "1" birimsizdir.</summary>
+    internal static string Amount(double v, string unit, string language)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (unit == "By")
+        {
+            string[] names = language == "fr" ? ["o", "Ko", "Mo", "Go", "To"] : ["B", "KB", "MB", "GB", "TB"];
+            var i = 0;
+            while (Math.Abs(v) >= 1000 && i < names.Length - 1) { v /= 1000; i++; }
+            return v.ToString("0.#", inv) + " " + names[i];
+        }
+        var u = unit is "1" ? "" : unit.Replace("{", "").Replace("}", "");
+        return v.ToString("0.###", inv) + (u.Length == 0 ? "" : u == "%" ? "%" : " " + u);
+    }
+
     internal static Outgoing Render(Notice n, General g)
     {
         var d = n.Data;
-        string L(string en, string tr) => g.Language == "tr" ? tr : en;
+        string L(string en, string tr, string zh, string fr) => g.Language switch { "tr" => tr, "zh" => zh, "fr" => fr, _ => en };
         var where = (d.Project is "" or "*" ? "" : d.Project + "/") + d.Service + (d.Env.Length > 0 ? $" ({d.Env})" : "");
         var lines = new List<string>();
         string title, path = "";
@@ -139,58 +154,59 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
         {
             case "new_error":
                 var ps = d.Patterns ?? [];
-                title = ps.Length == 1 ? L($"New error in {where}", $"Yeni hata: {where}") : L($"{ps.Length} new errors in {where}", $"{ps.Length} yeni hata: {where}");
+                title = ps.Length == 1 ? L($"New error in {where}", $"Yeni hata: {where}", $"{where} 出现新错误", $"Nouvelle erreur dans {where}") : L($"{ps.Length} new errors in {where}", $"{ps.Length} yeni hata: {where}", $"{where} 出现 {ps.Length} 个新错误", $"{ps.Length} nouvelles erreurs dans {where}");
                 foreach (var p in ps.Take(5)) lines.Add($"{(p.ExceptionType.Length > 0 ? p.ExceptionType + ": " : "")}{(p.Template.Length > 300 ? p.Template[..300] + "…" : p.Template)} (×{p.Count}{(p.Version.Length > 0 ? ", " + p.Version : "")})");
-                if (ps.Length > 5) lines.Add(L($"and {ps.Length - 5} more", $"ve {ps.Length - 5} tane daha"));
+                if (ps.Length > 5) lines.Add(L($"and {ps.Length - 5} more", $"ve {ps.Length - 5} tane daha", $"还有 {ps.Length - 5} 个", $"et {ps.Length - 5} de plus"));
                 path = ps.Length == 1 ? "/patterns/" + ps[0].Id + (d.Project.Length > 0 ? "?project=" + d.Project : "") : "/incident?" + Q(("project", d.Project == "*" ? "" : Project.Shown(d.Project)), ("service", d.Service), ("env", d.Env), ("from", At(d.From)), ("to", At(d.To)));
                 break;
             case "regressed" or "assigned":
                 var list = d.Patterns ?? [];
-                title = d.Kind == "assigned" ? L($"{d.Detail} assigned you an error in {where}", $"{d.Detail} size bir hata atadı: {where}") : L($"A resolved error is back in {where}", $"Çözülen hata geri geldi: {where}");
+                title = d.Kind == "assigned" ? L($"{d.Detail} assigned you an error in {where}", $"{d.Detail} size bir hata atadı: {where}", $"{d.Detail} 将 {where} 的一个错误指派给你", $"{d.Detail} vous a attribué une erreur dans {where}") : L($"A resolved error is back in {where}", $"Çözülen hata geri geldi: {where}", $"{where} 中已解决的错误再次出现", $"Une erreur résolue est revenue dans {where}");
                 foreach (var p in list.Take(5)) lines.Add($"{(p.ExceptionType.Length > 0 ? p.ExceptionType + ": " : "")}{(p.Template.Length > 300 ? p.Template[..300] + "…" : p.Template)}{(p.Version.Length > 0 ? $" ({p.Version})" : "")}");
                 path = list.Length > 0 ? "/patterns/" + list[0].Id + (d.Project.Length > 0 ? "?project=" + d.Project : "") : "/patterns";
                 break;
             case "metric_above" or "metric_below":
-                title = n.Status == "resolved" ? L($"Back to normal: {d.Rule}", $"Normale döndü: {d.Rule}") : d.Rule;
-                var what = d.Metric.Length > 0 ? d.Metric : L("Request duration", "İstek süresi") + (d.Agg.Length > 0 ? $" ({d.Agg})" : "");
-                var unit = d.Metric.Length > 0 ? "" : " ms";
-                lines.Add(L($"{what}: {F(d.Count)}{unit} over the last {d.Minutes} minutes, limit {F(d.Threshold)}{unit}", $"{what}: son {d.Minutes} dakikada {F(d.Count)}{unit}, sınır {F(d.Threshold)}{unit}"));
+                title = n.Status == "resolved" ? L($"Back to normal: {d.Rule}", $"Normale döndü: {d.Rule}", $"已恢复正常：{d.Rule}", $"Retour à la normale : {d.Rule}") : d.Rule;
+                var what = d.Metric.Length > 0 ? d.Metric : L("Request duration", "İstek süresi", "请求耗时", "Durée des requêtes") + (d.Agg.Length > 0 ? $" ({d.Agg})" : "");
+                var rate = d.Unit.EndsWith("/min") ? L(" per minute", " / dakika", "/分钟", " par minute") : "";
+                string V(double v) => Amount(v, d.Metric.Length > 0 ? d.Unit.Replace("/min", "") : "ms", g.Language) + rate;
+                lines.Add(L($"{what}: {V(d.Count)} over the last {d.Minutes} minutes, limit {V(d.Threshold)}", $"{what}: son {d.Minutes} dakikada {V(d.Count)}, sınır {V(d.Threshold)}", $"{what}：最近 {d.Minutes} 分钟为 {V(d.Count)}，阈值 {V(d.Threshold)}", $"{what} : {V(d.Count)} sur {d.Minutes} minutes, seuil {V(d.Threshold)}"));
                 path = "/services?" + Q(("project", d.Project == "*" ? "" : Project.Shown(d.Project)), ("from", At(d.From)), ("to", At(d.To)));
                 break;
             case "above" or "below":
-                title = n.Status == "resolved" ? L($"Back to normal: {d.Rule}", $"Normale döndü: {d.Rule}") : d.Rule;
-                lines.Add(d.Kind == "above" ? L($"{F(d.Count)} lines in the last {d.Minutes} minutes, limit {F(d.Threshold)}", $"Son {d.Minutes} dakikada {F(d.Count)} satır, sınır {F(d.Threshold)}") : L($"Only {F(d.Count)} lines in the last {d.Minutes} minutes, expected at least {F(d.Threshold)}", $"Son {d.Minutes} dakikada yalnızca {F(d.Count)} satır, en az {F(d.Threshold)} bekleniyordu"));
-                if (d.Query.Length > 0) lines.Add(L("Search: ", "Arama: ") + d.Query);
-                if (d.Sample.Length > 0 && n.Status != "resolved") lines.Add(L("Last line: ", "Son satır: ") + d.Sample);
+                title = n.Status == "resolved" ? L($"Back to normal: {d.Rule}", $"Normale döndü: {d.Rule}", $"已恢复正常：{d.Rule}", $"Retour à la normale : {d.Rule}") : d.Rule;
+                lines.Add(d.Kind == "above" ? L($"{F(d.Count)} lines in the last {d.Minutes} minutes, limit {F(d.Threshold)}", $"Son {d.Minutes} dakikada {F(d.Count)} satır, sınır {F(d.Threshold)}", $"最近 {d.Minutes} 分钟内 {F(d.Count)} 行，阈值 {F(d.Threshold)}", $"{F(d.Count)} lignes en {d.Minutes} minutes, seuil {F(d.Threshold)}") : L($"Only {F(d.Count)} lines in the last {d.Minutes} minutes, expected at least {F(d.Threshold)}", $"Son {d.Minutes} dakikada yalnızca {F(d.Count)} satır, en az {F(d.Threshold)} bekleniyordu", $"最近 {d.Minutes} 分钟内仅 {F(d.Count)} 行，预期至少 {F(d.Threshold)} 行", $"Seulement {F(d.Count)} lignes en {d.Minutes} minutes, au moins {F(d.Threshold)} attendues"));
+                if (d.Query.Length > 0) lines.Add(L("Search: ", "Arama: ", "搜索：", "Recherche : ") + d.Query);
+                if (d.Sample.Length > 0 && n.Status != "resolved") lines.Add(L("Last line: ", "Son satır: ", "最后一行：", "Dernière ligne : ") + d.Sample);
                 path = "/logs?" + Q(("project", d.Project == "*" ? "" : Project.Shown(d.Project)), ("q", d.Service.Length > 0 ? $"service = \"{d.Service}\"" + (d.Query.Length > 0 ? $" and ({d.Query})" : "") : d.Query), ("from", At(d.From)), ("to", At(d.To)));
                 break;
             case "test":
-                title = L($"Test message from {Settings.Brand}", $"{Settings.Brand} deneme mesajı");
-                lines.Add(L("This channel works. Alerts will arrive here.", "Bu kanal çalışıyor. Uyarılar buraya gelecek."));
+                title = L($"Test message from {Settings.Brand}", $"{Settings.Brand} deneme mesajı", $"来自 {Settings.Brand} 的测试消息", $"Message de test de {Settings.Brand}");
+                lines.Add(L("This channel works. Alerts will arrive here.", "Bu kanal çalışıyor. Uyarılar buraya gelecek.", "该渠道可用，告警会发送到这里。", "Ce canal fonctionne. Les alertes arriveront ici."));
                 path = "/alerts";
                 break;
             default:
                 title = (d.Problem, n.Status) switch
                 {
-                    ("database", "resolved") => L("The database is reachable again", "Veritabanına yeniden ulaşılıyor"),
-                    ("database", _) => L("The log database is not reachable", "Log veritabanına ulaşılamıyor"),
-                    ("queue", "resolved") => L("The log queue is back to normal", "Log kuyruğu normale döndü"),
-                    ("queue", _) => L("The log queue is filling up", "Log kuyruğu doluyor"),
-                    ("disk", "resolved") => L("The database disk has room again", "Veritabanı diskinde yeniden yer var"),
-                    ("disk", _) => L($"The database disk is {d.Detail} full", $"Veritabanı diski %{d.Detail.TrimEnd('%')} dolu"),
-                    ("backup", _) => L("The backup failed", "Yedek alınamadı"),
-                    ("quota", _) => L($"The API key {d.Detail} reached its limit", $"{d.Detail} anahtarı sınırına ulaştı"),
-                    ("rejected", _) => L("The database refused some lines", "Veritabanı bazı satırları kabul etmedi"),
-                    _ => L($"A notification could not be sent: {d.Rule}", $"Bildirim gönderilemedi: {d.Rule}"),
+                    ("database", "resolved") => L("The database is reachable again", "Veritabanına yeniden ulaşılıyor", "数据库已恢复连接", "La base de données est de nouveau joignable"),
+                    ("database", _) => L("The log database is not reachable", "Log veritabanına ulaşılamıyor", "无法连接日志数据库", "La base de données des logs est injoignable"),
+                    ("queue", "resolved") => L("The log queue is back to normal", "Log kuyruğu normale döndü", "日志队列已恢复正常", "La file des logs est revenue à la normale"),
+                    ("queue", _) => L("The log queue is filling up", "Log kuyruğu doluyor", "日志队列即将写满", "La file des logs se remplit"),
+                    ("disk", "resolved") => L("The database disk has room again", "Veritabanı diskinde yeniden yer var", "数据库磁盘空间已恢复", "Le disque de la base a de nouveau de la place"),
+                    ("disk", _) => L($"The database disk is {d.Detail} full", $"Veritabanı diski %{d.Detail.TrimEnd('%')} dolu", $"数据库磁盘已用 {d.Detail}", $"Le disque de la base est plein à {d.Detail}"),
+                    ("backup", _) => L("The backup failed", "Yedek alınamadı", "备份失败", "La sauvegarde a échoué"),
+                    ("quota", _) => L($"The API key {d.Detail} reached its limit", $"{d.Detail} anahtarı sınırına ulaştı", $"API 密钥 {d.Detail} 已达到限额", $"La clé API {d.Detail} a atteint sa limite"),
+                    ("rejected", _) => L("The database refused some lines", "Veritabanı bazı satırları kabul etmedi", "数据库拒绝了部分日志行", "La base de données a refusé des lignes"),
+                    _ => L($"A notification could not be sent: {d.Rule}", $"Bildirim gönderilemedi: {d.Rule}", $"通知发送失败：{d.Rule}", $"Une notification n’a pas pu être envoyée : {d.Rule}"),
                 };
-                if (d.Host.Length > 0) lines.Add(L("Server: ", "Sunucu: ") + d.Host);
-                if (d.Problem == "database" && n.Status != "resolved") lines.Add(L("New lines are kept in the disk queue.", "Yeni satırlar disk kuyruğunda tutuluyor."));
-                if (d.Problem == "quota") lines.Add(d.Query == "day" ? L($"{F(d.Threshold)} MB per day. Lines sent with this key are refused until midnight UTC.", $"Günde {F(d.Threshold)} MB. Bu anahtarla gönderilen satırlar gece yarısına (UTC) kadar kabul edilmiyor.") : L($"{F(d.Threshold)} lines per minute. Lines above it are refused for the rest of the minute.", $"Dakikada {F(d.Threshold)} satır. Fazlası dakikanın sonuna kadar kabul edilmiyor."));
+                if (d.Host.Length > 0) lines.Add(L("Server: ", "Sunucu: ", "服务器：", "Serveur : ") + d.Host);
+                if (d.Problem == "database" && n.Status != "resolved") lines.Add(L("New lines are kept in the disk queue.", "Yeni satırlar disk kuyruğunda tutuluyor.", "新的日志行会保存在磁盘队列中。", "Les nouvelles lignes sont gardées dans la file sur disque."));
+                if (d.Problem == "quota") lines.Add(d.Query == "day" ? L($"{F(d.Threshold)} MB per day. Lines sent with this key are refused until midnight UTC.", $"Günde {F(d.Threshold)} MB. Bu anahtarla gönderilen satırlar gece yarısına (UTC) kadar kabul edilmiyor.", $"每天 {F(d.Threshold)} MB。UTC 零点之前，用此密钥发送的日志行会被拒绝。", $"{F(d.Threshold)} Mo par jour. Les lignes envoyées avec cette clé sont refusées jusqu’à minuit UTC.") : L($"{F(d.Threshold)} lines per minute. Lines above it are refused for the rest of the minute.", $"Dakikada {F(d.Threshold)} satır. Fazlası dakikanın sonuna kadar kabul edilmiyor.", $"每分钟 {F(d.Threshold)} 行。超出部分在该分钟内会被拒绝。", $"{F(d.Threshold)} lignes par minute. Au-delà, les lignes sont refusées jusqu’à la fin de la minute."));
                 else if (d.Detail.Length > 0 && d.Problem != "disk" && n.Status != "resolved") lines.Add(d.Detail);
                 path = "/system";
                 break;
         }
 
-        return new($"[{Settings.Brand}] {title}", [.. lines], g.PublicUrl.Length > 0 ? g.PublicUrl + path : "", L($"Open in {Settings.Brand}", $"{Settings.Brand}'da aç"), n);
+        return new($"[{Settings.Brand}] {title}", [.. lines], g.PublicUrl.Length > 0 ? g.PublicUrl + path : "", L($"Open in {Settings.Brand}", $"{Settings.Brand}'da aç", $"在 {Settings.Brand} 中打开", $"Ouvrir dans {Settings.Brand}"), n);
     }
 }

@@ -76,7 +76,7 @@ public static class Explain
             {
                 Model = cfg.Model,
                 MaxTokens = 16000,
-                System = System_ + (r.Language == "tr" ? "\nWrite the answer in Turkish." : ""),
+                System = System_ + (r.Language switch { "tr" => "\nWrite the answer in Turkish.", "zh" => "\nWrite the answer in Simplified Chinese.", "fr" => "\nWrite the answer in French.", _ => "" }),
                 OutputConfig = new BetaOutputConfig { Effort = Effort.Medium },
                 Betas = ["server-side-fallback-2026-07-01"],
                 Fallbacks = new Default(),

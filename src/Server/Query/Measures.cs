@@ -51,6 +51,15 @@ public sealed class Measures(ClickHouse ch, Scope scope)
     public async Task<List<(string Name, double Value)>> Top(Measure m, DateTime from, DateTime to, int limit, CancellationToken ct) =>
         (await Rows(m, from, to, 0, null, limit, ct)).Select(r => (LogQueries.Str(r, "g"), LogQueries.Num(r, "v"))).ToList();
 
+    /// <summary>Metriğin birimi. Sayaçlar dakikadaki artış olarak ölçüldüğü için "/min" ile biter.</summary>
+    public async Task<string> Unit(Measure m, CancellationToken ct)
+    {
+        if (m.Source != "metric") return "";
+        var a = new Dictionary<string, object> { ["name"] = m.Metric };
+        var r = await _ch.Query($"SELECT anyLast(kind) AS kind, anyLast(unit) AS unit FROM {_ch.Db}.metrics WHERE name = {{name:String}} AND ts >= now() - INTERVAL 7 DAY AND {_scope.Sql(a)}", a, ct);
+        return r.Count == 0 ? "" : LogQueries.Str(r[0], "unit") + (LogQueries.Str(r[0], "kind") is "counter" or "delta" ? "/min" : "");
+    }
+
     /// <param name="step">0: bütün aralık tek değer.</param>
     private Task<List<JsonElement>> Rows(Measure m, DateTime from, DateTime to, int step, List<string>? names, int limit, CancellationToken ct)
     {

@@ -81,7 +81,7 @@ export default async function (ok, { port, opened }) {
   await s.send([{ '@mt': 'cart opened', '@tr': T, service: 'web' }]); await s.rows(1, "message = 'cart opened'")
   const list = await until(async () => { const d = (await c.get('/traces?from=1h')).d; return d.length && Number(d[0].spans) === 3 && d })
   ok('traces: list', list && list.length === 1 && list[0].name === 'GET /cart' && Number(list[0].errors) === 1 && Math.round(list[0].duration_ms) === 400 && [...list[0].services].sort().join() === 'db,web', list)
-  ok('traces: filters', (await c.get('/traces?from=1h&minMs=500')).d.length === 0 && (await c.get('/traces?from=1h&operation=GET%20%2Fcart&service=web&query=%2Fcart&sort=slow')).d.length === 1 && (await c.get('/traces?from=1h&query=' + T)).d.length === 1 && (await c.get('/traces?from=1h&errors=true')).d.length === 0)
+  ok('traces: filters', (await c.get('/traces?from=1h&minMs=500')).d.length === 0 && (await c.get('/traces?from=1h&operation=GET%20%2Fcart&service=web&query=%2Fcart&sort=slow')).d.length === 1 && (await c.get('/traces?from=1h&query=' + T)).d.length === 1 && (await c.get('/traces?from=1h&errors=true')).d.length === 1)
   const spans = (await c.get(`/traces/${T}/spans`)).d
   ok('traces: steps', spans.length === 3 && spans[0].parent_id === '' && spans.find((x) => x.service === 'db').status_message === 'timeout' && JSON.parse(spans.find((x) => x.service === 'db').events)[0].name === 'exception', spans)
   ok('traces: personal data is masked', !JSON.stringify(spans).includes('ann@example.com'), spans[0].attrs)

@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 declare const __BRAND__: { name: string; slug: string; envPrefix: string; npmPrefix: string; nugetPrefix: string; pypi: string; mavenGroup: string; javaPackage: string; goModule: string; composer: string; gem: string; crate: string; published: string[] }
 export const brand = __BRAND__
 
 export type Level = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'
 export interface Log {
-  id: string; ts: string; level: Level; service: string; env: string; host: string; version: string; commit: string; pattern_id: string; template: string; message: string
+  id: string; ts: string; level: Level; project: string; service: string; env: string; host: string; version: string; commit: string; pattern_id: string; template: string; message: string
   trace_id: string; span_id: string; exception_type: string; exception: string; source_file: string; source_line: number; source_function: string; duration_ms: number | null; attrs: Record<string, string>
 }
+export interface Issue { status: 'open' | 'resolved' | 'ignored'; until: string | null; assignee: string; assigneeName: string; by: string; changed: string; regressed: string | null; next: boolean }
 export interface Pattern {
-  env: string; service: string; pattern_id: string; template: string; level: Level; exception_type: string; source_file: string; source_line: number; source_function: string
+  project: string; issue?: Issue; env: string; service: string; pattern_id: string; template: string; level: Level; exception_type: string; source_file: string; source_line: number; source_function: string
   first_seen: string; last_seen: string; first_version: string; first_commit: string; total: string; count: string; before: string; expected: number; is_new: number; no_history: number; /** Önceki ve şimdiki pencere, eşit parçalar halinde; ilk split tanesi öncesi */ trend?: number[]; split?: number
 }
-export interface Deploy { service: string; env: string; version: string; commit: string; previousVersion: string; previousCommit: string; time: string; source: string; url: string; message: string; files: string[] }
+export interface Deploy { project: string; service: string; env: string; version: string; commit: string; previousVersion: string; previousCommit: string; time: string; source: string; url: string; message: string; files: string[] }
 export interface Resolution { id: string; patternId: string; service: string; template: string; cause: string; fix: string; commit: string; by: string; time: string }
 export interface Bucket { t: string; level: Level; n: string }
 export interface Histogram { from: string; to: string; step: number; rows: Bucket[] }
@@ -23,10 +24,16 @@ export class ApiError extends Error {
   constructor(status: number, message: string, position?: number) { super(message); this.status = status; this.position = position }
 }
 
+/** Bakılan proje; boşsa hepsi. `in` yalnızca açık sayfaya aittir (bildirimden ya da başka projedeki kayıttan gelinmiştir), `project` sayfadan sayfaya taşınır. */
+export const scope = () => { const p = new URLSearchParams(location.search), v = p.get('in') ?? p.get('project') ?? ''; return v === '*' ? '' : v }
+// Bu uçlarda proje isteğin içinde açıkça yazılır; seçili proje sessizce karışmaz
+const OWN = /^\/(auth|me|users|roles|sso|settings|backups|channels|keys|projects|rules|logs\/purge)\b/
+
 export async function api<T>(path: string, init?: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
   let r: Response
+  const s = OWN.test(path) || /[?&]project=/.test(path) ? '' : scope()
   try {
-    r = await fetch('/api' + path, { method: init?.method ?? 'GET', signal: init?.signal, headers: init?.body ? { 'content-type': 'application/json' } : undefined, body: init?.body ? JSON.stringify(init.body) : undefined })
+    r = await fetch('/api' + path, { method: init?.method ?? 'GET', signal: init?.signal, headers: { ...(init?.body ? { 'content-type': 'application/json' } : {}), ...(s ? { 'x-project': s } : {}) }, body: init?.body ? JSON.stringify(init.body) : undefined })
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e
     throw new ApiError(0, 'offline')
@@ -42,7 +49,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
 /** Yolu değişince yeniden yükler, eski isteği iptal eder. Yeni veri gelene kadar eskisi ekranda kalır. */
 export function useApi<T>(path: string | null, every = 0) {
   const [s, set] = useState<{ data?: T; error?: ApiError; loading: boolean }>({ loading: path !== null })
-  const [n, bump] = useState(0)
+  const [n, bump] = useState(0), project = useScope()
   const quiet = useRef(false), busy = useRef(false)
   useEffect(() => {
     if (path === null) { set({ loading: false }); return }
@@ -51,7 +58,7 @@ export function useApi<T>(path: string | null, every = 0) {
     quiet.current = false; busy.current = true
     api<T>(path, { signal: c.signal }).finally(() => { if (!c.signal.aborted) busy.current = false }).then((data) => set({ data, loading: false }), (error) => { if (error.name !== 'AbortError') set((x) => ({ data: x.data, error, loading: false })) })
     return () => c.abort()
-  }, [path, n])
+  }, [path, n, project])
   useEffect(() => {
     if (!every || path === null) return
     const t = setInterval(() => { if (!document.hidden && !busy.current) { quiet.current = true; bump((x) => x + 1) } }, every)
@@ -64,7 +71,15 @@ export function useApi<T>(path: string | null, every = 0) {
 const listeners = new Set<() => void>()
 const notify = () => listeners.forEach((l) => l())
 window.addEventListener('popstate', notify)
-export function go(url: string, replace = false) { if (url === location.pathname + location.search) return; history[replace ? 'replaceState' : 'pushState'](null, '', url); notify(); if (!replace && !url.startsWith(location.pathname + '?')) document.querySelector('main')?.scrollTo(0, 0) }
+/** Bakılan proje bağlantılarda korunur. Adresinde proje yazan bağlantı kendininkini kullanır; `in=` boşsa atılır. */
+export function carry(url: string) {
+  const u = new URL(url, location.origin), here = new URLSearchParams(location.search)
+  if (!u.searchParams.has('in') && !u.searchParams.has('project')) for (const k of ['in', 'project']) { const v = here.get(k); if (v) u.searchParams.set(k, v) }
+  for (const k of ['in', 'project']) if (u.searchParams.get(k) === '') u.searchParams.delete(k)
+  return u.pathname + u.search
+}
+export const go = (url: string, replace = false) => push(carry(url), replace)
+function push(url: string, replace = false) { if (url === location.pathname + location.search) return; history[replace ? 'replaceState' : 'pushState'](null, '', url); notify(); if (!replace && !url.startsWith(location.pathname + '?')) document.querySelector('main')?.scrollTo(0, 0) }
 export function useLocation() {
   const url = useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, () => location.pathname + location.search)
   const u = new URL(url, location.origin)
@@ -74,8 +89,9 @@ export function setParams(change: Record<string, string | null | undefined>, rep
   const p = new URLSearchParams(location.search)
   for (const [k, v] of Object.entries(change)) if (v) p.set(k, v); else p.delete(k)
   const s = p.toString()
-  go(location.pathname + (s ? '?' + s : ''), replace)
+  push(location.pathname + (s ? '?' + s : ''), replace)
 }
+export const useScope = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, scope)
 export const qs = (o: Record<string, string | number | null | undefined>) => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== null && v !== undefined && v !== '') p.set(k, String(v)); const s = p.toString(); return s ? '?' + s : '' }
 export function useRange(fallback = '1h') { const { params } = useLocation(); return { from: params.get('from') ?? fallback, to: params.get('to') ?? '' } }
 
@@ -100,3 +116,7 @@ export async function copy(text: string) {
   const ok = document.execCommand('copy'); x.remove(); was?.focus()
   if (!ok) throw new Error('copy failed')
 }
+export interface Project { id: string; name: string; description: string; created: string; isDefault: boolean; keys: number; roles: number }
+/** Kişinin görebildiği projeler. Tek proje varken arayüz projeden hiç söz etmez. */
+export const ProjectsCtx = createContext<{ all: Project[]; many: boolean; reload: () => void }>({ all: [], many: false, reload: () => {} })
+export const useProjects = () => useContext(ProjectsCtx)

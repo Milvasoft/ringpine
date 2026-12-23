@@ -1,29 +1,44 @@
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react'
-import { ago, num, setLang, t, tf, useLang, when } from './i18n'
+import { ago, LANGS, num, setLang, t, tf, useLang, when, type Lang } from './i18n'
 import { api, go, qs, useApi, type ApiError } from './lib'
+import { withUnit } from './units'
 import { roleName, send, useMe } from './me'
-import { Bar, Drawer, Empty, Err, Icon, Link, Segments, useDismiss } from './ui'
+import { Bar, Drawer, Empty, Err, Icon, Link, ProjectTag, Segments, useDismiss } from './ui'
 
 export interface Notice {
   id: string; ts: string; rule: string; kind: 'alert' | 'system'; status: 'firing' | 'resolved' | 'event'
-  data: { rule: string; kind: string; service: string; env: string; query: string; count: number; threshold: number; minutes: number; patterns?: { id: string; template: string; count: number; version: string; exceptionType: string }[]; sample: string; problem: string; host: string; detail: string; from?: string; to?: string; channels?: string[] }
+  data: { project?: string; metric?: string; agg?: string; unit?: string; rule: string; kind: string; service: string; env: string; query: string; count: number; threshold: number; minutes: number; patterns?: { id: string; template: string; count: number; version: string; exceptionType: string }[]; sample: string; problem: string; host: string; detail: string; from?: string; to?: string; channels?: string[] }
 }
 export const ruleName = (r: { id: string; name: string }) => (r.id === 'new-errors' && r.name === 'New errors' ? t('rule.newErrors') : r.id === 'server' && r.name === 'Log server trouble' ? t('rule.server') : r.name)
 
-/** Bildirimin okunur hali: başlık, ayrıntı ve gidilecek sayfa. */
-function describe(n: Notice) {
-  const d = n.data, where = d.service + (d.env ? ` (${d.env})` : ''), over = n.status === 'resolved', p = d.patterns ?? []
-  if (d.kind === 'new_error') return { title: p.length === 1 ? tf('n.newOne', { where }) : tf('n.newMany', { where, n: p.length }), code: p[0] && (p[0].exceptionType ? p[0].exceptionType + ': ' : '') + p[0].template, text: '', to: p.length === 1 ? `/patterns/${p[0].id}` : '/incident' + qs({ service: d.service, env: d.env, from: d.from, to: d.to }) }
-  if (d.kind === 'above' || d.kind === 'below') return { title: (over ? t('n.over') + ' ' : '') + ruleName({ id: n.rule, name: d.rule }), text: tf(d.kind === 'above' ? 'n.above' : 'n.below', { n: num(d.count), m: d.minutes, x: num(d.threshold) }), code: over ? '' : d.sample, to: '/logs' + qs({ q: d.query, from: d.from, to: d.to }) }
-  const title = d.problem === 'database' ? t(over ? 'n.dbUp' : 'n.dbDown') : d.problem === 'queue' ? t(over ? 'n.queueOk' : 'n.queue') : d.problem === 'rejected' ? t('n.rejected') : `${t('n.channel')} ${d.rule}`
-  return { title, text: d.host ? `${t('n.host')} ${d.host}` : '', code: over ? '' : d.detail, to: d.problem === 'channel' ? '/settings/channels' : '/system' }
+/** Bildirimin okunur hali: başlık, ayrıntı ve gidilecek sayfa. Bağlantı bildirimin kendi projesinde açılır. */
+function describe(n: Notice): { title: string; text: string; code: string; to: string } {
+  const d = n.data, where = d.service + (d.env ? ` (${d.env})` : ''), over = n.status === 'resolved', p = d.patterns ?? [], place = { in: d.project === '*' ? '*' : d.project || 'default' }
+  const line = p[0] ? (p[0].exceptionType ? p[0].exceptionType + ': ' : '') + p[0].template : '', name = (over ? t('n.over') + ' ' : '') + ruleName({ id: n.rule, name: d.rule })
+  switch (d.kind) {
+    case 'new_error': return { title: p.length === 1 ? tf('n.newOne', { where }) : tf('n.newMany', { where, n: p.length }), code: line, text: '', to: p.length === 1 ? `/patterns/${p[0].id}` + qs(place) : '/incident' + qs({ ...place, service: d.service, env: d.env, from: d.from, to: d.to }) }
+    case 'regressed': return { title: tf('n.regressed', { where }), code: line, text: '', to: p[0] ? `/patterns/${p[0].id}` + qs(place) : '/patterns' }
+    case 'assigned': return { title: tf('n.assigned', { who: d.detail, where }), code: line, text: '', to: p.length === 1 ? `/patterns/${p[0].id}` + qs(place) : '/patterns' + qs({ ...place, state: 'mine' }) }
+    case 'above': case 'below': return { title: name, text: tf(d.kind === 'above' ? 'n.above' : 'n.below', { n: num(d.count), m: d.minutes, x: num(d.threshold) }), code: over ? '' : d.sample, to: '/logs' + qs({ ...place, q: d.service ? `service = ${JSON.stringify(d.service)}` + (d.query ? ` and (${d.query})` : '') : d.query, from: d.from, to: d.to }) }
+    case 'metric_above': case 'metric_below': { const v = (x: number) => withUnit(x, { source: d.metric ? 'metric' : 'duration' }, d.unit ?? ''); return { title: name, text: tf('n.metric', { what: d.metric || `${t('duration')} ${d.agg}`, v: v(d.count), m: d.minutes, x: v(d.threshold) }), code: '', to: '/services' + qs({ ...place, from: d.from, to: d.to }) } }
+  }
+  const host = d.host ? `${t('n.host')} ${d.host}` : ''
+  switch (d.problem) {
+    case 'database': return { title: t(over ? 'n.dbUp' : 'n.dbDown'), text: host, code: over ? '' : d.detail, to: '/system' }
+    case 'queue': return { title: t(over ? 'n.queueOk' : 'n.queue'), text: host, code: over ? '' : d.detail, to: '/system' }
+    case 'disk': return { title: over ? t('n.diskOk') : tf('n.disk', { p: d.detail }), text: host, code: '', to: '/settings/retention' }
+    case 'backup': return { title: t('n.backup'), text: host, code: d.detail, to: '/settings/backups' }
+    case 'quota': return { title: tf('n.quota', { key: d.detail }), text: tf(d.query === 'day' ? 'n.quotaDay' : 'n.quotaMinute', { x: num(d.threshold) }), code: '', to: '/connect?tab=keys' }
+    case 'rejected': return { title: t('n.rejected'), text: host, code: d.detail, to: '/system' }
+    default: return { title: `${t('n.channel')} ${d.rule}`, text: host, code: d.detail, to: '/settings/channels' }
+  }
 }
 export function NoticeLine({ n, fresh = false, onGo }: { n: Notice; fresh?: boolean; onGo?: () => void }) {
-  const x = describe(n), tone = n.status === 'resolved' ? '' : n.data.kind === 'above' || n.data.kind === 'below' || n.data.problem === 'channel' ? 'warn' : 'error'
+  const x = describe(n), tone = n.status === 'resolved' ? '' : /above|below|assigned/.test(n.data.kind) || ['channel', 'disk', 'quota'].includes(n.data.problem) ? 'warn' : 'error'
   return (
     <Link to={x.to} className={'notice' + (fresh ? ' fresh' : '')} onClick={onGo}>
       <i className={'dot ' + tone} aria-hidden="true" />
-      <span className="grow stack" style={{ gap: 2 }}><b className="any">{x.title}{fresh && <span className="vh"> ({t('unread')})</span>}</b>{x.text && <span className="soft">{x.text}</span>}{x.code && <span className="tmpl soft clamp">{x.code}</span>}{!!n.data.channels?.length && <span className="faint">{t('sentTo')} {n.data.channels.join(', ')}</span>}</span>
+      <span className="grow stack" style={{ gap: 2 }}><b className="any">{x.title}{fresh && <span className="vh"> ({t('unread')})</span>}</b>{!!n.data.project && n.data.project !== '*' && <span><ProjectTag id={n.data.project} /></span>}{x.text && <span className="soft">{x.text}</span>}{x.code && <span className="tmpl soft clamp">{x.code}</span>}{!!n.data.channels?.length && <span className="faint">{t('sentTo')} {n.data.channels.join(', ')}</span>}</span>
       <time className="faint nowrap" dateTime={n.ts} title={when(n.ts)}>{ago(n.ts)}</time>
     </Link>
   )
@@ -79,7 +94,7 @@ export function AccountMenu({ theme, setTheme, onSignOut }: { theme: 'auto' | 'l
         <div className="who"><b className="any">{me.name}</b><span className="faint any">{me.roles.map(roleName).join(', ')}</span></div>
         <Link to="/profile" className="opt" data-tour="nav-profile" onClick={close}><Icon n="user" />{t('profile')}</Link>
         <Segments label={t('theme')} tour="nav-theme" value={theme} onChange={(v) => setTheme(v as typeof theme)} items={[{ id: 'auto', label: t('auto'), icon: 'half' }, { id: 'light', label: t('light'), icon: 'sun' }, { id: 'dark', label: t('dark'), icon: 'moon' }]} />
-        <Segments label={t('language')} tour="nav-language" value={lang} onChange={(v) => setLang(v as 'en' | 'tr')} items={[{ id: 'en', label: 'English' }, { id: 'tr', label: 'Türkçe' }]} />
+        <Segments label={t('language')} tour="nav-language" value={lang} onChange={(v) => { setLang(v as Lang).catch(() => {}) }} items={LANGS.map((l) => ({ id: l.id, label: l.short, name: l.name }))} />
         <button className="opt" data-tour="nav-sign-out" onClick={onSignOut}><Icon n="out" />{t('signOut')}</button>
       </div>}
     </div>

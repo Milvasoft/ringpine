@@ -10,9 +10,10 @@ namespace LogServer.Alerts;
 public sealed record NoticePattern(string Id, string Template, long Count, string Version, string ExceptionType);
 
 /// <param name="Project">Boş: hazır proje, "*": birden çok projeyi ilgilendiren bildirim.</param>
+/// <param name="Unit">Metriğin birimi; sayaçlarda sonunda "/min" olur.</param>
 /// <param name="For">Doluysa yalnızca bu kullanıcı görür.</param>
 /// <param name="Problem">Sunucu sorunlarında: database, queue, rejected, channel.</param>
-public sealed record NoticeData(string Rule, string Kind, string Service = "", string Env = "", string Query = "", double Count = 0, double Threshold = 0, int Minutes = 0, NoticePattern[]? Patterns = null, string Sample = "", string Problem = "", string Host = "", string Detail = "", DateTime? From = null, DateTime? To = null, string[]? Channels = null, string Project = "", string Metric = "", string Agg = "", string For = "");
+public sealed record NoticeData(string Rule, string Kind, string Service = "", string Env = "", string Query = "", double Count = 0, double Threshold = 0, int Minutes = 0, NoticePattern[]? Patterns = null, string Sample = "", string Problem = "", string Host = "", string Detail = "", DateTime? From = null, DateTime? To = null, string[]? Channels = null, string Project = "", string Metric = "", string Agg = "", string Unit = "", string For = "");
 
 /// <param name="Kind">alert ya da system</param>
 /// <param name="Status">firing, resolved ya da event (tek seferlik)</param>

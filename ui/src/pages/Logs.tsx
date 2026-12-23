@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LogHistogram } from '../chart'
 import { num, t, tErr, when, type Key } from '../i18n'
-import { addFilter, api, qs, quote, setParams, useApi, useLocation, useRange, useStored, type ApiError, type Deploy, type Histogram, type Log } from '../lib'
+import { addFilter, api, qs, quote, scope, setParams, useApi, useLocation, useRange, useScope, useStored, type ApiError, type Deploy, type Histogram, type Log } from '../lib'
 import { RangePicker } from '../range'
-import { Bar, Empty, Err, Icon, Link, useDismiss } from '../ui'
+import { useCan } from '../me'
+import { Bar, Empty, Err, Icon, Link, Menu, useDismiss } from '../ui'
 import { LogRows, WithLog } from './LogDrawer'
+import { Saved } from './Saved'
 
 interface Page { rows: Log[]; cursor: string | null; partial: boolean; searchedFrom: string }
 const KNOWN = ['level', 'service', 'env', 'host', 'version', 'message', 'exception', 'exception_type', 'trace_id', 'pattern', 'file', 'duration']
@@ -12,7 +14,7 @@ const KNOWN = ['level', 'service', 'env', 'host', 'version', 'message', 'excepti
 export function Logs() {
   const { params } = useLocation()
   const q = params.get('q') ?? '', live = params.get('live') === '1', range = useRange()
-  const [tick, setTick] = useState(0)
+  const [tick, setTick] = useState(0), project = useScope(), can = useCan()
   const [rows, setRows] = useState<Log[]>([]), [page, setPage] = useState<Page | null>(null), [error, setError] = useState<ApiError>(), [busy, setBusy] = useState(false)
   const [skipped, setSkipped] = useState(0), [showFacets, setShowFacets] = useState(false)
   const [sel, setSel] = useState<Log | null>(null)
@@ -29,19 +31,20 @@ export function Logs() {
       const p = await api<Page>('/search' + qs({ query: q, from: range.from, to: to ?? range.to, limit: 200, cursor }), { signal: c.signal })
       setRows((r) => (cursor || to ? [...r, ...p.rows] : p.rows)); setPage(p); setBusy(false)
     } catch (e) { if ((e as Error).name !== 'AbortError') { setError(e as ApiError); setBusy(false) } }
-  }, [q, range.from, range.to])
+  }, [q, range.from, range.to, project])
 
   useEffect(() => { if (live) return; setRows([]); setPage(null); load(); return () => abort.current?.abort() }, [load, live, tick])
   useEffect(() => {
     if (!live) return
     setRows([]); setPage(null); setError(undefined); setSkipped(0); setBusy(false)
-    const s = new EventSource('/api/tail' + qs({ query: q }))
+    const s = new EventSource('/api/tail' + qs({ query: q, project }))
     s.onmessage = (m) => { const d = JSON.parse(m.data) as { rows: Log[]; skipped: number }; setSkipped(d.skipped); setRows((r) => { const seen = new Set(r.slice(0, 1000).map((x) => x.id)); return [...d.rows.filter((x) => !seen.has(x.id)).reverse(), ...r].slice(0, 1000) }) }
     s.onerror = () => { if (s.readyState === EventSource.CLOSED) api('/search' + qs({ query: q, from: '1m', limit: 1 })).catch((e) => setError(e)) }
     return () => s.close()
-  }, [live, q])
+  }, [live, q, project])
 
   const filter = (f: string) => setParams({ q: addFilter(q, f) })
+  const file = (format: string) => '/api/export' + qs({ format, query: q, ...range, limit: 1_000_000, project: scope() })
   const fresh = !q && page && !rows.length && !live
   return (
     <div className="page">
@@ -50,6 +53,8 @@ export function Logs() {
         {!live && <RangePicker tour="logs-range" />}
         <button className="btn" data-tour="logs-live" aria-pressed={live} onClick={() => setParams({ live: live ? null : '1' })}><Icon n={live ? 'stop' : 'live'} />{live ? t('stopLive') : t('live')}</button>
         {!live && <button className="btn icon" data-tour="logs-refresh" aria-label={t('refresh')} onClick={() => setTick(tick + 1)}><Icon n="refresh" /></button>}
+        <Saved page="logs" />
+        {can('logs.export') && !live && <Menu className="btn icon" label={t('download')} icon="download" tour="logs-download" hide disabled={!!error || !rows.length} items={[{ label: 'CSV', note: t('csvNote'), href: file('csv'), tour: 'logs-download-csv' }, { label: 'NDJSON', note: t('ndjsonNote'), href: file('ndjson'), tour: 'logs-download-ndjson' }]}><p className="faint savednone">{t('downloadLimit')}</p></Menu>}
         <button className="btn only-s" aria-expanded={showFacets} onClick={() => setShowFacets(!showFacets)}><Icon n="filter" />{t('filters')}</button>
       </div>
       {error && error.position === undefined && <Err e={error} retry={() => setTick(tick + 1)} />}

@@ -5,11 +5,12 @@ import { setParams, useLocation } from '../lib'
 import { roleName, send, useAct, useMe } from '../me'
 import { Code, Confirm, Drawer, Err, Field, Head, Icon, Switch, useToast } from '../ui'
 import { Pass } from './Login'
+import { Sessions } from './Sessions'
 
 export function Profile() {
   const { me, sso, reload } = useMe(), toast = useToast(), { params } = useLocation(), act = useAct()
   const [name, setName] = useState(me.name), [email, setEmail] = useState(me.email), [open, setOpen] = useState<'password' | 'on' | 'off' | null>(null), [out, setOut] = useState(false), [unlink, setUnlink] = useState<{ id: string; name: string } | null>(null)
-  const code = params.get('sso')
+  const code = params.get('sso'), [version, setVersion] = useState(0)
   useEffect(() => { if (code) { toast(tErr({ message: code })); setParams({ sso: null }, true) } }, [code, toast])
   const own = me.hasPassword || me.fixedPassword
   const save = (body: object) => act.run(async () => { await send('PUT', '/me', body); toast(t('saved')); reload() })
@@ -30,11 +31,12 @@ export function Profile() {
         <div className="card"><header><h2>{t('bell')}</h2></header><div className="body stack" style={{ gap: 4 }}>
           <Switch label={t('showAlerts')} tour="profile-show-alerts" on={!me.hide.includes('alert')} onChange={(on) => save({ hide: on ? me.hide.filter((x) => x !== 'alert') : [...me.hide, 'alert'] })} />
           {me.permissions.includes('system.read') && <Switch label={t('showSystem')} tour="profile-show-system" on={!me.hide.includes('system')} onChange={(on) => save({ hide: on ? me.hide.filter((x) => x !== 'system') : [...me.hide, 'system'] })} />}</div></div>
+        <div className="card"><header><h2>{t('sessions')}</h2></header><div className="body"><Sessions key={version} path="/me/sessions" /></div></div>
       </div>
       {open === 'password' && <ChangePassword onClose={() => setOpen(null)} />}
       {open === 'on' && <TwoStep onClose={() => { setOpen(null); reload() }} />}
       {open === 'off' && <TwoStepOff onClose={() => { setOpen(null); reload() }} />}
-      {out && <Confirm text={t('signOutAllText')} yes={t('signOutAll')} onYes={() => act.run(async () => { await send('POST', '/me/sign-out-everywhere'); toast(t('signOutAllDone')) })} onClose={() => setOut(false)} />}
+      {out && <Confirm text={t('signOutAllText')} yes={t('signOutAll')} onYes={() => act.run(async () => { await send('POST', '/me/sign-out-everywhere'); setVersion((x) => x + 1); toast(t('signOutAllDone')) })} onClose={() => setOut(false)} />}
       {unlink && <Confirm text={tf('unlinkText', { name: unlink.name })} yes={t('unlink')} onYes={() => act.run(async () => { await send('DELETE', `/me/links/${unlink.id}`); reload() })} onClose={() => setUnlink(null)} />}
     </div>
   )

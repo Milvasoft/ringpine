@@ -1,22 +1,37 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { NoticeLine, ruleName, useNotices } from '../Account'
-import { ago, num, t, tf, type Key } from '../i18n'
-import { qs, useApi } from '../lib'
+import { ago, low, num, t, tErr, tf, unit, when, type Key } from '../i18n'
+import { useApi, useProjects } from '../lib'
 import { send, useAct, useCan } from '../me'
-import { Bar, Checks, Confirm, Drawer, Empty, Err, Field, Head, Icon, Link, Select, Switch, useToast } from '../ui'
+import { Bar, Checks, Confirm, Drawer, Empty, Err, Field, Head, Icon, Link, Menu, Select, Switch, useToast, type Item } from '../ui'
+import { typed, unitOf, withUnit, type Metric } from '../units'
 import { kindName } from './Channels'
+import { MeasureFields, type Measure } from './Dashboards'
+import { later } from './Issue'
+import { EnvField, ProjectField, ServiceField, usePlaces } from './Places'
 
-type Kind = 'new_error' | 'above' | 'below' | 'system'
-interface R { id: string; name: string; kind: Kind; enabled: boolean; query: string; service: string; env: string; threshold: number; minutes: number; channels: string[]; status: string | null; last: string | null }
+type Kind = 'new_error' | 'above' | 'below' | 'metric_above' | 'metric_below' | 'system'
+const metric = (k: Kind) => k === 'metric_above' || k === 'metric_below'
+interface R { mine: boolean; project: string | null; mutedUntil: string | null; measure: Measure | null; id: string; name: string; kind: Kind; enabled: boolean; query: string; service: string; env: string; threshold: number; minutes: number; channels: string[]; status: string | null; last: string | null }
 interface Ch { id: string; name: string; kind: 'email'; enabled: boolean }
 
-const condition = (r: R) => r.kind === 'system' ? t('cond.system') : r.kind === 'new_error' ? t('cond.new') + (r.service || r.env ? ` · ${[r.service, r.env].filter(Boolean).join(', ')}` : '') : tf(r.kind === 'above' ? 'cond.above' : Number(r.threshold) === 1 ? 'cond.none' : 'cond.below', { x: num(r.threshold), m: num(r.minutes) })
+const condition = (r: R, metrics: Metric[]) => {
+  if (r.kind === 'system') return t('cond.system')
+  if (r.kind === 'new_error') return t('cond.new')
+  if (!r.measure) return tf(r.kind === 'above' ? 'cond.above' : Number(r.threshold) === 1 ? 'cond.none' : 'cond.below', { x: num(r.threshold), m: num(r.minutes) })
+  const m = r.measure, u = unitOf(metrics.find((x) => x.name === m.metric))
+  return tf(r.kind === 'metric_above' ? 'cond.metricAbove' : 'cond.metricBelow', { what: m.source === 'duration' ? `${t('duration')} ${m.agg || 'p95'}` : m.metric, x: withUnit(Number(r.threshold), m, u), m: num(r.minutes) })
+}
+const muted = (r: R) => !!r.mutedUntil && Date.parse(r.mutedUntil) > Date.now()
 
 const on = (r: R) => r.enabled && r.status === 'firing'
 
 export function Alerts() {
   const can = useCan(), write = can('alerts.write'), r = useApi<R[]>('/rules', 15_000), ch = useApi<Ch[]>(write ? '/channels' : null), [edit, setEdit] = useState<R | 'new' | null>(null), act = useAct()
-  const { r: list, all, more, busy, err } = useNotices()
+  const { r: list, all, more, busy, err } = useNotices(), projects = useProjects(), metrics = useApi<Metric[]>(r.data?.some((x) => x.measure?.metric) ? '/metrics?from=7d' : null)
+  const place = (x: R) => [projects.many && x.kind !== 'system' && (x.project ? projects.all.find((p) => p.id === x.project)?.name ?? x.project : t('allProjects')), x.service, x.env || x.measure?.env].filter(Boolean).join(', ')
+  const mute = (x: R, ms: number | null) => act.run(async () => { await send('PUT', `/rules/${x.id}/mute`, { until: ms && later(ms) }); r.reload() })
+  const muteItems = (x: R): (Item | null)[] => [...([['for1h', 1], ['for8h', 8], ['for1d', 24], ['for7d', 168]] as [Key, number][]).map(([k, h]) => ({ label: t(k), run: () => mute(x, h * 3600e3) })), ...(muted(x) ? [null, { label: t('unmute'), run: () => mute(x, null) }] : [])]
   const flip = (x: R) => act.run(async () => { await send('PUT', `/rules/${x.id}`, { ...x, enabled: !x.enabled }); r.reload() })
   const via = (x: R) => x.channels.map((id) => ch.data?.find((c) => c.id === id)?.name).filter(Boolean).join(', ')
   return (
@@ -26,50 +41,56 @@ export function Alerts() {
       <div className="two">
         <div className="card"><header><h2>{t('alertRules')}</h2></header><Bar on={r.loading} />{r.data && (r.data.length ? [...r.data].sort((a, b) => Number(on(b)) - Number(on(a)) || ruleName(a).localeCompare(ruleName(b))).map((x) => (
           <div key={x.id} className="item row rule">
-            <div className="grow stack" style={{ gap: 3 }}><div className="row wrap" style={{ gap: '2px 8px' }}>{write ? <button className="link plain" onClick={() => setEdit(x)}>{ruleName(x)}</button> : <b>{ruleName(x)}</b>}{on(x) && <span className={'tag ' + (x.kind === 'system' ? 'new' : 'grew')}>{t('firing')}</span>}</div>
-              <span className="soft">{condition(x)}</span>{x.query && <span className="tmpl soft any">{x.query}</span>}
+            <div className="grow stack" style={{ gap: 3 }}><div className="row wrap" style={{ gap: '2px 8px' }}>{x.mine ? <button className="link plain" onClick={() => setEdit(x)}>{ruleName(x)}</button> : <b>{ruleName(x)}</b>}{on(x) && <span className={'tag ' + (x.kind === 'system' ? 'new' : 'grew')}>{t('firing')}</span>}{muted(x) && <span className="tag">{tf('mutedUntil', { t: when(x.mutedUntil!) })}</span>}</div>
+              <span className="soft">{condition(x, metrics.data ?? [])}{place(x) && <span className="faint"> · {place(x)}</span>}</span>{x.query && <span className="tmpl soft any">{x.query}</span>}
               <span className="faint">{x.last ? tf('lastFired', { ago: ago(x.last) }) : t('neverFired')}{write && ch.data && ` · ${via(x) || t('bellOnly')}`}</span></div>
-            {write && <button type="button" role="switch" className="switch" aria-checked={x.enabled} aria-label={`${ruleName(x)}: ${t('enabled')}`} disabled={act.busy} onClick={() => flip(x)}><i /></button>}
+            {x.mine && <Menu className="btn ghost small icon" label={`${t('mute')}: ${ruleName(x)}`} icon="mute" tour="rule-mute" hide items={muteItems(x)} />}
+            {x.mine && <button type="button" role="switch" className="switch" aria-checked={x.enabled} aria-label={`${ruleName(x)}: ${t('enabled')}`} disabled={act.busy} onClick={() => flip(x)}><i /></button>}
           </div>)) : <Empty title={t('noRules')} text={t('noRulesText')} />)}</div>
         <div className="card"><header><h2>{t('history')}</h2></header><Bar on={list.loading} />{(list.error ?? err) && <div className="body"><Err e={(list.error ?? err)!} retry={list.reload} /></div>}
           {list.data && (all.length ? <div className="notices">{all.map((n) => <NoticeLine key={n.id} n={n} />)}</div> : <Empty title={t('noNotices')} text={t('noNoticesText')} />)}
           {more && <div className="body"><button className="btn" disabled={busy} onClick={more}>{t('more')}</button></div>}</div>
       </div>
-      {edit && <Form r={edit === 'new' ? null : edit} system={!!r.data?.some((x) => x.kind === 'system')} channels={ch.data ?? []} onSaved={r.reload} onClose={() => setEdit(null)} />}
+      {edit && (edit === 'new' || !edit.measure?.metric || !metrics.loading) && <Form r={edit === 'new' ? null : edit} known={metrics.data ?? []} system={!!r.data?.some((x) => x.kind === 'system')} channels={ch.data ?? []} onSaved={r.reload} onClose={() => setEdit(null)} />}
     </div>
   )
 }
 
 const MINUTES = [1, 5, 10, 15, 30, 60, 180, 360, 720, 1440]
-function Form({ r, system, channels, onSaved, onClose }: { r: R | null; system: boolean; channels: Ch[]; onSaved: () => void; onClose: () => void }) {
-  const can = useCan(), first = { name: r ? ruleName(r) : '', kind: r?.kind ?? ('above' as Kind), enabled: r?.enabled ?? true, query: r?.query ?? 'level >= error', service: r?.service ?? '', env: r?.env ?? '', threshold: String(r?.threshold ?? 100), minutes: r?.minutes ?? 5, channels: r?.channels ?? [] }
-  const [v, setV] = useState(first), [done, setDone] = useState(false), [del, setDel] = useState(false), [seen, setSeen] = useState<{ now: number; min: number; max: number } | string>(), act = useAct(), toast = useToast()
-  const services = useApi<{ service: string; env: string }[]>('/services' + qs({ from: '7d' })), counts = v.kind === 'above' || v.kind === 'below', dirty = !done && JSON.stringify(v) !== JSON.stringify(first)
-  const set = (x: Partial<typeof v>) => setV({ ...v, ...x }), body = () => ({ ...v, threshold: Number(v.threshold) || 0 })
+function Form({ r, known, system, channels, onSaved, onClose }: { r: R | null; known: Metric[]; system: boolean; channels: Ch[]; onSaved: () => void; onClose: () => void }) {
+  const can = useCan(), here = new URLSearchParams(location.search).get('project') ?? '', { all: projects, many } = useProjects()
+  const first = useMemo(() => ({ name: r ? ruleName(r) : '', kind: r?.kind ?? ('above' as Kind), enabled: r?.enabled ?? true, query: r?.query ?? 'level >= error', project: r?.project ?? here, service: r?.service ?? '', env: r?.env ?? '', threshold: String(Number(r?.threshold ?? 100) / typed(unitOf(known.find((x) => x.name === r?.measure?.metric))).scale), minutes: r?.minutes ?? 5, channels: r?.channels ?? [], measure: r?.measure ?? ({ source: 'duration', query: '', metric: '', agg: 'p95', service: '', env: '', group: '' } as Measure) }), []) // eslint-disable-line
+  const [v, setV] = useState(first), [done, setDone] = useState(false), [del, setDel] = useState(false), [seen, setSeen] = useState<{ now: number | null; min: number | null; max: number | null } | string>(), act = useAct(), toast = useToast()
+  const counts = v.kind === 'above' || v.kind === 'below', measures = metric(v.kind), dirty = !done && JSON.stringify(v) !== JSON.stringify(first), places = usePlaces(v.project), metrics = useApi<Metric[]>(measures ? `/metrics?from=7d${v.project ? `&project=${v.project}` : ''}` : null)
+  const set = (x: Partial<typeof v>) => setV({ ...v, ...x }), m = v.measure, mUnit = m.source === 'metric' ? unitOf([...(metrics.data ?? []), ...known].find((x) => x.name === m.metric)) : '', limit = typed(mUnit), number = Number(v.threshold.replace(',', '.')) * (measures ? limit.scale : 1), body = () => ({ ...v, name: v.name.trim() || '-', threshold: number || 0, project: v.kind === 'system' ? null : v.project || null, measure: measures ? m : null })
+  const show = (x: number | null) => (x === null ? '–' : measures ? withUnit(x, m, mUnit) : num(x)), ready = !measures || m.source !== 'metric' || !!m.metric
   // Yazma durunca ölçülür; eşik seçmek için bugünkü sayılar gösterilir
+  const asked = JSON.stringify([v.kind, v.query, v.minutes, v.project, v.service, measures && m])
   useEffect(() => {
     setSeen(undefined)
-    if (!counts) return
+    if ((!counts && !measures) || !ready) return
     let live = true
-    const x = setTimeout(() => send<{ now: number; min: number; max: number }>('POST', '/rules/preview', { kind: 'above', query: v.query, threshold: 1, minutes: v.minutes }).then((d) => live && setSeen(d), (e) => live && setSeen(`${t('queryError')}: ${e.message}`)), 500)
+    const x = setTimeout(() => send<{ now: number | null; min: number | null; max: number | null }>('POST', '/rules/preview', { ...body(), channels: [], threshold: 1 }).then((d) => live && setSeen(d), (e) => live && setSeen(`${t('queryError')}: ${tErr(e)}`)), 500)
     return () => { live = false; clearTimeout(x) }
-  }, [counts, v.query, v.minutes])
+  }, [asked]) // eslint-disable-line
   const save = async (close: () => void) => { if (await act.run(() => (r ? send('PUT', `/rules/${r.id}`, body()) : send('POST', '/rules', body())))) { setDone(true); toast(t('saved')); onSaved(); close() } }
-  const pick = (list: string[], now: string) => [...new Set([...list, now])].filter(Boolean).sort().map((s) => ({ value: s, label: s }))
   let shut = () => {}
   return (
     <Drawer title={r ? ruleName(r) : t('newRule')} dirty={dirty} onClose={onClose} actions={r && <button className="btn ghost icon" data-tour-act="never" aria-label={t('remove')} onClick={() => setDel(true)}><Icon n="trash" /></button>}
-      footer={(close) => { shut = close; return <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="rule-save" disabled={act.busy || !v.name.trim() || (counts && typeof seen === 'string') || (!!r && !dirty)} onClick={() => save(close)}>{r ? t('save') : t('create')}</button></> }}>
+      footer={(close) => { shut = close; return <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="rule-save" disabled={act.busy || !v.name.trim() || typeof seen === 'string' || !ready || ((counts || measures) && !Number.isFinite(number)) || v.threshold === '' || (!!r && !dirty)} onClick={() => save(close)}>{r ? t('save') : t('create')}</button></> }}>
       <div className="stack" data-tour-scope="rule-form" style={{ gap: 16 }}>{act.err && <Err e={act.err} />}
         <Field label={t('name')}>{(id) => <input id={id} className="input" data-autofocus data-tour="rule-name" autoComplete="off" maxLength={100} placeholder={t('ruleNameHint')} value={v.name} onChange={(e) => set({ name: e.target.value })} />}</Field>
-        {r?.kind !== 'system' && <Field label={t('ruleKind')}>{(id) => <Select id={id} label={t('ruleKind')} tour="rule-kind" width="100%" value={v.kind} onChange={(k) => set({ kind: k as Kind })} options={(['new_error', 'above', 'below', ...(system ? [] : ['system'])] as Kind[]).map((k) => ({ value: k, label: t(`kind.${k}` as Key) }))} />}</Field>}
+        {r?.kind !== 'system' && <Field label={t('ruleKind')}>{(id) => <Select id={id} label={t('ruleKind')} tour="rule-kind" width="100%" value={v.kind} onChange={(k) => set({ kind: k as Kind })} options={(['new_error', 'above', 'below', 'metric_above', 'metric_below', ...(system ? [] : ['system'])] as Kind[]).map((k) => ({ value: k, label: t(`kind.${k}` as Key) }))} />}</Field>}
         {v.kind === 'system' && <p className="note">{t('systemRuleText')}</p>}
-        {v.kind === 'new_error' && <div className="pair even"><Field label={t('service')}>{(id) => <Select id={id} label={t('service')} tour="rule-service" width="100%" value={v.service} onChange={(service) => set({ service })} options={[{ value: '', label: t('allServices') }, ...pick(services.data?.map((s) => s.service) ?? [], v.service)]} />}</Field><Field label={t('env')}>{(id) => <Select id={id} label={t('env')} tour="rule-env" width="100%" value={v.env} onChange={(env) => set({ env })} options={[{ value: '', label: t('allEnvs') }, ...pick(services.data?.map((s) => s.env) ?? [], v.env)]} />}</Field></div>}
-        {counts && <>
-          <Field label={t('ruleQuery')} tip={t('ruleQueryTip')} error={typeof seen === 'string' ? seen : undefined}>{(id) => <input id={id} className="input mono" data-tour="rule-query" autoComplete="off" spellCheck={false} maxLength={2000} placeholder="service = checkout and level >= error" aria-invalid={typeof seen === 'string'} value={v.query} onChange={(e) => set({ query: e.target.value })} />}</Field>
-          <div className="pair even"><Field label={t(v.kind === 'above' ? 'moreThan' : 'fewerThan')}>{(id) => <input id={id} className="input" data-tour="rule-threshold" autoComplete="off" inputMode="numeric" value={v.threshold} onChange={(e) => set({ threshold: e.target.value.replace(/\D/g, '').slice(0, 12) })} />}</Field><Field label={t('within')}>{(id) => <Select id={id} label={t('within')} tour="rule-minutes" width="100%" value={String(v.minutes)} onChange={(m) => set({ minutes: Number(m) })} options={[...new Set([...MINUTES, v.minutes])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: m < 60 ? tf('minutesN', { n: m }) : tf('hoursN', { n: num(m / 60) }) }))} />}</Field></div>
-          <p className="soft" role="status">{seen && typeof seen !== 'string' ? tf('previewText', { now: num(seen.now), min: num(seen.min), max: num(seen.max) }) : typeof seen === 'string' ? '' : t('measuring')}</p></>}
-        {channels.length ? <Checks label={t('sendTo')} tip={t('sendToTip')} tour="rule-channels" value={v.channels} onChange={(x) => set({ channels: x })} items={channels.map((c) => ({ id: c.id, label: c.name, note: kindName(c.kind) + (c.enabled ? '' : `, ${t('switchedOff').toLocaleLowerCase()}`) }))} /> : <p className="note">{t('noChannelsYet')} {can('settings.manage') && <Link className="link" to="/settings/channels">{t('addChannel')}</Link>}</p>}
+        {v.kind !== 'system' && <><ProjectField tour="rule-project" value={v.project} onChange={(project) => set({ project })} all={!many || projects.length > 1} />
+          {v.kind === 'new_error' || measures ? <div className="pair even"><ServiceField tour="rule-service" list={places.services} value={v.service} onChange={(service) => set({ service })} /><EnvField tour="rule-env" list={places.envs} value={measures ? m.env : v.env} onChange={(env) => set(measures ? { measure: { ...m, env } } : { env })} /></div> : <ServiceField tour="rule-service" list={places.services} value={v.service} onChange={(service) => set({ service })} />}</>}
+        {measures && <MeasureFields m={m} set={(x) => set({ measure: { ...m, ...x } })} tour="rule" sources={['duration', 'metric']} metrics={metrics.data ?? []} />}
+        {counts && <Field label={t('ruleQuery')} tip={t('ruleQueryTip')} error={typeof seen === 'string' ? seen : undefined}>{(id) => <input id={id} className="input mono" data-tour="rule-query" autoComplete="off" spellCheck={false} maxLength={2000} placeholder="service = checkout and level >= error" aria-invalid={typeof seen === 'string'} value={v.query} onChange={(e) => set({ query: e.target.value })} />}</Field>}
+        {(counts || measures) && <>
+          <div className="pair even"><Field label={counts ? t(v.kind === 'above' ? 'moreThan' : 'fewerThan') : t(v.kind === 'metric_above' ? 'above' : 'below') + (m.source === 'duration' ? ' (ms)' : limit.label ? ` (${limit.label})` : '')}>{(id) => <input id={id} className="input" data-tour="rule-threshold" autoComplete="off" inputMode={counts ? 'numeric' : 'decimal'} value={v.threshold} onChange={(e) => set({ threshold: e.target.value.replace(counts ? /\D/g : /[^\d.,-]/g, '').slice(0, 18) })} />}</Field><Field label={t('within')}>{(id) => <Select id={id} label={t('within')} tour="rule-minutes" width="100%" value={String(v.minutes)} onChange={(x) => set({ minutes: Number(x) })} options={[...new Set([...MINUTES, v.minutes])].sort((x, y) => x - y).map((x) => ({ value: String(x), label: x < 60 || x % 60 ? unit(x, 'minute') : unit(x / 60, 'hour') }))} />}</Field></div>
+          {measures && typeof seen === 'string' && <p className="err" role="alert">{seen}</p>}
+          <p className="soft" role="status">{seen && typeof seen !== 'string' ? (measures && seen.now === null && seen.min === null ? t('noMeasure') : tf(measures ? 'previewMeasure' : 'previewText', { now: show(seen.now), min: show(seen.min), max: show(seen.max) })) : typeof seen === 'string' || !ready ? '' : t('measuring')}</p></>}
+        {channels.length ? <Checks label={t('sendTo')} tip={t('sendToTip')} tour="rule-channels" value={v.channels} onChange={(x) => set({ channels: x })} items={channels.map((c) => ({ id: c.id, label: c.name, note: kindName(c.kind) + (c.enabled ? '' : `, ${low(t('switchedOff'))}`) }))} /> : <p className="note">{t('noChannelsYet')} {can('settings.manage') && <Link className="link" to="/settings/channels">{t('addChannel')}</Link>}</p>}
         <Switch label={t('enabled')} tour="rule-enabled" on={v.enabled} onChange={(enabled) => set({ enabled })} /></div>
       {del && <Confirm text={tf('deleteRule', { name: ruleName(r!) })} yes={t('remove')} onYes={async () => { if (await act.run(() => send('DELETE', `/rules/${r!.id}`))) { setDone(true); onSaved(); shut() } }} onClose={() => setDel(false)} />}
     </Drawer>

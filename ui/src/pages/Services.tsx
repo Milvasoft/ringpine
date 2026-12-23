@@ -1,22 +1,22 @@
 import { useState, type ReactNode } from 'react'
 import { Lanes, slots, type Lane } from '../chart'
 import { ago, bytes, num, short, t, tf } from '../i18n'
-import { qs, setParams, useApi, useLocation, useRange, type Deploy, type Pattern } from '../lib'
+import { qs, setParams, useApi, useLocation, useProjects, useRange, useScope, type Deploy, type Pattern } from '../lib'
 import { RangePicker } from '../range'
-import { Bar, Empty, Err, Head, InfoTip, Link, Select } from '../ui'
+import { Bar, Empty, Err, Head, InfoTip, Link, ProjectTag, Select } from '../ui'
 import { PatternTable } from './Patterns'
 
-interface Svc { service: string; env: string; total: string; errors: string; warnings: string; p50: number | null; p95: number | null; p99: number | null; requests: string }
+interface Svc { project: string; service: string; env: string; total: string; errors: string; warnings: string; p50: number | null; p95: number | null; p99: number | null; requests: string }
 interface Metric { name: string; service: string; kind: string; unit: string }
 const ms = (v: number | null) => (v ? num(v) + ' ms' : '–')
 
 export function Services() {
-  const range = useRange('24h'), r = useApi<Svc[]>('/services' + qs(range))
+  const range = useRange('24h'), r = useApi<Svc[]>('/services' + qs(range)), { many } = useProjects(), one = useScope(), cross = many && !one
   return (
     <div className="page">
       <Head title={t('services')}><RangePicker fallback="24h" tour="services-range" /></Head>
       {r.error && <Err e={r.error} retry={r.reload} />}
-      <div className="card"><Bar on={r.loading} />{r.data && (r.data.length ? <div className="scroll"><table><thead><tr><th>{t('service')}</th><th className="num">{t('volume')}</th><th className="num">{t('errors')}</th><th className="num">{t('warnings')}</th><th className="num">{t('requests')}</th><th className="num"><span className="row" style={{ justifyContent: 'flex-end', gap: 5 }}><InfoTip text={t('p95Tip')} />p95</span></th></tr></thead><tbody>{r.data.map((s) => <tr key={s.service + s.env}><td><Link to={`/services/${encodeURIComponent(s.service)}` + qs({ env: s.env, ...range })}><b>{s.service || t('empty')}</b></Link>{s.env && <span className="faint"> · {s.env}</span>}</td><td className="num">{num(s.total)}</td><td className={'num' + (Number(s.errors) ? ' err' : ' faint')}>{num(s.errors)}</td><td className="num soft">{num(s.warnings)}</td><td className="num soft">{num(s.requests)}</td><td className="num">{ms(s.p95)}</td></tr>)}</tbody></table></div> : <Empty title={t('noServices')} text={t('noLogsText')} />)}</div>
+      <div className="card"><Bar on={r.loading} />{r.data && (r.data.length ? <div className="scroll"><table><thead><tr><th>{t('service')}</th><th className="num">{t('volume')}</th><th className="num">{t('errors')}</th><th className="num">{t('warnings')}</th><th className="num">{t('requests')}</th><th className="num"><span className="row" style={{ justifyContent: 'flex-end', gap: 5 }}><InfoTip text={t('p95Tip')} />p95</span></th></tr></thead><tbody>{r.data.map((s) => <tr key={s.project + s.service + s.env}><td><Link to={`/services/${encodeURIComponent(s.service)}` + qs({ ...(cross ? { in: s.project || 'default' } : {}), env: s.env, ...range })}><b>{s.service || t('empty')}</b></Link>{s.env && <span className="faint"> · {s.env}</span>}{cross && <> <ProjectTag id={s.project} /></>}</td><td className="num">{num(s.total)}</td><td className={'num' + (Number(s.errors) ? ' err' : ' faint')}>{num(s.errors)}</td><td className="num soft">{num(s.warnings)}</td><td className="num soft">{num(s.requests)}</td><td className="num">{ms(s.p95)}</td></tr>)}</tbody></table></div> : <Empty title={t('noServices')} text={t('noLogsText')} />)}</div>
     </div>
   )
 }
@@ -62,7 +62,7 @@ export function ServicePage({ name }: { name: string }) {
   }
   return (
     <div className="page">
-      <Head title={name} extra={<>{env && <span className="tag">{env}</span>}{ver && <span className="soft">{tf('deployedAgo', { v: ver.version, t: ago(ver.time) })}</span>}</>}><RangePicker fallback="24h" tour="service-range" /><Link className="btn" data-tour="service-logs" to={'/logs' + qs({ q: `service = "${name}"${env ? ` and env = "${env}"` : ''}`, ...range })}>{t('seeLogs')}</Link><Link className="btn primary" data-tour="service-incident" to={'/incident' + qs({ service: name, env })}>{t('incident')}</Link></Head>
+      <Head title={name} extra={<>{env && <span className="tag">{env}</span>}{ver && <span className="soft">{tf('deployedAgo', { v: ver.version, t: ago(ver.time) })}</span>}</>}><RangePicker fallback="24h" tour="service-range" /><Link className="btn" data-tour="service-logs" to={'/logs' + qs({ q: `service = "${name}"${env ? ` and env = "${env}"` : ''}`, ...range })}>{t('seeLogs')}</Link><Link className="btn" data-tour="service-traces" to={'/traces' + qs({ service: name, ...range })}>{t('traces')}</Link><Link className="btn primary" data-tour="service-incident" to={'/incident' + qs({ service: name, env })}>{t('incident')}</Link></Head>
       {s.error && <Err e={s.error} retry={s.reload} />}{mr.error && <Err e={mr.error} retry={mr.reload} />}<Bar on={s.loading} />
       {s.data && <div className="card body"><Lanes times={ts} step={s.data.step} lanes={lanes} marks={(d.data ?? []).filter(mine).map((x) => ({ at: Date.parse(x.time), label: x.version }))} onRange={(x, y) => setParams({ from: new Date(x).toISOString(), to: new Date(y).toISOString() })} />{m.data && !names.length && <p className="faint" style={{ marginTop: 14 }}>{t('noMetrics')}</p>}</div>}
       {p.error && <Err e={p.error} retry={p.reload} />}

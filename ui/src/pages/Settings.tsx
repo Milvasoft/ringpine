@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { t, tf, when, type Key } from '../i18n'
+import { LANGS, t, tf, tOr, when, type Key } from '../i18n'
 import { api, qs, setParams, useApi, useLocation, type ApiError } from '../lib'
 import { send, useAct, useCan } from '../me'
 import { Bar, Empty, Err, Field, Head, Icon, Link, Select, Switch, useToast } from '../ui'
+import { Backups, Projects, Purges, Retention } from './Storage'
 import { Channels } from './Channels'
 import { Sso } from './Sso'
 import { Roles, Users } from './Users'
@@ -13,6 +14,10 @@ const PAGES: { id: string; k: Key; perm: string; icon: string; view: () => React
   { id: 'roles', k: 'roles', perm: 'users.manage', icon: 'shield', view: () => <Roles /> },
   { id: 'sso', k: 'sso', perm: 'users.manage', icon: 'key', view: () => <Sso /> },
   { id: 'channels', k: 'channels', perm: 'settings.manage', icon: 'bell', view: () => <Channels /> },
+  { id: 'projects', k: 'projects', perm: 'projects.manage', icon: 'projects', view: () => <Projects /> },
+  { id: 'retention', k: 'retentionPage', perm: 'settings.manage', icon: 'clock', view: () => <Retention /> },
+  { id: 'delete-logs', k: 'deleteLogs', perm: 'logs.delete', icon: 'trash', view: () => <Purges /> },
+  { id: 'backups', k: 'backups', perm: 'settings.manage', icon: 'archive', view: () => <Backups /> },
   { id: 'activity', k: 'activity', perm: 'activity.read', icon: 'list', view: () => <Activity /> },
 ]
 export const settingsPerms = PAGES.map((p) => p.perm)
@@ -40,7 +45,7 @@ function General() {
       <div className="card"><header><h2>{t('addressAndLanguage')}</h2></header><div className="body stack">
         <Field label={t('publicUrl')} tip={t('publicUrlTip')}>{(id) => <input id={id} className="input" type="url" data-tour="general-url" spellCheck={false} autoComplete="off" placeholder="https://logs.example.com" value={v.publicUrl} onChange={(e) => setV({ ...v, publicUrl: e.target.value })} />}</Field>
         {v.publicUrl !== r.data!.detected && <button className="link" style={{ justifySelf: 'start' }} onClick={() => setV({ ...v, publicUrl: r.data!.detected })}>{tf('useThis', { url: r.data!.detected })}</button>}
-        <Field label={t('noticeLanguage')} tip={t('noticeLanguageTip')}>{(id) => <Select id={id} label={t('noticeLanguage')} tour="general-language" width="100%" value={v.language} onChange={(language) => setV({ ...v, language })} options={[{ value: 'en', label: 'English' }, { value: 'tr', label: 'Türkçe' }]} />}</Field></div></div>
+        <Field label={t('noticeLanguage')} tip={t('noticeLanguageTip')}>{(id) => <Select id={id} label={t('noticeLanguage')} tour="general-language" width="100%" value={v.language} onChange={(language) => setV({ ...v, language })} options={LANGS.map((l) => ({ value: l.id, label: l.name }))} />}</Field></div></div>
       <div className="card"><header><h2>{t('security')}</h2></header><div className="body stack">
         <Switch label={t('passwordLogin')} tip={t('passwordLoginTip')} tour="general-password-login" disabled={!can('users.manage')} on={v.passwordLogin} onChange={(passwordLogin) => setV({ ...v, passwordLogin })} />
         <div className={'note' + (r.data!.encrypts ? '' : ' warn')}>{t(r.data!.encrypts ? 'encryptsOn' : 'encryptsOff')}</div></div></div>
@@ -49,8 +54,8 @@ function General() {
 }
 
 interface A { ts: string; actor: string; actor_name: string; action: string; target: string; detail: string; ip: string; ok: number }
-const GROUPS = ['auth', 'user', 'role', 'sso', 'key', 'rule', 'channel', 'fix', 'settings'] as const
-const act = (a: string) => { try { return t(`act.${a}` as Key) } catch { return a } }
+const GROUPS = ['auth', 'user', 'role', 'sso', 'project', 'key', 'rule', 'channel', 'issue', 'fix', 'dashboard', 'logs', 'backup', 'settings'] as const
+const act = (a: string) => tOr(`act.${a}`, a)
 function Activity() {
   const { params } = useLocation(), group = params.get('group') ?? '', actor = params.get('actor') ?? '', who = params.get('who') ?? ''
   const path = '/activity' + qs({ action: group && group + '.', actor }), r = useApi<A[]>(path + (path.includes('?') ? '&' : '?') + 'limit=100')

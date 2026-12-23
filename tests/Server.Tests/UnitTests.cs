@@ -343,3 +343,28 @@ public class QueueTests : IDisposable
         Assert.True(ok is > 0 and < 11); Assert.Equal(20, ok + full); Assert.Equal(ok, q.Rows);
     }
 }
+
+public class NoticeTextTests
+{
+    [Theory]
+    [InlineData(350_000_000, "By", "en", "350 MB")]
+    [InlineData(1_250_000, "By", "fr", "1.3 Mo")]
+    [InlineData(12, "{request}/min", "en", "12 request/min")]
+    [InlineData(81.5, "%", "tr", "81.5%")]
+    [InlineData(3, "1", "zh", "3")]
+    public void Metric_values_are_readable(double v, string unit, string language, string expected) => Assert.Equal(expected, LogServer.Alerts.Sender.Amount(v, unit, language));
+
+    [Theory]
+    [InlineData("en", "New error in shop/checkout (prod)")]
+    [InlineData("tr", "Yeni hata: shop/checkout (prod)")]
+    [InlineData("zh", "shop/checkout (prod) 出现新错误")]
+    [InlineData("fr", "Nouvelle erreur dans shop/checkout (prod)")]
+    public void Notices_speak_the_chosen_language(string language, string title)
+    {
+        var n = new LogServer.Alerts.Notice("1", DateTime.UtcNow, "r", "alert", "event", new("Rule", "new_error", "checkout", "prod", Project: "shop", Patterns: [new("7", "Coupon {Code} failed", 3, "1.5.0", "InvalidOperationException")]));
+        var o = LogServer.Alerts.Sender.Render(n, new General("https://logs.example.com", Language: language));
+        Assert.EndsWith(title, o.Title);
+        Assert.Contains("InvalidOperationException: Coupon {Code} failed (×3, 1.5.0)", o.Lines);
+        Assert.Equal("https://logs.example.com/patterns/7?project=shop", o.Url);
+    }
+}

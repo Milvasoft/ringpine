@@ -4,8 +4,8 @@ import { setParams, useRange } from './lib'
 import { Field, Icon, useDismiss } from './ui'
 
 const PRESETS = ['15m', '1h', '6h', '24h', '7d', '30d']
-const local = (d: Date) => { const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}` }
-function parse(s: string) { const m = /^(\d{4})-(\d\d?)-(\d\d?)(?:[ T](\d\d?):(\d\d)(?::(\d\d))?)?$/.exec(s.trim()); if (!m) return null; const d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0)); return isNaN(+d) || d.getMonth() !== +m[2] - 1 ? null : d }
+export const local = (d: Date) => { const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}` }
+export function parse(s: string) { const m = /^(\d{4})-(\d\d?)-(\d\d?)(?:[ T](\d\d?):(\d\d)(?::(\d\d))?)?$/.exec(s.trim()); if (!m) return null; const d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0)); return isNaN(+d) || d.getMonth() !== +m[2] - 1 ? null : d }
 
 /** Zaman aralığı seçici. Hazır aralıklar ve elle yazılan başlangıç/bitiş. */
 export function RangePicker({ fallback = '1h', tour }: { fallback?: string; tour: string }) {

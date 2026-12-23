@@ -25,7 +25,8 @@ export default async function (ok, { port, opened }) {
   await s.send([{ '@l': 'Error', '@mt': '=HYPERLINK("http://x")', service: 'pay' }, { '@l': 'Error', '@mt': 'quote " and, comma\nand line ğüş', service: '-1+1' }], shop)
   await s.rows(32)
   const data = async (who, b) => (await who.post('/dashboards/data', { from: '1h', ...b })).d
-  const n = await data(c, { kind: 'number', measure: { source: 'logs' } })
+  // Dakikalık sayımlar satırlardan bir an sonra görünür
+  const n = await until(async () => { const d = await data(c, { kind: 'number', measure: { source: 'logs' } }); return d.value === 32 && d }, 15e3) || await data(c, { kind: 'number', measure: { source: 'logs' } })
   ok('number', n.value === 32 && n.before === 0, n)
   const lim = await data(only, { kind: 'number', measure: { source: 'logs' } })
   ok('a dashboard shows only what the viewer may read', lim.value === 2, lim)

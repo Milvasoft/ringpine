@@ -192,7 +192,7 @@ public static class ApiEndpoints
         if (b.DatabaseUp) try { storage = await q.Storage(ct); } catch (Exception e) when (e is ClickHouseException or HttpRequestException) { }
         return Results.Json(new
         {
-            version = typeof(Settings).Assembly.GetName().Version!.ToString(3), database = b.DatabaseUp, started = st.Started, role = s.Role, retentionDays = m.Retention.Longest, maskPersonal = s.MaskPersonal,
+            version = typeof(Settings).Assembly.GetName().Version!.ToString(3), database = b.DatabaseUp, started = st.Started, role = s.Role, retentionDays = m.Retention.Days, maskPersonal = s.MaskPersonal,
             ingest = new { st.Accepted, st.AcceptedBytes, st.Shipped, st.Spans, st.RejectedBusy, st.RejectedBad, st.RejectedAuth, st.RejectedQuota, st.RejectedByDb, st.Truncated, st.ClockSkew, st.Repeated, st.ShipErrors, st.LastShipError, lastShipped = st.LastShipped == DateTime.MinValue ? (DateTime?)null : st.LastShipped, masked = p.Masked, patternOverflow = p.PatternOverflow },
             queue = new { rows = dq.Rows, bytes = dq.Bytes, max = s.QueueMaxBytes, full = dq.Full(0) }, spanQueue = new { rows = sq.Queue.Rows, bytes = sq.Queue.Bytes }, storage,
         });
