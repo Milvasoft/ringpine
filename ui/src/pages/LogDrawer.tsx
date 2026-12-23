@@ -1,6 +1,7 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ago, t, clock, date, day, num, when } from '../i18n'
 import { copy, go, qs, quote, useApi, useLocation, useMedia, useStored, type Log } from '../lib'
+import { useArrivals } from '../motion'
 import { Bar, Drawer, Err, Icon, Link, Lv, ProjectTag, Tabs, useToast } from '../ui'
 import { cell, LogHead } from './LogView'
 import { HostLine } from './HostLine'
@@ -66,9 +67,10 @@ function Grip({ box, width, onChange }: { box: React.RefObject<HTMLDivElement | 
 }
 
 /** Log satırları. Ok tuşlarıyla gezilir; kart açıksa kart da izler. Seçilen satırla aynı isteğin satırları solda çizgiyle birleşir. */
-export function LogRows({ rows, sel, onPick, cols = [], view = '' }: { rows: Log[]; sel: Log | null; onPick: (l: Log) => void; cols?: string[]; view?: string }) {
+export function LogRows({ rows, live = false, sel, onPick, cols = [], view = '' }: { rows: Log[]; /** Satırlar üstten eklenir */ live?: boolean; sel: Log | null; onPick: (l: Log) => void; cols?: string[]; view?: string }) {
   const joined = !!sel?.trace_id && rows.filter((r) => r.trace_id === sel.trace_id).length > 1
   const dated = rows.length > 0 && (day(rows[0].ts) !== day(rows[rows.length - 1].ts) || day(rows[0].ts) !== day(new Date().toISOString()))
+  const ref = useArrivals(live, live ? rows.slice(0, 200).map((r) => r.id) : [])
   const step = (e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return
     if (e.key === 'Home' || e.key === 'End') { const l = e.currentTarget.querySelectorAll<HTMLElement>('button.log'), i = e.key === 'Home' ? 0 : l.length - 1; e.preventDefault(); l[i]?.focus(); if (sel && rows[i]) onPick(rows[i]); return }
@@ -77,7 +79,7 @@ export function LogRows({ rows, sel, onPick, cols = [], view = '' }: { rows: Log
     e.preventDefault(); (to as HTMLElement).focus()
     const i = rows.findIndex((r) => r.id === sel?.id); if (sel && rows[i + d]) onPick(rows[i + d])
   }
-  return <div onKeyDown={step} className={(view ? `rows-${view}` : '') + (cols.length ? ' withcols' : '')} style={cols.length ? { '--cols': cols.length } as CSSProperties : undefined}>{rows.length > 0 && <LogHead cols={cols} dated={dated} />}{rows.map((r, i) => {
+  return <div ref={ref} onKeyDown={step} className={(view ? `rows-${view}` : '') + (cols.length ? ' withcols' : '')} style={cols.length ? { '--cols': cols.length } as CSSProperties : undefined}>{rows.length > 0 && <LogHead cols={cols} dated={dated} />}{rows.map((r, i) => {
     const same = joined && r.trace_id === sel?.trace_id, near = (x?: Log) => same && x?.trace_id === r.trace_id, at = clock(r.ts)
     return <button key={r.id} className={`log ${r.level}${dated ? ' dated' : ''}${sel?.id === r.id ? ' on' : ''}${same ? ' same' : ''}${same && !near(rows[i - 1]) ? ' first' : ''}${same && !near(rows[i + 1]) ? ' last' : ''}`} aria-expanded={sel?.id === r.id} onClick={() => onPick(r)} title={when(r.ts)}>
       <time>{dated && <em>{day(r.ts)} </em>}{at.slice(0, 8)}<em>{at.slice(8)}</em></time><Lv l={r.level} /><span className="svc cut soft">{r.service}</span>{cols.length > 0 && <span className="lcols">{cols.map((k) => { const v = cell(r, k); return <span key={k} className={'cut' + (v ? '' : ' faint')} title={v}>{v || '–'}</span> })}</span>}<span className="msg">{r.message}{r.exception_type && !r.message.includes(r.exception_type) && <em> {r.exception_type.split('.').pop()}</em>}</span>

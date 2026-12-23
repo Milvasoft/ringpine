@@ -47,7 +47,7 @@ function Graph({ d, sel, onPick }: { d: MapData; sel: string | null; onPick: (id
   // Yerleşim yalnızca kutu ya da ok kümesi değişince yeniden hesaplanır; sayılar yenilenirken resim oynamaz
   const shape = JSON.stringify([d.nodes.map((n) => n.id).sort(), d.edges.map(edgeId).sort()])
   const { at, w, h } = useMemo(() => layers(d.nodes.map((n) => n.id), d.edges), [shape]) // eslint-disable-line
-  const box = useRef<SVGSVGElement>(null), [v, setV] = useState({ x: 24, y: 24, k: 1 }), drag = useRef<{ x: number; y: number; moved: boolean } | null>(null), [over, setOver] = useState<string | null>(null)
+  const box = useRef<SVGSVGElement>(null), [v, setV] = useState({ x: 24, y: 24, k: 1 }), drag = useRef<{ x: number; y: number; moved: boolean } | null>(null), [over, setOver] = useState<string | null>(null), [glides, setGlides] = useState(false)
   const zoom = (f: number, cx?: number, cy?: number) => setV((o) => { const r = box.current!.getBoundingClientRect(), k = Math.max(0.2, Math.min(2.5, o.k * f)), px = cx ?? r.width / 2, py = cy ?? r.height / 2; return { k, x: px - ((px - o.x) * k) / o.k, y: py - ((py - o.y) * k) / o.k } })
   const fit = () => { const r = box.current?.getBoundingClientRect(); if (!r) return; const k = Math.max(0.2, Math.min(1, (r.width - 48) / w, (r.height - 48) / h)); setV({ k, x: (r.width - w * k) / 2, y: (r.height - h * k) / 2 }) }
   useEffect(fit, [w, h]) // eslint-disable-line
@@ -62,6 +62,9 @@ function Graph({ d, sel, onPick }: { d: MapData; sel: string | null; onPick: (id
     const m: Record<string, [number, number]> = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }
     if (m[e.key]) { e.preventDefault(); setV((o) => ({ ...o, x: o.x + m[e.key][0], y: o.y + m[e.key][1] })) } else if (e.key === '+' || e.key === '=') zoom(1.25); else if (e.key === '-') zoom(0.8); else if (e.key === '0') fit()
   }
+  useEffect(() => { if (!glides) return; const x = setTimeout(() => setGlides(false), 260); return () => clearTimeout(x) }, [glides, v])
+  // Akan noktalar çağrı yönünü ve göreli yoğunluğu gösterir; kalabalık haritada çizilmez
+  const flows = d.edges.length <= 60
   return (
     <div className="callmap">
       <svg ref={box} role="group" aria-label={t('apmMapKeys')} tabIndex={0} onKeyDown={keys}
@@ -69,7 +72,7 @@ function Graph({ d, sel, onPick }: { d: MapData; sel: string | null; onPick: (id
         onPointerMove={(e) => { const s = drag.current; if (!s || !e.buttons) return; const dx = e.clientX - s.x, dy = e.clientY - s.y; if (!s.moved && Math.hypot(dx, dy) < 4) return; if (!s.moved) e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, moved: true }; setV((o) => ({ ...o, x: o.x + dx, y: o.y + dy })) }}
         onPointerUp={() => setTimeout(() => (drag.current = null))}>
         <defs>{['', 'bad'].map((c) => <marker key={c} id={`arrow${c}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path className={c} d="M0 .5 8 4 0 7.5z" /></marker>)}</defs>
-        <g transform={`translate(${v.x} ${v.y}) scale(${v.k})`}>
+        <g className={glides ? 'glides' : undefined} style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.k})` }}>
           {d.edges.map((e) => {
             const a = at.get(e.from), b = at.get(e.to), id = edgeId(e); if (!a || !b) return null
             const x1 = a.x + BOX.w, y1 = a.y + BOX.h / 2, x2 = b.x - 3, y2 = b.y + BOX.h / 2, back = x2 < x1, c = back ? 70 : Math.max(36, (x2 - x1) / 2)
@@ -77,7 +80,7 @@ function Graph({ d, sel, onPick }: { d: MapData; sel: string | null; onPick: (id
             const path = a === b ? `M${a.x + 130} ${a.y}C${a.x + 126} ${a.y - 40},${a.x + 184} ${a.y - 40},${a.x + 180} ${a.y - 3}` : back ? `M${a.x + BOX.w / 2} ${a.y}C${a.x + BOX.w / 2} ${a.y - c},${b.x + BOX.w / 2} ${b.y - c},${b.x + BOX.w / 2} ${b.y - 3}` : `M${x1} ${y1}C${x1 + c} ${y1},${x2 - c} ${y2},${x2} ${y2}`
             const mx = back ? (a.x + b.x + BOX.w) / 2 : (x1 + x2) / 2, my = back ? Math.min(a.y, b.y) - c * 0.6 : (y1 + y2) / 2
             const text = `${nameOf(node.get(e.from))} → ${nameOf(node.get(e.to))}: ${rate(e.count, d)}, ${t('errors')} ${percent(share(e))}${e.q ? `, p95 ${dur(e.q[1])}` : ''}`
-            return <g key={id} className={`edge${bad(e) ? ' bad' : ''}${near && !near.has(id) ? ' dim' : ''}${focus === id ? ' on' : ''}`} aria-label={text} {...press(id)}><title>{text}</title><path className="hit" d={path} /><path className="line" d={path} strokeWidth={1.2 + 3.3 * Math.sqrt(e.count / most)} markerEnd={`url(#arrow${bad(e) ? 'bad' : ''})`} />{((near && near.has(id)) || d.edges.length <= 14) && <text x={mx} y={my - 6} textAnchor="middle">{rate(e.count, d)}</text>}</g>
+            return <g key={id} className={`edge${bad(e) ? ' bad' : ''}${near && !near.has(id) ? ' dim' : ''}${focus === id ? ' on' : ''}`} aria-label={text} {...press(id)}><title>{text}</title><path className="hit" d={path} /><path className="line" d={path} strokeWidth={1.2 + 3.3 * Math.sqrt(e.count / most)} markerEnd={`url(#arrow${bad(e) ? 'bad' : ''})`} />{flows && e.count > 0 && <path className="flow" d={path} style={{ animationDuration: `${(2.6 - 1.7 * Math.sqrt(e.count / most)).toFixed(2)}s` }} />}{((near && near.has(id)) || d.edges.length <= 14) && <text x={mx} y={my - 6} textAnchor="middle">{rate(e.count, d)}</text>}</g>
           })}
           {d.nodes.map((n) => { const p = at.get(n.id)!, name = nameOf(n), most = bad(n) ? 15 : 24, line = n.count ? [rate(n.count, d), n.q && `p95 ${dur(n.q[1])}`].filter(Boolean).join(' · ') : kindOf(n)
             return <g key={n.id} className={`node${near && !near.has(n.id) ? ' dim' : ''}${sel === n.id ? ' on' : ''}`} transform={`translate(${p.x} ${p.y})`} aria-label={`${name}, ${kindOf(n)}, ${line}, ${t('errors')} ${percent(share(n))}`} {...press(n.id)}><title>{`${name} (${kindOf(n)})`}</title>
@@ -88,7 +91,7 @@ function Graph({ d, sel, onPick }: { d: MapData; sel: string | null; onPick: (id
               <text x="12" y="47">{line}</text></g> })}
         </g>
       </svg>
-      <div className="mapzoom">{([['plus', 'apmZoomIn', () => zoom(1.25)], ['minus', 'apmZoomOut', () => zoom(0.8)], ['fit', 'apmFit', fit]] as const).map(([i, k, f]) => <button key={i} className="btn icon" aria-label={t(k)} title={t(k)} onClick={f}><Icon n={i} /></button>)}</div>
+      <div className="mapzoom">{([['plus', 'apmZoomIn', () => zoom(1.25)], ['minus', 'apmZoomOut', () => zoom(0.8)], ['fit', 'apmFit', fit]] as const).map(([i, k, f]) => <button key={i} className="btn icon" aria-label={t(k)} title={t(k)} onClick={() => { setGlides(true); f() }}><Icon n={i} /></button>)}</div>
     </div>
   )
 }

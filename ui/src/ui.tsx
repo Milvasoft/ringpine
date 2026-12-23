@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { low, t, tErr, tf, type Key } from './i18n'
 import { carry, copy, go, useProjects, type ApiError, type Level } from './lib'
+import { useGlide, useLinger } from './motion'
 
 const P: Record<string, string> = {
   logs: 'M4 6h16M4 12h16M4 18h10', patterns: 'M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z', incident: 'M12 4 3 19h18zM12 10v4M12 16.8v.2', services: 'M4 5h16v5H4zM4 14h16v5H4zM7.5 7.5h.01M7.5 16.5h.01', deploys: 'M12 15V4M7.5 8.500 12 4l4.500 4.500M5 15v4h14v-4', fixes: 'M5 12.500l4.500 4.500L19 7.500', connect: 'M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5', system: 'M4 12h4l2-6 4 12 2-6h4',
@@ -56,6 +57,7 @@ export function Select({ value, options, onChange, label, tour, id, width, icon,
   const find = free || options.length > 12, shown = q ? options.filter((o) => low(o.label + ' ' + (o.note ?? '')).includes(low(q))) : options, extra = free && q.trim() && !options.some((o) => o.value === q.trim()) ? q.trim() : ''
   const all = extra ? [...shown, { value: extra, label: tf('useTyped', { v: extra }), note: undefined }] : shown
   useEffect(() => { if (open) list.current?.querySelectorAll('[role=option]')[on]?.scrollIntoView({ block: 'nearest' }) }, [open, on])
+  const pop = useLinger(open)
   const toggle = () => { setQ(''); setOn(Math.max(0, options.findIndex((o) => o.value === value))); setOpen(!open) }
   const choose = (v: string) => { onChange(v); close(); button.current?.focus() }
   const key = (e: React.KeyboardEvent) => {
@@ -66,7 +68,7 @@ export function Select({ value, options, onChange, label, tour, id, width, icon,
   return (
     <div className={'select' + (icon ? ' quiet' : '')} ref={ref} style={{ width }}>
       <button type="button" ref={button} id={id} className="btn" data-tour={tour} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${now}`} onClick={toggle} onKeyDown={key}>{icon && <Icon n={icon} />}<span className="cut">{now}</span><Icon n="down" s={14} /></button>
-      {open && <div className={'pop' + (up ? ' up' : '')} ref={list}>
+      {pop.shown && <div className={'pop' + (up ? ' up' : '') + (pop.out ? ' out' : '')} inert={pop.out} ref={list}>
         {find && <input className="input popfind" type="search" autoFocus autoComplete="off" spellCheck={false} aria-label={t('search')} placeholder={t('search')} value={q} onChange={(e) => { setQ(e.target.value); setOn(0) }} onKeyDown={key} />}
         <div role="listbox" aria-label={label}>{all.map((o, i) => <button type="button" key={o.value} role="option" aria-selected={o.value === value} className={'opt' + (i === on ? ' on' : '')} tabIndex={-1} onMouseEnter={() => setOn(i)} onClick={() => choose(o.value)}><span className="cut">{o.label}</span>{o.note && <span className="faint">{o.note}</span>}{o.value === value && <span className="check"><Icon n="check" s={14} /></span>}</button>)}{!all.length && <p className="faint" style={{ padding: '6px 10px' }}>{t('none')}</p>}</div></div>}
     </div>
@@ -76,7 +78,7 @@ export function Select({ value, options, onChange, label, tour, id, width, icon,
 export interface Item { label: string; note?: string; icon?: string; tour?: string; href?: string; danger?: boolean; on?: boolean; run?: () => void }
 /** Düğmeye basınca açılan iş listesi. */
 export function Menu({ label, icon, tour, items, className = 'btn', right = true, disabled, hide = false, children }: { label: string; icon?: string; tour?: string; items: (Item | null)[]; className?: string; right?: boolean; disabled?: boolean; hide?: boolean; children?: ReactNode }) {
-  const [open, setOpen] = useState(false), close = useCallback(() => setOpen(false), []), ref = useDismiss(open, close), button = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false), close = useCallback(() => setOpen(false), []), ref = useDismiss(open, close), button = useRef<HTMLButtonElement>(null), pop = useLinger(open)
   const move = (e: React.KeyboardEvent) => {
     const l = [...(ref.current?.querySelectorAll<HTMLElement>('.pop .opt') ?? [])], i = l.indexOf(document.activeElement as HTMLElement), d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
     if (d && l.length) { e.preventDefault(); if (!open) setOpen(true); else l[(i + d + l.length) % l.length].focus() } else if (e.key === 'Tab' && open) close()
@@ -86,7 +88,7 @@ export function Menu({ label, icon, tour, items, className = 'btn', right = true
   return (
     <div className="select" ref={ref} onKeyDown={move}>
       <button type="button" ref={button} className={className} data-tour={tour} disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-label={hide ? label : undefined} title={hide ? label : undefined} onClick={() => setOpen(!open)}>{icon && <Icon n={icon} />}{!hide && <><span>{label}</span><Icon n="down" s={14} /></>}</button>
-      {open && <div className={'pop' + (right ? ' right' : '')} role="menu" aria-label={label}>{items.map((x, i) => !x ? <hr key={i} /> : x.href ? <a key={x.label} role="menuitem" className="opt" data-tour={x.tour} href={x.href} download onClick={() => done()}>{x.icon && <Icon n={x.icon} />}<span className="grow">{x.label}{x.note && <small>{x.note}</small>}</span></a> : <button type="button" key={x.label + i} role="menuitem" className={'opt' + (x.danger ? ' err' : '')} data-tour={x.tour} data-tour-act={x.danger ? 'never' : undefined} onClick={() => done(x.run)}>{x.icon && <Icon n={x.icon} />}<span className="grow">{x.label}{x.note && <small>{x.note}</small>}</span>{x.on && <Icon n="check" s={14} />}</button>)}{children}</div>}
+      {pop.shown && <div className={'pop' + (right ? ' right' : '') + (pop.out ? ' out' : '')} inert={pop.out} role="menu" aria-label={label}>{items.map((x, i) => !x ? <hr key={i} /> : x.href ? <a key={x.label} role="menuitem" className="opt" data-tour={x.tour} href={x.href} download onClick={() => done()}>{x.icon && <Icon n={x.icon} />}<span className="grow">{x.label}{x.note && <small>{x.note}</small>}</span></a> : <button type="button" key={x.label + i} role="menuitem" className={'opt' + (x.danger ? ' err' : '')} data-tour={x.tour} data-tour-act={x.danger ? 'never' : undefined} onClick={() => done(x.run)}>{x.icon && <Icon n={x.icon} />}<span className="grow">{x.label}{x.note && <small>{x.note}</small>}</span>{x.on && <Icon n="check" s={14} />}</button>)}{children}</div>}
     </div>
   )
 }
@@ -157,17 +159,19 @@ export function Confirm({ text, yes, no, onYes, onClose }: { text: string; yes: 
 const ToastCtx = createContext<(s: string) => void>(() => {})
 export const useToast = () => useContext(ToastCtx)
 export function Toasts({ children }: { children: ReactNode }) {
-  const [m, set] = useState<{ s: string; n: number } | null>(null)
+  const [m, set] = useState<{ s: string; n: number; out?: boolean } | null>(null)
   const show = useCallback((s: string) => set({ s, n: Date.now() }), [])
-  useEffect(() => { if (!m) return; const x = setTimeout(() => set(null), 2600); return () => clearTimeout(x) }, [m])
-  return <ToastCtx.Provider value={show}>{children}{m && <div className="toast" role="status" key={m.n}>{m.s}</div>}</ToastCtx.Provider>
+  useEffect(() => { if (!m) return; const x = setTimeout(() => set(m.out ? null : { ...m, out: true }), m.out ? 160 : 2600); return () => clearTimeout(x) }, [m])
+  return <ToastCtx.Provider value={show}>{children}{m && <div className={'toast' + (m.out ? ' out' : '')} role="status" key={m.n}>{m.s}</div>}</ToastCtx.Provider>
 }
 export function Code({ text, tour }: { text: string; tour?: string }) {
-  const toast = useToast()
-  return <div className="codewrap"><div className="codebox" tabIndex={0}><pre>{text}</pre></div><button className="btn small icon" data-tour={tour} aria-label={t('copy')} onClick={() => copy(text).then(() => toast(t('copied')))}><Icon n="copy" s={14} /></button></div>
+  const toast = useToast(), [done, setDone] = useState(false)
+  useEffect(() => { if (!done) return; const x = setTimeout(() => setDone(false), 1600); return () => clearTimeout(x) }, [done])
+  return <div className="codewrap"><div className="codebox" tabIndex={0}><pre>{text}</pre></div><button className="btn small icon" data-tour={tour} aria-label={t('copy')} onClick={() => copy(text).then(() => { setDone(true); toast(t('copied')) })}><span className="glyphs" aria-hidden="true"><i data-current={!done}><Icon n="copy" s={14} /></i><i data-current={done}><Icon n="check" s={14} /></i></span></button></div>
 }
 export function Tabs({ value, items, onChange }: { value: string; items: { id: string; label: string; note?: string; tour?: string }[]; onChange: (id: string) => void }) {
-  return <div className="tabs" role="tablist">{items.map((i) => <button key={i.id} role="tab" aria-selected={i.id === value} data-tour={i.tour} onClick={() => onChange(i.id)}>{i.label}{i.note && <small>{i.note}</small>}</button>)}</div>
+  const ref = useGlide<HTMLDivElement>()
+  return <div className="tabs" role="tablist" ref={ref}>{items.map((i) => <button key={i.id} role="tab" aria-selected={i.id === value} data-tour={i.tour} onClick={() => onChange(i.id)}>{i.label}{i.note && <small>{i.note}</small>}</button>)}</div>
 }
 /** Evet/hayır ayarı: satırın tamamı tıklanır. */
 export const Switch = ({ label, tip, on, onChange, tour, disabled }: { label: string; tip?: string; on: boolean; onChange: (v: boolean) => void; tour?: string; disabled?: boolean }) => <div className="switchrow">{tip && <InfoTip text={tip} />}<button type="button" role="switch" className="switch wide" aria-checked={on} data-tour={tour} disabled={disabled} onClick={() => onChange(!on)}><span className="grow">{label}</span><i /></button></div>
@@ -176,6 +180,9 @@ export function Checks({ label, tip, tour, value, items, onChange }: { label: st
   return <div className="field" role="group" aria-label={label} data-tour={tour}><div className="label">{tip && <InfoTip text={tip} />}{label}</div><div className="checks">{items.map((i) => { const on = value.includes(i.id); return <button type="button" key={i.id} role="checkbox" aria-checked={on} disabled={i.disabled} onClick={() => onChange(on ? value.filter((x) => x !== i.id) : [...value, i.id])}><span className="tick">{on && <Icon n="check" s={12} />}</span><span className="grow">{i.label}{i.note && <small>{i.note}</small>}</span></button> })}</div></div>
 }
 /** Az seçenekli, tek tıkla değişen seçim. */
-export const Segments = ({ label, tour, value, items, onChange }: { label: string; tour?: string; value: string; items: { id: string; label: string; icon?: string; name?: string }[]; onChange: (id: string) => void }) => <div className="segments" role="group" aria-label={label} data-tour={tour}>{items.map((i) => <button type="button" key={i.id} aria-pressed={i.id === value} aria-label={i.name ?? (i.icon && i.label)} title={i.name ?? (i.icon && i.label)} onClick={() => onChange(i.id)}>{i.icon ? <Icon n={i.icon} /> : i.label}</button>)}</div>
+export function Segments({ label, tour, value, items, onChange }: { label: string; tour?: string; value: string; items: { id: string; label: string; icon?: string; name?: string }[]; onChange: (id: string) => void }) {
+  const ref = useGlide<HTMLDivElement>()
+  return <div className="segments" ref={ref} role="group" aria-label={label} data-tour={tour}>{items.map((i) => <button type="button" key={i.id} aria-pressed={i.id === value} aria-label={i.name ?? (i.icon && i.label)} title={i.name ?? (i.icon && i.label)} onClick={() => onChange(i.id)}>{i.icon ? <Icon n={i.icon} /> : i.label}</button>)}</div>
+}
 export const levelOptions = () => (['trace', 'debug', 'info', 'warn', 'error'] as const).map((l) => ({ value: l, label: t('andUp').replace('{l}', l) }))
 export const key = (k: string) => k as Key

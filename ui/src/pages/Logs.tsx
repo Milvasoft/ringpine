@@ -55,7 +55,7 @@ export function Logs() {
       <div className="row wrap tools">
         <SearchBox value={q} range={range} error={error?.position !== undefined ? error : undefined} />
         {!live && <RangePicker tour="logs-range" />}
-        <button className="btn" data-tour="logs-live" aria-pressed={live} onClick={() => setParams({ live: live ? null : '1' })}><Icon n={live ? 'stop' : 'live'} />{live ? t('stopLive') : t('live')}</button>
+        <button className={'btn' + (live ? ' pulse' : '')} data-tour="logs-live" aria-pressed={live} onClick={() => setParams({ live: live ? null : '1' })}><Icon n={live ? 'stop' : 'live'} />{live ? t('stopLive') : t('live')}</button>
         {!live && <button className="btn icon" data-tour="logs-refresh" aria-label={t('refresh')} onClick={() => setTick(tick + 1)}><Icon n="refresh" /></button>}
         <JumpButton /><ViewButton range={range} />
         {!live && <CompareButton tour="logs-compare" source="logs" range={range} query={q} onFilter={(k, v) => (k === 'project' ? null : () => filter(v ? `${k === 'source_file' ? 'file' : k} = ${quote(v)}` : `not has(${k})`))} />}
@@ -70,9 +70,9 @@ export function Logs() {
         <div className="stack grow">
           {!live && !hist.error && <div className="card body" style={{ minHeight: 206 }}>{hist.data && <LogHistogram h={hist.data} marks={deploys.data?.map((d) => ({ at: Date.parse(d.time), label: `${d.service} ${d.version}` }))} onRange={(a, b) => setParams({ from: new Date(a).toISOString(), to: new Date(b).toISOString() })} />}</div>}
           {live && skipped > 0 && <div className="note warn" role="status">{num(skipped)} {t('skipped')}</div>}
-          <div className="card logs">
+          <div className={'card logs' + (live ? ' live' : '')}>
             <Bar on={busy} />
-            <LogRows rows={rows} sel={sel} onPick={setSel} cols={look.cols} view={look.view} />
+            <LogRows rows={rows} live={live} sel={sel} onPick={setSel} cols={look.cols} view={look.view} />
             {!rows.length && !busy && !error && (live ? <Empty title={t('waiting')} /> : fresh ? <Empty title={t('noLogs')} text={t('firstLogsText')}><Link className="btn primary" to="/connect">{t('connectApp')}</Link></Empty> : page && !page.partial && <Empty title={t('noLogs')} text={t('noLogsText')} />)}
             {page?.partial && !live && <div className="note warn row wrap" style={{ margin: 12 }}><span className="grow">{t('partial')} {when(page.searchedFrom)}</span><button className="btn small" disabled={busy} onClick={() => load(undefined, page.searchedFrom)}>{t('keepSearching')}</button></div>}
             {page?.cursor && !live && <div style={{ padding: 12, textAlign: 'center' }}><button className="btn" data-tour="logs-older" disabled={busy} onClick={() => load(page.cursor!)}>{t('more')}</button></div>}
@@ -139,7 +139,7 @@ function Facets({ range, q, onPick }: { range: { from: string; to: string }; q: 
   const [open, setOpen] = useStored<string[]>('facets', ['level', 'service'])
   const fields = useApi<{ k: string }[]>('/fields' + qs(range))
   const all = ['level', 'service', 'env', 'version', 'host', ...(fields.data ?? []).map((f) => f.k).slice(0, 12)]
-  return <>{all.map((f) => { const o = open.includes(f); return <div className="facet" key={f}><button aria-expanded={o} onClick={() => setOpen(o ? open.filter((x) => x !== f) : [...open, f])}><Icon n={o ? 'down' : 'right'} s={14} /><span className="cut">{['level', 'service', 'env', 'version', 'host'].includes(f) ? t(f as Key) : f}</span></button>{o && <FacetValues f={f} range={range} q={q} onPick={onPick} />}</div> })}</>
+  return <>{all.map((f) => { const o = open.includes(f); return <div className="facet" key={f}><button aria-expanded={o} onClick={() => setOpen(o ? open.filter((x) => x !== f) : [...open, f])}><span className="chev"><Icon n="right" s={14} /></span><span className="cut">{['level', 'service', 'env', 'version', 'host'].includes(f) ? t(f as Key) : f}</span></button>{o && <FacetValues f={f} range={range} q={q} onPick={onPick} />}</div> })}</>
 }
 function FacetValues({ f, range, q, onPick }: { f: string; range: { from: string; to: string }; q: string; onPick: (f: string) => void }) {
   const r = useApi<{ v: string; n: string }[]>('/group' + qs({ field: f, query: q, ...range, limit: 10 }))

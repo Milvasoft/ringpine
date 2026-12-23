@@ -1,10 +1,11 @@
-import { StrictMode, useEffect, useState } from 'react'
+import { StrictMode, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './app.css'
 import { AccountMenu, Bell, BellHost } from './Account'
 import { loadLang, t, useLang, type Key } from './i18n'
 import { api, brand, go, ProjectsCtx, scope, setParams, useApi, useLocation, useProjects, useStored, type Project } from './lib'
 import { MeCtx, type AuthState } from './me'
+import { useGlide } from './motion'
 import { Empty, Icon, Link, Logo, Select, Toasts } from './ui'
 import { AlertsPage } from './pages/Notify'
 import { Connect } from './pages/Connect'
@@ -42,6 +43,8 @@ function ProjectSwitch() {
   return <div className="projectpick"><Select label={t('project')} tour="nav-project" width="100%" value={now} onChange={(v) => setParams({ project: v, in: null, service: null, env: null, within: null, cursor: null, ...(params.get('live') ? { live: null } : {}) })} options={[{ value: '', label: t('allProjects') }, ...all.map((p) => ({ value: p.id, label: p.name }))]} /></div>
 }
 
+function Side({ open, children }: { open: boolean; children: ReactNode }) { const ref = useGlide<HTMLElement>('.nav[aria-current]'); return <nav ref={ref} className={'side' + (open ? ' open' : '')} aria-label={t('menu')}>{children}</nav> }
+
 function App() {
   useLang()
   const { path } = useLocation()
@@ -73,14 +76,14 @@ function App() {
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>{t('skipToContent')}</a>
       <div className="topbar"><button className="btn ghost icon menu-btn" aria-label={t('menu')} aria-expanded={open} onClick={() => setOpen(!open)}><Icon n="menu" /></button><div className="brand grow">{mark}</div><Bell className="btn ghost icon" /></div>
       {open && <div className="veil only-s" onClick={() => setOpen(false)} />}
-      <nav className={'side' + (open ? ' open' : '')} aria-label={t('menu')}>
+      <Side open={open}>
         <div className="brand">{mark}</div>
         <ProjectSwitch />
         {grouped(nav).map((g) => <div key={g.k} className="navgroup" role="group" aria-labelledby={'ng-' + g.k}><h2 id={'ng-' + g.k}>{t(g.k)}</h2>{g.items.map((n) => <Link key={n.k} to={n.to + keep()} className="nav" data-tour={`nav-${n.k}`} aria-current={'/' + seg === n.to ? 'page' : undefined} onClick={() => setOpen(false)}><Icon n={n.k} />{t(n.k)}</Link>)}</div>)}
         <div className="grow" />
         <Bell className="nav quiet" />
         <AccountMenu theme={theme} setTheme={setTheme} onSignOut={out} />
-      </nav>
+      </Side>
       <main key={seg === 'settings' ? seg : seg + id} id="main" tabIndex={-1}>
         {!allowed ? <div className="page"><div className="card"><Empty title={t('err.forbidden')} text={t('forbiddenText')} /></div></div> : seg === 'alerts' ? <AlertsPage /> : seg === 'settings' ? <Settings id={id} /> : seg === 'profile' ? <Profile /> : seg === 'incident' ? <Incident /> : seg === 'patterns' ? (id ? <PatternPage id={id} /> : <Patterns />) : seg === 'services' ? (id ? <ServicePage name={id} /> : <Services />) : seg === 'hosts' ? (id ? <HostPage name={id} /> : <Hosts />) : seg === 'deploys' ? <Deploys /> : seg === 'fixes' ? <Fixes /> : seg === 'connect' ? <Connect /> : seg === 'system' ? <System /> : seg === 'traces' ? (id ? <TracePage id={id} /> : <Traces />) : seg === 'map' ? <ServiceMap /> : seg === 'metrics' ? <Metrics /> : seg === 'monitors' ? <Monitors /> : seg === 'operation' ? <OperationPage /> : seg === 'dashboards' ? (id ? <DashboardPage id={id} /> : <Dashboards />) : <Logs />}
       </main>

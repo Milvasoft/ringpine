@@ -3,6 +3,7 @@ import { Lanes, slots, type Series } from '../chart'
 import { ago, num, percent, t, tf, when, type Key } from '../i18n'
 import { addFilter, api, go, qs, quote, setParams, useApi, useLocation, useRange, useScope, type ApiError, type Level } from '../lib'
 import { send, useAct, useCan } from '../me'
+import { Count } from '../motion'
 import { RangePicker } from '../range'
 import { Bar, Confirm, Drawer, Empty, Err, Field, Head, Icon, Link, Menu, Segments, Select, useToast } from '../ui'
 import { unitOf, withUnit, type Metric } from '../units'
@@ -50,7 +51,7 @@ export function Content({ w, range, tick, onRange }: { w: Widget; range: { from:
   const link = (name: string) => '/logs' + qs({ q: addFilter([w.measure.query, w.measure.service && `service = ${quote(w.measure.service)}`, w.measure.env && `env = ${quote(w.measure.env)}`].filter(Boolean).reduce((a, x) => (a ? addFilter(a, x) : x), ''), `${w.measure.group} = ${quote(name)}`), ...range })
   const change = d?.value && d.before ? (d.value - d.before) / d.before : null
   return <><Bar on={r.loading} />{r.error ? <Err e={r.error} /> : !d ? <div style={{ minHeight: HEIGHT[w.kind === 'number' ? 1 : w.h] }} />
-    : w.kind === 'number' ? <div className="bignum"><b>{d.value === null || d.value === undefined ? '–' : show(d.value)}</b><span className="faint">{d.before === null || d.before === undefined ? t('noBefore') : tf('previously', { v: show(d.before) })}{change !== null && Math.abs(change) < 10 && ` (${change > 0 ? '+' : ''}${percent(change)})`}</span></div>
+    : w.kind === 'number' ? <div className="bignum"><b>{d.value === null || d.value === undefined ? '–' : <Count v={d.value} f={show} />}</b><span className="faint">{d.before === null || d.before === undefined ? t('noBefore') : tf('previously', { v: show(d.before) })}{change !== null && Math.abs(change) < 10 && ` (${change > 0 ? '+' : ''}${percent(change)})`}</span></div>
       : w.kind === 'top' ? (d.rows?.length ? <ol className="toplist" style={{ maxHeight: HEIGHT[w.h] + 60 }}>{d.rows.map((x) => { const max = Math.max(...d.rows!.map((y) => y.value)); return <li key={x.name} style={{ '--p': max ? x.value / max : 0 } as React.CSSProperties}>{w.measure.source === 'metric' || w.measure.group === 'template' ? <span className="grow cut" title={x.name}>{x.name}</span> : <Link to={link(x.name)}><span className="cut" title={x.name}>{x.name}</span></Link>}<span className="nowrap">{show(x.value)}</span></li> })}</ol> : <p className="faint nodata">{t('noData')}</p>)
         : <Chart w={w} d={d} onRange={onRange} />}</>
 }

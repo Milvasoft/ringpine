@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { t, when, type Key } from './i18n'
 import { setParams, useRange } from './lib'
+import { useLinger } from './motion'
 import { Field, Icon, useDismiss } from './ui'
 
 const PRESETS = ['15m', '1h', '6h', '24h', '7d', '30d']
@@ -12,7 +13,7 @@ export function RangePicker({ fallback = '1h', tour }: { fallback?: string; tour
   const r = useRange(fallback)
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
-  const ref = useDismiss(open, close)
+  const ref = useDismiss(open, close), pop = useLinger(open)
   const [a, setA] = useState(''), [b, setB] = useState(''), [err, setErr] = useState('')
   const preset = PRESETS.includes(r.from) && !r.to
   const toggle = () => { const h = { m: 60e3, h: 3600e3, d: 86400e3 }[r.from.slice(-1)]; setA(local(preset || h || !r.from ? new Date(Date.now() - (parseInt(r.from) || 1) * (h ?? 3600e3)) : new Date(r.from))); setB(local(r.to ? new Date(r.to) : new Date())); setErr(''); setOpen(!open) }
@@ -20,7 +21,7 @@ export function RangePicker({ fallback = '1h', tour }: { fallback?: string; tour
   return (
     <div className="select" ref={ref}>
       <button className="btn" data-tour={tour} aria-haspopup="dialog" aria-expanded={open} onClick={toggle}><span>{preset ? t(`range.${r.from}` as Key) : r.to ? `${when(r.from)} – ${when(r.to)}` : r.from || t('custom')}</span><Icon n="down" s={14} /></button>
-      {open && <div className="pop right" style={{ width: 290, maxHeight: 'none', zIndex: 35 }} role="dialog" aria-label={t('custom')}>
+      {pop.shown && <div className={'pop right' + (pop.out ? ' out' : '')} inert={pop.out} style={{ width: 290, maxHeight: 'none', zIndex: 35 }} role="dialog" aria-label={t('custom')}>
         {PRESETS.map((p) => <button key={p} className="opt" aria-pressed={preset && r.from === p} onClick={() => { setParams({ from: p === fallback ? null : p, to: null }); close() }}>{t(`range.${p}` as Key)}{preset && r.from === p && <span className="check"><Icon n="check" s={14} /></span>}</button>)}
         <form className="stack" style={{ padding: 10, borderTop: '1px solid var(--line)', marginTop: 5 }} onSubmit={(e) => { e.preventDefault(); apply() }}>
           <Field label={t('from')} tip={`${t('localTime')}. ${t('badTime')}`}>{(id) => <input id={id} className="input mono" value={a} onChange={(e) => setA(e.target.value)} />}</Field>

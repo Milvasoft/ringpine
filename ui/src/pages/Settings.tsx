@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { LANGS, t, tf, tOr, when, type Key } from '../i18n'
 import { api, qs, setParams, useApi, useLocation, type ApiError } from '../lib'
 import { send, useAct, useCan } from '../me'
+import { useGlide } from '../motion'
 import { Bar, Empty, Err, Field, Head, Icon, Link, Menu, Select, Switch, useToast } from '../ui'
 import { AiSettings } from './AiSettings'
 import { Backups, Projects, Purges, Retention } from './Storage'
@@ -42,10 +43,10 @@ const sections = (pages: typeof PAGES) => SECTIONS.map((g, i) => ({ k: g.k, item
 export const settingsPerms = PAGES.map((p) => p.perm)
 
 export function Settings({ id }: { id: string }) {
-  const can = useCan(), pages = PAGES.filter((p) => can(p.perm)), page = pages.find((p) => p.id === id) ?? (id ? undefined : pages[0])
+  const glide = useGlide<HTMLElement>('[aria-current]'), can = useCan(), pages = PAGES.filter((p) => can(p.perm)), page = pages.find((p) => p.id === id) ?? (id ? undefined : pages[0])
   return (
     <div className="page settings">
-      <nav className="subnav" aria-label={t('settings')}><h2>{t('settings')}</h2>{sections(pages).map((g) => <div key={g.k} className="navgroup" role="group" aria-labelledby={'sg-' + g.k}><h3 id={'sg-' + g.k}>{t(g.k)}</h3>{g.items.map((p) => <Link key={p.id} to={`/settings/${p.id}`} className="nav" data-tour={`settings-${p.id}`} aria-current={p === page ? 'page' : undefined}><Icon n={p.icon} />{t(p.k)}</Link>)}</div>)}</nav>
+      <nav className="subnav" ref={glide} aria-label={t('settings')}><h2>{t('settings')}</h2>{sections(pages).map((g) => <div key={g.k} className="navgroup" role="group" aria-labelledby={'sg-' + g.k}><h3 id={'sg-' + g.k}>{t(g.k)}</h3>{g.items.map((p) => <Link key={p.id} to={`/settings/${p.id}`} className="nav" data-tour={`settings-${p.id}`} aria-current={p === page ? 'page' : undefined}><Icon n={p.icon} />{t(p.k)}</Link>)}</div>)}</nav>
       <div className="col">{page ? page.view() : <div className="card"><Empty title={t('err.forbidden')} text={t('forbiddenText')} /></div>}</div>
     </div>
   )

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { clock, day, num, short, t, when } from './i18n'
 import type { Histogram, Level, Pattern } from './lib'
+import { Count } from './motion'
 import { Icon } from './ui'
 
 function useWidth() {
@@ -21,6 +22,9 @@ interface Props { times: number[]; step: number; lanes: Lane[]; onRange?: (from:
 /** Aynı zaman eksenini paylaşan şeritler. Her şeridin kendi ölçeği vardır; imleç kutusu ve deploy çizgisi hepsini birden keser. */
 export function Lanes({ times, step, lanes, onRange, onPick, marks = [], legend }: Props) {
   const [ref, w] = useWidth()
+  // Genişlik değişirken çubuklar gecikmeden yerleşir; yalnızca veri değişince kayar
+  const width = useRef(0), slides = width.current === w && w > 0
+  useEffect(() => { width.current = w }, [w])
   const [at, setAt] = useState<number | null>(null), [drag, setDrag] = useState<number | null>(null), [table, setTable] = useState(false)
   const heads = lanes.some((l) => l.head), beside = heads && w > 760
   const L = beside ? 200 : 0, R = lanes.some((l) => l.series.some((s) => s.end)) ? 104 : 46, n = times.length, iw = Math.max(1, w - L - R), bw = iw / Math.max(1, n), range = n * step * 1000
@@ -39,7 +43,7 @@ export function Lanes({ times, step, lanes, onRange, onPick, marks = [], legend 
       <div className="lanes" ref={ref}>
         {table ? <div className="scroll" style={{ maxHeight: 320, overflow: 'auto', fontSize: 13 }}><table><thead><tr><th>{t('time')}</th>{lanes.flatMap((l) => l.series.map((s) => <th className="num" key={l.key + s.key}>{s.name}</th>))}</tr></thead><tbody>{times.map((x, i) => <tr key={x}><td className="nowrap">{day(iso(x))} {clock(iso(x), false)}</td>{lanes.flatMap((l) => l.series.map((s) => <td className="num" key={l.key + s.key}>{Number.isFinite(s.values[i]) ? fmt(l, s.values[i]) : ''}</td>))}</tr>)}</tbody></table></div> : w > 0 && <>
           <div style={{ height: top }} />
-          {lanes.map((l, k) => <LaneRow key={l.key} l={l} n={n} bw={bw} iw={iw} L={L} R={R} at={at} gap={k < lanes.length - 1 ? (heads ? 32 : 10) : 0} />)}
+          {lanes.map((l, k) => <LaneRow key={l.key} l={l} times={times} slides={slides} n={n} bw={bw} iw={iw} L={L} R={R} at={at} gap={k < lanes.length - 1 ? (heads ? 32 : 10) : 0} />)}
           <div className="axis" style={{ marginLeft: L, marginRight: R }} aria-hidden="true">{times.map((x, i) => i % every === 0 && i * bw < iw - 44 && <span key={x} style={{ left: i * bw }}>{label(x, range)}</span>)}</div>
           <div style={{ position: 'absolute', left: L, width: iw, top: 0, bottom: 22, cursor: onRange ? 'crosshair' : undefined, touchAction: 'pan-y' }} role="img" aria-label={lanes.flatMap((l) => l.series.map((s) => s.name)).join(', ')}
             onMouseMove={(e) => setAt(index(e))} onMouseLeave={() => { setAt(null); setDrag(null) }} onMouseDown={(e) => { if (onRange) { e.preventDefault(); setDrag(index(e)) } }}
@@ -54,7 +58,7 @@ export function Lanes({ times, step, lanes, onRange, onPick, marks = [], legend 
     </div>
   )
 }
-function LaneRow({ l, n, bw, iw, L, R, at, gap }: { l: Lane; n: number; bw: number; iw: number; L: number; R: number; at: number | null; gap: number }) {
+function LaneRow({ l, times, slides, n, bw, iw, L, R, at, gap }: { l: Lane; times: number[]; slides: boolean; n: number; bw: number; iw: number; L: number; R: number; at: number | null; gap: number }) {
   const h = l.height, idx = Array.from({ length: n }, (_, i) => i)
   const max = ceil(Math.max(0, ...idx.map((i) => (l.kind === 'bars' ? l.series.reduce((s, x) => s + (x.values[i] || 0), 0) : Math.max(0, ...l.series.map((x) => x.values[i] || 0))))))
   const y = (v: number) => h - (v / max) * h, space = bw > 5 ? Math.min(3, bw * .22) : bw > 3 ? 1 : 0
@@ -66,8 +70,8 @@ function LaneRow({ l, n, bw, iw, L, R, at, gap }: { l: Lane; n: number; bw: numb
       {l.head && <div className="lanehead" style={L ? undefined : { gridColumn: '1 / -1', position: 'relative', zIndex: 3, background: 'var(--surface)' }}>{l.head}</div>}{L > 0 && !l.head && <span />}
       <svg width={iw} height={h} aria-hidden="true">
         <line className="gridline" x1={0} x2={iw} y1={.5} y2={.5} /><line className="gridline" x1={0} x2={iw} y1={h - .5} y2={h - .5} />
-        {l.kind === 'bars' && idx.map((i) => { let acc = 0; return l.series.map((s) => { const v = s.values[i]; if (!v) return null; const y1 = y(acc), y0 = Math.min(y(acc + v), y1 - 2); acc += v; return <rect key={i + s.key} x={i * bw + space / 2} width={Math.max(1, bw - space)} y={y0} height={y1 - y0} fill={s.color} /> }) })}
-        {l.kind === 'lines' && l.series.map((s) => { let d = '', pen = false; s.values.forEach((v, i) => { if (!Number.isFinite(v)) { pen = false; return } d += `${pen ? 'L' : 'M'}${((i + .5) * bw).toFixed(1)} ${y(v).toFixed(1)}`; pen = true }); return <g key={s.key}><path d={d} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />{s.values.map((v, i) => Number.isFinite(v) && !Number.isFinite(s.values[i - 1]) && !Number.isFinite(s.values[i + 1]) && <circle key={i} cx={(i + .5) * bw} cy={y(v)} r="3" fill={s.color} />)}{at !== null && Number.isFinite(s.values[at]) && <circle cx={(at + .5) * bw} cy={y(s.values[at])} r="4.5" fill={s.color} stroke="var(--surface)" strokeWidth="2" />}</g> })}
+        {l.kind === 'bars' && <g className={'bars' + (slides ? ' slides' : '')} style={{ '--base': h + 'px' } as CSSProperties}>{idx.map((i) => { let acc = 0; return l.series.map((s) => { const v = s.values[i]; if (!v) return null; const y1 = y(acc), y0 = Math.min(y(acc + v), y1 - 2); acc += v; return <rect key={times[i] + s.key} style={{ animationDelay: `${Math.round((i / n) * 220)}ms` }} x={i * bw + space / 2} width={Math.max(1, bw - space)} y={y0} height={y1 - y0} fill={s.color} /> }) })}</g>}
+        {l.kind === 'lines' && l.series.map((s) => { let d = '', pen = false; s.values.forEach((v, i) => { if (!Number.isFinite(v)) { pen = false; return } d += `${pen ? 'L' : 'M'}${((i + .5) * bw).toFixed(1)} ${y(v).toFixed(1)}`; pen = true }); return <g key={s.key}><path className="draw" pathLength={1} d={d} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />{s.values.map((v, i) => Number.isFinite(v) && !Number.isFinite(s.values[i - 1]) && !Number.isFinite(s.values[i + 1]) && <circle key={i} cx={(i + .5) * bw} cy={y(v)} r="3" fill={s.color} />)}{at !== null && Number.isFinite(s.values[at]) && <circle cx={(at + .5) * bw} cy={y(s.values[at])} r="4.5" fill={s.color} stroke="var(--surface)" strokeWidth="2" />}</g> })}
       </svg>
       <div className="side-r" style={{ height: h }}><span style={{ top: -6 }}>{l.fmt ? l.fmt(max) : short(max)}</span>{ends.map((e) => <span key={e.s.key} style={{ top: e.y - 7, color: 'var(--text)' }}>{e.s.end}</span>)}</div>
     </div>
@@ -85,8 +89,8 @@ export function LogHistogram({ h, onRange, marks }: { h: Histogram; onRange?: Pr
   const lanes: Lane[] = []
   if (top) lanes.push({ key: 'bad', kind: 'bars', height: both ? 64 : 96, series: [{ key: 'e', name: t('errors'), color: 'var(--error-fill)', values: v.error }, { key: 'w', name: t('warnings'), color: 'var(--warn-fill)', values: v.warn }] })
   if (sum.other || !top) lanes.push({ key: 'rest', kind: 'bars', height: both ? 28 : 96, series: [{ key: 'o', name: t('other'), color: 'var(--quiet)', values: v.other }] })
-  const part = (dot: string, name: string, n: number) => <span><i className={`dot ${dot}`} />{name} <b>{num(n)}</b></span>
-  return <Lanes times={times} step={h.step} onRange={onRange} marks={marks} lanes={lanes} legend={<><span className="grow"><b>{num(sum.error + sum.warn + sum.other)}</b> {t('lines')}</span>{part('error', t('errors'), sum.error)}{part('warn', t('warnings'), sum.warn)}{part('', t('other'), sum.other)}</>} />
+  const part = (dot: string, name: string, n: number) => <span><i className={`dot ${dot}`} />{name} <b><Count v={n} f={num} /></b></span>
+  return <Lanes times={times} step={h.step} onRange={onRange} marks={marks} lanes={lanes} legend={<><span className="grow"><b><Count v={sum.error + sum.warn + sum.other} f={num} /></b> {t('lines')}</span>{part('error', t('errors'), sum.error)}{part('warn', t('warnings'), sum.warn)}{part('', t('other'), sum.other)}</>} />
 }
 
 /** Bir kalıbın önceki ve şimdiki penceredeki dağılımı. Önceki pencere ve değişmeyen kalıplar gridir. */
