@@ -3,7 +3,7 @@ name: Publish packages
 # Publishes the client packages. A tag v0.1.0 publishes all of them, "Run workflow" publishes one.
 # Each job needs its registry to trust this repository once:
 #   nuget    nuget.org → Trusted Publishing: owner Milvasoft, repository ringpine, workflow publish.yml
-#   npm      npmjs.com → package settings → Trusted publisher (possible after the first manual publish)
+#   npm      npmjs.com → package settings → Trusted publisher: publish.yml, no environment (possible after the first manual publish)
 #   pypi     pypi.org → Publishing → pending publisher: ringpine-client, environment pypi
 #   rubygems rubygems.org → Trusted publishers → pending: ringpine-client, environment rubygems
 #   crates   crates.io → crate settings → Trusted Publishing: environment crates-io (possible after the first manual publish)
