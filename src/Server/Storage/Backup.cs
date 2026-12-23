@@ -133,6 +133,8 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
     private readonly ILogger<Backups> _log = log;
     private readonly SemaphoreSlim _one = new(1);
     private DateTime _retry;
+    /// <summary>Biten iş sırayı sonucunu yazdıktan hemen sonra bırakır; sonucu görüp yenisini başlatan boşuna geri çevrilmesin.</summary>
+    private static readonly TimeSpan Turn = TimeSpan.FromSeconds(3);
 
     public BackupStore? Store { get; } = BackupStore.From(settings);
     /// <summary>Bu sunucudaki son iş. Geri yükleme sırasında veritabanına yazılamadığı için bellekte de durur.</summary>
@@ -181,7 +183,7 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
     /// <summary>Yedeği alır, eskileri siler. Başarısızlık bildirim olur ve yukarı fırlatılır.</summary>
     public async Task<BackupInfo> Create(BackupPlan p, string by, CancellationToken ct)
     {
-        if (!await _one.WaitAsync(0, ct)) throw new ArgumentException("backup_busy");
+        if (!await _one.WaitAsync(Turn, ct)) throw new ArgumentException("backup_busy");
         var name = $"{Settings.Brand.ToLowerInvariant()}-{DateTime.UtcNow:yyyyMMdd-HHmmss}";
         var job = new Job("backup", name, "running", DateTime.UtcNow);
         try
@@ -266,14 +268,15 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
     /// </summary>
     public async Task Restore(string name, bool live, CancellationToken ct)
     {
-        if (!await _one.WaitAsync(0, ct)) throw new ArgumentException("backup_busy");
+        if (!await _one.WaitAsync(Turn, ct)) throw new ArgumentException("backup_busy");
         var job = new Job("restore", name, "running", DateTime.UtcNow);
         string db = _ch.Db, old = db + "_before_restore", side = db + "_restoring";
+        var before = Last;
+        Last = job; // ilk beklemeden önce: isteği alan uç dönünce iş "sürüyor" görünür
         try
         {
             if (Store is null) throw new ArgumentException("backup_off");
             var info = (await Store.List(ct)).FirstOrDefault(b => b.Name == name) ?? throw new KeyNotFoundException();
-            Last = job;
             _log.LogWarning("Restoring {Name}; the current data will be kept in {Db}", name, old);
             if (_ch.Cluster && _ch.Hosts.Any(h => h.State == 0)) throw new ClickHouseException(0, "every database server must be running to restore; not reachable: " + string.Join(", ", _ch.Hosts.Where(h => h.State == 0).Select(h => h.Name)));
             var next = side;
@@ -324,19 +327,24 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
             await Schema.Apply(_ch, _s, ct); // eski sürümün yedeği de güncel tablolara gelir
             await _meta.Refresh(ct);
             if (fresh) await _ch.OnHosts($"DROP DATABASE IF EXISTS {old} SYNC", ct);
+            await Clear();
             _log.LogInformation("Restored {Name}", name);
             await Note(job with { Status = "done", Finished = DateTime.UtcNow });
         }
-        catch (Exception e) when (e is not (ArgumentException or KeyNotFoundException))
+        catch (Exception e) when (e is ArgumentException or KeyNotFoundException) { Last = before; throw; }
+        catch (Exception e)
         {
             _log.LogError("Restore failed: {Error}", Clean(e.Message));
+            await Clear();
             await Note(job with { Status = "failed", Finished = DateTime.UtcNow, Error = Clean(e.Message) });
             throw;
         }
-        finally
+        finally { _one.Release(); }
+
+        // Sonuç yazılmadan önce: "bitti" ya da "olmadı" diyen kayıt geride yarım veritabanı bırakmamış olur
+        async Task Clear()
         {
             try { await _ch.Run(_ch.Hosts[0], $"DROP DATABASE IF EXISTS {side} SYNC"); foreach (var x in new[] { "_next_all", "_next" }) await _ch.OnHosts($"DROP DATABASE IF EXISTS {db}{x} SYNC"); } catch (Exception e) when (e is ClickHouseException or HttpRequestException or TaskCanceledException) { _log.LogWarning("Could not remove {Db}: {Error}", side, e.Message.Split('\n')[0]); }
-            _one.Release();
         }
     }
 
@@ -383,11 +391,13 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
         api.MapGet("", async (Backups b, MetaStore m, ClickHouse ch, CancellationToken ct) =>
         {
             if (b.Store is null) return Results.Json(new { configured = false });
+            // İş listeden önce okunur: bilgi dosyası sonuçtan önce yazıldığı için "bitti" denen yedek listede kesin vardır
+            var job = await b.Current(ct);
             List<BackupInfo> all = [];
             var error = "";
             try { all = await b.Store.List(ct); } catch (Exception e) when (e is AmazonServiceException or AmazonClientException or IOException or UnauthorizedAccessException or HttpRequestException) { error = b.Clean(e.Message); }
             var kept = (await ch.QueryShards("SELECT sum(bytes_on_disk) AS b FROM system.parts WHERE database = {d:String}", new Dictionary<string, object> { ["d"] = ch.Db + "_before_restore" }, ct)).Sum(r => LogQueries.Num(r, "b"));
-            return Results.Json(new { configured = true, where = b.Store.Where, plan = await b.Plan(ct), job = await b.Current(ct), error, items = all, previousBytes = kept });
+            return Results.Json(new { configured = true, where = b.Store.Where, plan = await b.Plan(ct), job, error, items = all, previousBytes = kept });
         });
         api.MapPut("/plan", async (HttpContext c, MetaStore m, Activity log, BackupPlan p, CancellationToken ct) =>
         {
@@ -402,7 +412,9 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
             if (b.Last is { Status: "running" }) throw new ArgumentException("backup_busy");
             var plan = await b.Plan(ct);
             var by = c.Actor().Name;
-            _ = Task.Run(async () => { try { await b.Create(plan, by, CancellationToken.None); } catch (Exception) { /* sonucu iş kaydında ve bildirimde */ } }, CancellationToken.None);
+            var run = b.Create(plan, by, CancellationToken.None);
+            if (run.IsFaulted) await run;
+            _ = run.ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // sonucu iş kaydında ve bildirimde
             await log.Add(c, "backup.create", "");
             return Results.StatusCode(202);
         });
@@ -415,8 +427,9 @@ public sealed class Backups(ClickHouse ch, MetaStore meta, Settings settings, IS
             if (b.Last is { Status: "running" }) throw new ArgumentException("backup_busy");
             if ((await b.Store.List(ct)).All(x => x.Name != name)) throw new KeyNotFoundException();
             var (id, who, ip) = (c.Actor().Id, c.Actor().Name, Activity.Ip(c));
-            _ = Task.Run(async () => { try { await b.Restore(name, live: true, CancellationToken.None); await log.Add(id, who, ip, "backup.restore", name, "", true); } catch (Exception) { /* sonucu iş kaydında */ } }, CancellationToken.None);
+            _ = Go();
             return Results.StatusCode(202);
+            async Task Go() { try { await b.Restore(name, live: true, CancellationToken.None); await log.Add(id, who, ip, "backup.restore", name, "", true); } catch (Exception) { /* sonucu iş kaydında */ } }
         }).Need(Perm.Users);
         app.MapDelete("/api/backups/previous", async (HttpContext c, ClickHouse ch, Activity log, CancellationToken ct) => { await ch.OnHosts($"DROP DATABASE IF EXISTS {ch.Db}_before_restore SYNC", ct); await log.Add(c, "backup.delete", "before restore"); return Results.NoContent(); }).Need(Perm.Users);
     }
