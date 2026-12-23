@@ -1,0 +1,40 @@
+# The agent with a read-only door to Docker: only the proxy touches the socket.
+#   export RINGPINE_URL=https://logs.example.com
+#   docker compose -f compose.example.yml run --rm --no-deps ringpine-agent key     (asks for the ingest key once)
+#   docker compose -f compose.example.yml up -d
+name: ringpine-agent
+services:
+  ringpine-agent:
+    image: ghcr.io/milvasoft/ringpine-agent
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    environment:
+      RINGPINE_URL: ${RINGPINE_URL:?set the address of the server}
+      RINGPINE_CONTAINER_LOGS: "true"
+      RINGPINE_DOCKER_HOST: tcp://docker-proxy:2375
+    volumes:
+      - /:/host/root:ro,rslave
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - ringpine-agent:/var/lib/ringpine-agent
+    networks: [out, docker]
+    depends_on: [docker-proxy]
+
+  # Answers GET requests about containers and events, refuses everything else.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:lts
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/run, /tmp]
+    environment: { CONTAINERS: 1, EVENTS: 1, INFO: 1, POST: 0 }
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    networks: [docker]
+
+networks:
+  out: {}
+  docker: { internal: true }
+volumes: { ringpine-agent: {} }

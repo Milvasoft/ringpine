@@ -1,0 +1,158 @@
+name: Host agent
+
+# A push that changes agent/ is tested. A tag agent-v1.2.3 also builds the programs with checksums as a release,
+# and ghcr.io/milvasoft/ringpine-agent:1.2.3, :1.2 and :latest.
+
+on:
+  push:
+    branches: [master]
+    tags: ['agent-v*']
+    paths: ['agent/**', '.github/workflows/agent.yml']
+  pull_request:
+    paths: ['agent/**', '.github/workflows/agent.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults: { run: { working-directory: agent } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: '1.27', cache-dependency-path: agent/go.sum }
+      - run: go vet ./...
+      - run: go test -race ./...
+        if: matrix.os != 'windows-latest'
+      - run: go test ./...
+        if: matrix.os == 'windows-latest'
+      - run: go run . once
+        env: { RINGPINE_CONTAINER_METRICS: 'false' }
+
+  # The image is started for real: it must see the machine, not its own container.
+  image-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t ringpine-agent agent
+      - name: One sample, once as root with the socket and once as an ordinary user without it
+        run: |
+          mounts="-v /:/host/root:ro,rslave -v /proc:/host/proc:ro -v /sys:/host/sys:ro"
+          docker run --rm $mounts -v /var/run/docker.sock:/var/run/docker.sock:ro ringpine-agent once | tee sample.txt
+          grep -q "host.name=$(cat /etc/hostname) " sample.txt
+          grep -q "^system.cpu.utilization " sample.txt
+          grep -q "^system.filesystem.usage .*mountpoint=/ " sample.txt
+          grep -q "^system.network.io .*device=$(ip route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1) " sample.txt
+          echo not-a-real-key | docker run --rm -i -v keys:/var/lib/ringpine-agent ringpine-agent key
+          docker run --rm -v keys:/keys:ro alpine sh -c 'test "$(cat /keys/key)" = not-a-real-key && test "$(stat -c %a /keys/key)" = 600'
+          docker run --rm --user 65534 --read-only --cap-drop ALL $mounts ringpine-agent once | grep -q "^system.filesystem.usage .*mountpoint=/ "
+
+  # Installs the real service. No server listens, so data in the disk buffer proves that the service
+  # starts, may write to its folder and reads the machine and the journal without administrator rights.
+  install-test:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults: { run: { working-directory: agent } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: '1.27', cache-dependency-path: agent/go.sum }
+      - name: Linux
+        if: matrix.os == 'ubuntu-latest'
+        env: { CGO_ENABLED: '0' }
+        run: |
+          go build -o /tmp/ringpine-agent .
+          sudo RINGPINE_URL=http://127.0.0.1:9 RINGPINE_KEY=test RINGPINE_INTERVAL=5s RINGPINE_JOURNAL=true RINGPINE_CONTAINER_LOGS=true /tmp/ringpine-agent install --docker
+          sleep 5; logger -t agent-test "hello from the journal"; sleep 15
+          sudo journalctl -u ringpine-agent --no-pager
+          systemctl is-active ringpine-agent
+          test "$(stat -c %a /etc/ringpine-agent/agent.env)" = 600
+          sudo sh -c 'ls /var/lib/ringpine-agent/queue/metrics/*.gz && zcat /var/lib/ringpine-agent/queue/logs/*.gz | grep -aq "hello from the journal"'
+          sudo /tmp/ringpine-agent uninstall --purge
+          ! systemctl is-active ringpine-agent
+          test ! -e /etc/ringpine-agent
+      - name: Windows
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          go build -o $env:RUNNER_TEMP/ringpine-agent.exe .
+          $env:RINGPINE_URL = 'http://127.0.0.1:9'; $env:RINGPINE_KEY = 'test'; $env:RINGPINE_INTERVAL = '5s'
+          # A folder that is a link must be refused before anything is written
+          New-Item -ItemType Directory $env:RUNNER_TEMP/elsewhere | Out-Null
+          New-Item -ItemType Junction C:\ProgramData\ringpine-agent -Target $env:RUNNER_TEMP/elsewhere | Out-Null
+          & $env:RUNNER_TEMP/ringpine-agent.exe install
+          if (-not $LASTEXITCODE -or (Get-ChildItem $env:RUNNER_TEMP/elsewhere)) { exit 1 }
+          (Get-Item C:\ProgramData\ringpine-agent).Delete()
+          & $env:RUNNER_TEMP/ringpine-agent.exe install
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Sleep 20
+          Get-Content C:\ProgramData\ringpine-agent\data\agent.log
+          if ((Get-Service ringpine-agent).Status -ne 'Running') { exit 1 }
+          if (-not (Get-ChildItem C:\ProgramData\ringpine-agent\data\queue\metrics\*.gz)) { exit 1 }
+          $acl = Get-Acl C:\ProgramData\ringpine-agent\agent.env
+          $acl | Format-List Owner, AccessToString
+          if ($acl.AccessToString -match 'Users|Everyone' -or $acl.Owner -ne 'BUILTIN\Administrators') { exit 1 }
+          & $env:RUNNER_TEMP/ringpine-agent.exe uninstall --purge
+          if ($LASTEXITCODE -or (Test-Path C:\ProgramData\ringpine-agent)) { exit 1 }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/agent-v')
+    needs: [test, image-test, install-test]
+    runs-on: ubuntu-latest
+    permissions: { contents: write, packages: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: '1.27', cache: false }
+      - name: Version from the tag
+        id: v
+        run: |
+          v="${GITHUB_REF_NAME#agent-v}"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Programs and checksums
+        working-directory: agent
+        env: { CGO_ENABLED: '0', VERSION: '${{ steps.v.outputs.version }}' }
+        run: |
+          mkdir ../out
+          for t in linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
+            os=${t%/*} arch=${t#*/} ext=
+            [ "$os" = windows ] && ext=.exe
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "../out/ringpine-agent-$os-$arch$ext" .
+          done
+          cd ../out && sha256sum ringpine-agent-* > SHA256SUMS && cat SHA256SUMS
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with: { platforms: arm64 }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}' }
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta
+        with:
+          images: ghcr.io/milvasoft/ringpine-agent
+          tags: |
+            type=match,pattern=agent-v(\d+\.\d+\.\d+),group=1
+            type=match,pattern=agent-v(\d+\.\d+)\.\d+,group=1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: agent
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+      # The interface links to releases/latest/download/ringpine-agent-..., so this release must be the latest one.
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "$GITHUB_REF_NAME" out/* --title "Host agent ${{ steps.v.outputs.version }}" --notes "See agent/README.md. Check the files with SHA256SUMS." --latest
