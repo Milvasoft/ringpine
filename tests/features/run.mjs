@@ -14,7 +14,9 @@ try {
   // S3 uyumlu depo; hem bu bilgisayardan hem kapsayıcıdan aynı adla ulaşılır
   docker('run', '-d', '--name', `${N}-s3`, '-p', `${S3}:8333`, '-e', `AWS_ACCESS_KEY_ID=${s3Key}`, '-e', `AWS_SECRET_ACCESS_KEY=${s3Secret}`, 'chrislusf/seaweedfs:4.54', 'server', '-dir=/data', '-s3', '-volume.max=50', '-master.volumeSizeLimitMB=128')
   mkdirSync(join(tmp, 'backups'))
-  docker('run', '-d', '--name', `${N}-ch`, '--add-host', 'host.docker.internal:host-gateway', '-v', `${join(tmp, 'backups')}:/backups`, '-v', `${join(root, 'deploy/clickhouse-backup.xml')}:/etc/clickhouse-server/config.d/backup.xml:ro`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, '--ulimit', 'nofile=262144', 'clickhouse/clickhouse-server:26.8')
+  // Linux'ta yedek klasörüne iki taraf da yazsın diye veritabanı testle aynı kullanıcıda çalışır
+  const user = process.getuid ? ['--user', `${process.getuid()}:${process.getgid()}`] : []
+  docker('run', '-d', '--name', `${N}-ch`, ...user, '--add-host', 'host.docker.internal:host-gateway', '-v', `${join(tmp, 'backups')}:/backups`, '-v', `${join(root, 'deploy/clickhouse-backup.xml')}:/etc/clickhouse-server/config.d/backup.xml:ro`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, '--ulimit', 'nofile=262144', 'clickhouse/clickhouse-server:26.8')
   if (!(await until(async () => (await sql('SELECT 1')) === '1'))) throw new Error('database did not start')
   if (want.includes('cold')) cold()
   // Bölümler ayrı veritabanı ve ayrı kapıda çalışır, o yüzden aynı anda yürür
