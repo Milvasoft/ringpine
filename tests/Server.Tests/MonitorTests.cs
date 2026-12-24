@@ -753,4 +753,80 @@ public class MonitorTests
         foreach (var bad in new[] { """{"monitorList":[{"type":"http","name":"\ud800"}]}""", """{"monitorList":[{"type":"push","name":"x","tags":[{"name":"\udfff"}]}]}""" })
             Assert.Equal("import_invalid", Assert.Throws<ArgumentException>(() => Kuma.Read(System.Text.Json.JsonDocument.Parse(bad).RootElement, null, null, null)).Message);
     }
+
+    [Fact]
+    public async Task History_of_all_checks_is_one_query_and_then_only_the_newest_slices_are_read()
+    {
+        var w = History.Of("24h");
+        var now = U("2026-05-10 12:10");
+        long Slot(string at) => new DateTimeOffset(U(at)).ToUnixTimeSeconds() / 1800;
+        object Row(string id, string at, int n, int bad, double total, double slowest) => new { monitor = id, slot = Slot(at), n, bad, total, slowest };
+        List<(string Ids, string From)> asked = [];
+        var (rows, code) = (new object[] { Row("a", "2026-05-10 11:30", 10, 2, 800, 150), Row("a", "2026-05-10 12:00", 5, 0, 500, 120), Row("b", "2026-05-09 12:30", 1, 1, 0, 0) }, 0);
+        await Db((_, q) => { asked.Add((q["param_ids"]!, q["param_from"]!)); return (code, code > 0 ? [] : rows); }, async (db, _) =>
+        {
+            var h = new History(db);
+            Task<Dictionary<string, Past>> Get(params string[] ids) => h.Get(w, ids, ids, now, default);
+            var x = await Get("a", "b");
+            Assert.Single(asked);
+            Assert.Equal(48, x["a"].Slices.Length);
+            Assert.Equal((15, 2, 100d, 150d), (x["a"].Checks, x["a"].Failed, x["a"].Avg!.Value, x["a"].Max!.Value));
+            Assert.Equal((5, 0), (x["a"].Slices[47].Checks, x["a"].Slices[47].Failed));
+            Assert.Equal((1, null), (x["b"].Slices[0].Checks, x["b"].Avg));
+            Assert.Equal(U("2026-05-09 12:30"), w.From(now));
+
+            now = now.AddSeconds(5); // yenice okundu
+            await Get("a", "b");
+            Assert.Single(asked);
+
+            // Yarım saat dönünce en eski dilim düşer; yalnızca son dilimler okunur, okunmayanlar bellekten gelir
+            (now, rows) = (U("2026-05-10 12:15").AddSeconds(30), [Row("a", "2026-05-10 12:00", 9, 1, 800, 120)]);
+            x = await Get("a", "b");
+            Assert.Equal(2, asked.Count);
+            Assert.Contains("2026-05-10 11:30", asked[1].From.Replace('T', ' '));
+            Assert.Equal((9, 1), (x["a"].Checks, x["a"].Failed));
+
+            // Yeni yoklama bütün geçmişiyle okunur, ötekiler yeniden okunmaz
+            (now, rows) = (now.AddSeconds(5), [Row("c", "2026-05-10 01:00", 7, 0, 70, 10)]);
+            x = await Get("a", "b", "c");
+            Assert.Equal(3, asked.Count);
+            Assert.DoesNotContain("'a'", asked[2].Ids);
+            Assert.Equal((9, 7), (x["a"].Checks, x["c"].Checks));
+
+            // Yarıda kalan okuma eldekini bozmaz
+            (now, code) = (now.AddMinutes(1), 999);
+            await Assert.ThrowsAnyAsync<Exception>(() => Get("a", "c"));
+            (code, rows) = (0, []);
+            x = await Get("a", "c");
+            Assert.Equal((0, 7), (x["a"].Checks, x["c"].Checks));
+
+            // Geç yazılan sonuçlar için arada bir hepsi baştan okunur; silinen yoklama bellekten çıkar
+            (now, rows) = (now.AddMinutes(11), [Row("c", "2026-05-10 01:00", 8, 0, 80, 10)]);
+            x = await Get("c");
+            Assert.Equal(8, x["c"].Checks);
+            Assert.StartsWith("2026-05-09", asked[^1].From);
+            Assert.False((await h.Get(w, ["c"], ["b", "c"], now, default)).ContainsKey("b"));
+        });
+        Assert.Equal("24h", History.Of("5y").Name);
+        Assert.All(History.Windows, v => Assert.InRange(v.Count, 40, 100));
+    }
+
+    [Fact]
+    public void Outages_say_when_they_began_and_whether_they_ended()
+    {
+        var (from, now) = (U("2026-05-10 00:00"), U("2026-05-10 12:00"));
+        Outages.Stretch Bad(string a, string b, int code = 503) => new(false, U("2026-05-10 " + a), U("2026-05-10 " + b), 3, code, "status");
+        Outages.Stretch Good(string a, string b) => new(true, U("2026-05-10 " + a), U("2026-05-10 " + b), 9, 200, "");
+        // Yeniden eskiye: süren, biten, dönem başlarken süren
+        var l = Outages.Of([Bad("11:50", "11:59", 500), Good("08:03", "11:49"), Bad("08:00", "08:02"), Good("00:05", "07:59"), Bad("00:00", "00:04")], from, now, 60, false, true);
+        Assert.Equal([(U("2026-05-10 11:50"), null, false, false), (U("2026-05-10 08:00"), (DateTime?)U("2026-05-10 08:03"), false, false), (U("2026-05-10 00:00"), U("2026-05-10 00:05"), true, false)], l.Select(x => (x.Started, x.Ended, x.Before, x.Lost)));
+        Assert.Equal(500, l[0].Code);
+        // Yoklama arada durduysa ne zaman düzeldiği bilinmez
+        Assert.Equal((null, true, U("2026-05-10 03:10")), Outages.Of([Good("09:00", "11:59"), Bad("03:00", "03:10")], from, now, 60, false, true).Select(x => (x.Ended, x.Lost, x.Last)).Single());
+        Assert.True(Outages.Of([Bad("11:50", "11:59")], from, now, 60, false, enabled: false).Single().Lost);
+        // Seyrek yoklamada bir saatlik ara olağandır
+        Assert.False(Outages.Of([Good("05:00", "11:59"), Bad("04:00", "04:00")], from, now, 3600, false, true).Single().Lost);
+        Assert.False(Outages.Of([Bad("00:01", "11:59")], from, now, 60, cut: true, true).Single().Before);
+        Assert.Empty(Outages.Of([], from, now, 60, false, true));
+    }
 }

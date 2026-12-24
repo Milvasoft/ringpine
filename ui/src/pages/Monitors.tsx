@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Lanes, slots } from '../chart'
 import { ago, day, fine, lasting, low, num, percent, t, tErr, tf, unit, when, type Key } from '../i18n'
-import { qs, setParams, useApi, useLocation, useProjects, useScope } from '../lib'
+import { setParams, useApi, useLocation, useProjects, useScope } from '../lib'
 import { send, useAct, useCan } from '../me'
 import { Bar, Checks, Code, Confirm, Drawer, Empty, Err, Field, Head, Icon, InfoTip, Link, Segments, Select, Switch, Tabs, useToast } from '../ui'
 import { dur } from '../units'
@@ -9,64 +9,61 @@ import { kindName, useFits } from './Channels'
 import { CHECKS, checkError } from './MonitorNotice'
 import { ImportMonitors } from './MonitorImport'
 import { EnvField, NumField, ProjectField, ServiceField, usePlaces } from './Places'
+import { every, Fact, fine2, Pause, RED, share, span, State, type Place, type Site } from './MonitorParts'
 import { StatusPages } from './StatusPages'
+import { UptimeList, UptimeView } from './Uptime'
 
-interface Place { id: string; name: string; enabled: boolean; project: string; service: string; env: string; channels: string[]; tags?: string[]; mine: boolean }
 interface Job extends Place { writeLog: boolean; schedule: { every: number; cron: string; zone: string; grace: number; maxRun: number }; state: string; due: string | null; since: string | null; started: string | null; ended: string | null; ok: boolean; code: number; text: string | null }
-interface Site extends Place { kind: string; writeLog: boolean; target: { url: string; method: string; expect: string; contains: string; timeout: number; every: number; certDays: number; anyCert: boolean; headers: string; body: string; user: string; jsonPath: string; jsonValue: string; record: string; resolver: string }; state: string; last: string | null; ms: number | null; code: number | null; error: string | null; expires: string | null; checks: number | null; failed: number | null; avg: number | null }
 interface Goal extends Place { source: 'logs' | 'traces'; limitMs: number; percent: number; days: number; alert: boolean; good: number; total: number; left: number | null; hour: number | null; sixHours: number | null; burning: '' | 'fast' | 'slow' }
 interface All { heartbeats: Job[]; uptime: Site[]; slos: Goal[] }
 interface Ch { id: string; name: string; kind: 'email'; enabled: boolean; project?: string | null }
 type Tab = 'heartbeats' | 'uptime' | 'slos'
-type Open = { mode: 'new' | 'edit' | 'view'; id: string }
+type Open = { mode: 'new' | 'edit' | 'copy' | 'view'; id: string }
 
 const TABS: Tab[] = ['heartbeats', 'uptime', 'slos'], NEED: Record<Tab, string> = { heartbeats: 'alerts.write', uptime: 'settings.manage', slos: 'alerts.write' }
-const RED = ['missing', 'failed', 'long', 'down'], shade = (s: string) => (RED.includes(s) ? 'new' : s === 'late' ? 'grew' : '')
-const State = ({ s }: { s: string }) => <span className={'tag ' + shade(s)}>{t(`mon.state.${s}` as Key)}</span>
-const span = (m: number) => (m > 0 && m % 1440 === 0 ? unit(m / 1440, 'day') : m > 0 && m % 60 === 0 ? unit(m / 60, 'hour') : unit(m, 'minute'))
-const every = (s: number) => (s < 60 ? tf('monEverySeconds', { n: s }) : tf('monEvery', { t: span(s / 60) }))
 const plan = (j: Job) => (j.schedule.cron ? `${j.schedule.cron} (${j.schedule.zone || 'UTC'})` : tf('monEvery', { t: span(j.schedule.every) }))
 const goalText = (g: Goal) => tf(g.limitMs > 0 ? 'sloFasterThan' : 'sloNoError', { p: fine2(g.percent), ms: dur(g.limitMs), d: unit(g.days, 'day') })
-const fine2 = (n: number) => String(Math.round(n * 1000) / 1000)
 
 export function Monitors() {
   const can = useCan(), { params } = useLocation(), asked = params.get('tab') as Tab, tab = TABS.includes(asked) ? asked : 'heartbeats', r = useApi<All>('/monitors', 15_000), write = can(NEED[tab]), ch = useApi<Ch[]>(can('alerts.write') || can('settings.manage') ? '/channels' : null)
-  const [open, setOpen] = useState<Open | null>(null), [fresh, setFresh] = useState<{ id: string; token: string } | null>(null), [loading, setLoading] = useState(false), [tag, setTag] = useState(''), projects = useProjects(), scope = useScope(), d = r.data
+  const [work, setOpen] = useState<Open | null>(null), [fresh, setFresh] = useState<{ id: string; token: string } | null>(null), [loading, setLoading] = useState(false), [q, setQ] = useState(''), projects = useProjects(), scope = useScope(), d = r.data
+  // Açık yoklama adreste durur: bağlantısı paylaşılabilir, sayfa yenilenince açık kalır
+  const site = tab === 'uptime' ? params.get('check') : null, open = work ?? (site ? { mode: 'view' as const, id: site } : null)
   const place = (x: Place) => [projects.many && !scope && (projects.all.find((p) => p.id === x.project)?.name ?? x.project), x.service, x.env].filter(Boolean).join(', ')
   const row = (x: Place, state: ReactNode, line: ReactNode, note: ReactNode, side?: ReactNode) => (
     <div key={x.id} className="item row rule">
       <div className="grow stack" style={{ gap: 3 }}><div className="row wrap" style={{ gap: '2px 8px' }}><button className="link plain any" onClick={() => setOpen({ mode: 'view', id: x.id })}>{x.name}</button>{state}{x.tags?.map((g) => <span key={g} className="tag">{g}</span>)}</div>
         <span className="soft any">{line}{place(x) && <span className="faint"> · {place(x)}</span>}</span><span className="faint any">{note}</span></div>{side}
     </div>)
-  const tags = d && tab !== 'slos' ? [...new Set((d[tab] as Place[]).flatMap((x) => x.tags ?? []))].sort((a, b) => a.localeCompare(b)) : [], only = tags.includes(tag) ? tag : '', tagged = <T extends Place>(l: T[]) => (only ? l.filter((x) => x.tags?.includes(only)) : l)
-  const lists: Record<Tab, () => ReactNode[]> = {
+  const tags = d && tab !== 'slos' ? [...new Set((d[tab] as Place[]).flatMap((x) => x.tags ?? []))].sort((a, b) => a.localeCompare(b)) : [], tag = params.get('tag') ?? '', only = tags.includes(tag) ? tag : '', tagged = <T extends Place>(l: T[]) => { const v = low(q.trim()); return l.filter((x) => (!only || x.tags?.includes(only)) && (!v || low([x.name, x.service, x.env, ...(x.tags ?? [])].join(' ')).includes(v))) }
+  const lists: Record<Exclude<Tab, 'uptime'>, () => ReactNode[]> = {
     heartbeats: () => sorted(tagged(d!.heartbeats), (x) => RED.includes(x.state)).map((x) => row(x, <State s={x.state} />, plan(x), jobNote(x))),
-    uptime: () => sorted(tagged(d!.uptime), (x) => x.state === 'down').map((x) => row(x, <State s={x.state} />, `${what(x)}, ${low(every(x.target.every))}`, siteNote(x), !!x.checks && <span className="num nowrap"><b>{share(x.checks - (x.failed ?? 0), x.checks)}</b><br /><span className="faint">{t('mon24h')}</span></span>)),
-    slos: () => sorted(d!.slos, (x) => !!x.burning).map((x) => row(x, <>{!x.enabled && <State s="paused" />}{x.burning && <span className={'tag ' + (x.burning === 'fast' ? 'new' : 'grew')}>{t('sloBurning')}</span>}</>, goalText(x), x.total ? tf('sloNow', { p: share(x.good, x.total), n: num(x.total) }) : t('sloNoData'), x.left !== null && <Budget left={x.left} />)),
+    slos: () => sorted(tagged(d!.slos), (x) => !!x.burning).map((x) => row(x, <>{!x.enabled && <State s="paused" />}{x.burning && <span className={'tag ' + (x.burning === 'fast' ? 'new' : 'grew')}>{t('sloBurning')}</span>}</>, goalText(x), x.total ? tf('sloNow', { p: share(x.good, x.total), n: num(x.total) }) : t('sloNoData'), x.left !== null && <Budget left={x.left} />)),
   }
-  const list = d?.[tab], close = () => { setOpen(null); setFresh(null) }, shared = { channels: ch.data ?? [], onSaved: r.reload, onClose: close }, now = open && open.mode !== 'new' ? list?.find((x) => x.id === open.id) : undefined, edit = () => setOpen({ mode: 'edit', id: open!.id })
+  const list = d?.[tab], close = () => { setOpen(null); setFresh(null); if (site) setParams({ check: null }, true) }, shared = { channels: ch.data ?? [], onSaved: r.reload, onClose: close }, now = open && open.mode !== 'new' ? list?.find((x) => x.id === open.id) : undefined, edit = () => setOpen({ mode: 'edit', id: open!.id })
   const bad = (k: Tab) => (!d ? 0 : k === 'slos' ? d.slos.filter((x) => x.burning).length : (d[k] as (Job | Site)[]).filter((x) => RED.includes(x.state)).length)
   const pages = can('alerts.write') || can('settings.manage'), status = pages && params.get('tab') === 'status'
-  const tabs = <Tabs value={status ? 'status' : tab} onChange={(x) => { close(); setParams({ tab: x === 'heartbeats' ? null : x }) }} items={[...TABS.map((x) => ({ id: x as string, label: t(`monTab.${x}`), note: bad(x) ? num(bad(x)) : undefined, tour: `monitor-tab-${x}` })), ...(pages ? [{ id: 'status', label: t('statusPages'), tour: 'status-tab' }] : [])]} />
+  const tabs = <Tabs value={status ? 'status' : tab} onChange={(x) => { close(); setQ(''); setParams({ tab: x === 'heartbeats' ? null : x, check: null, state: null, tag: null }) }} items={[...TABS.map((x) => ({ id: x as string, label: t(`monTab.${x}`), note: bad(x) ? num(bad(x)) : undefined, tour: `monitor-tab-${x}` })), ...(pages ? [{ id: 'status', label: t('statusPages'), tour: 'status-tab' }] : [])]} />
   if (status) return <StatusPages tabs={tabs} />
+  const shown = d && tab !== 'uptime' ? lists[tab]() : undefined
   return (
     <div className="page">
       <Head title={t('monitors')} tip={t('monitorsTip')}>{tab === 'uptime' && write && <button className="btn" data-tour="monitor-import" aria-haspopup="dialog" onClick={() => setLoading(true)}>{t('monImport')}</button>}{write && <button className="btn primary" data-tour={`monitor-new-${tab}`} aria-haspopup="dialog" onClick={() => setOpen({ mode: 'new', id: '' })}><Icon n="plus" />{t(`monNew.${tab}`)}</button>}</Head>
       {r.error && <Err e={r.error} retry={r.reload} />}
       {tabs}
-      {tags.length > 0 && <div className="row"><Select label={t('monTag')} tour="monitor-tag" value={only} onChange={setTag} options={[{ value: '', label: t('monAllTags') }, ...tags.map((x) => ({ value: x, label: x }))]} /></div>}
-      <div className="card"><Bar on={r.loading} />{list && (list.length ? lists[tab]() : <Empty title={t(`monNone.${tab}`)} text={t(`monNoneText.${tab}`)} />)}</div>
+      {tab === 'uptime' ? <UptimeList sites={d?.uptime} place={place} loading={r.loading} onChanged={r.reload} onOpen={(id, mode) => (mode === 'view' ? setParams({ check: id }) : setOpen({ mode, id }))} none={<Empty title={t('monNone.uptime')} text={t('monNoneText.uptime')}>{write && <button className="btn primary" onClick={() => setOpen({ mode: 'new', id: '' })}><Icon n="plus" />{t('monNew.uptime')}</button>}</Empty>} /> : <>
+        {!!list?.length && <div className="row wrap uptools"><input className="input find" type="search" data-tour="monitor-search" aria-label={t('monFindName')} placeholder={t('monFindName')} autoComplete="off" spellCheck={false} value={q} onChange={(e) => setQ(e.target.value)} />{tags.length > 0 && <Select label={t('monTag')} tour="monitor-tag" value={only} onChange={(v) => setParams({ tag: v || null }, true)} options={[{ value: '', label: t('monAllTags') }, ...tags.map((x) => ({ value: x, label: x }))]} />}</div>}
+        <div className="card"><Bar on={r.loading} />{list && (!list.length ? <Empty title={t(`monNone.${tab}`)} text={t(`monNoneText.${tab}`)} /> : shown?.length ? shown : <Empty title={t('monNoMatch')}><button className="btn" onClick={() => { setQ(''); setParams({ tag: null }, true) }}>{t('monClear')}</button></Empty>)}</div>
+      </>}
       {loading && <ImportMonitors onSaved={r.reload} onClose={() => setLoading(false)} channels={(value, onChange, project) => <Channels list={ch.data ?? []} project={project} value={value} onChange={onChange} />} />}
       {fresh ? <Address token={fresh.token} onClose={close} />
         : tab === 'heartbeats' ? open && (open.mode === 'new' || now) && (open.mode === 'view' ? <JobView j={now as Job} onChanged={r.reload} onEdit={edit} onToken={(token) => setFresh({ id: now!.id, token })} onClose={close} /> : <JobForm key={open.id} j={(now as Job) ?? null} {...shared} onCreated={(id, token) => { setFresh({ id, token }); r.reload() }} />)
-        : tab === 'uptime' ? open && (open.mode === 'new' || now) && (open.mode === 'view' ? <SiteView s={now as Site} onChanged={r.reload} onEdit={edit} onClose={close} /> : <SiteForm key={open.id} s={(now as Site) ?? null} {...shared} />)
+        : tab === 'uptime' ? open && (open.mode === 'new' || now) && (open.mode === 'view' ? <UptimeView key={open.id} s={now as Site} onChanged={r.reload} onEdit={edit} onCopy={() => setOpen({ mode: 'copy', id: open.id })} onClose={close} /> : <SiteForm key={open.id + open.mode} s={(now as Site) ?? null} copy={open.mode === 'copy'} {...shared} />)
         : open && (open.mode === 'new' || now) && (open.mode === 'view' ? <GoalView g={now as Goal} onEdit={edit} onClose={close} /> : <GoalForm key={open.id} g={(now as Goal) ?? null} {...shared} />)}
     </div>
   )
 }
 const sorted = <T extends Place>(l: T[], bad: (x: T) => boolean) => [...l].sort((a, b) => Number(bad(b)) - Number(bad(a)) || a.name.localeCompare(b.name))
-/** Yüzde 100 yalnızca hiç hata yokken yazar. */
-const share = (ok: number, all: number) => { const v = ok / Math.max(1, all); return v < 1 && v > 0.999 ? `${fine2(Math.floor(v * 1e5) / 1e3)}%` : percent(v) }
 const jobNote = (x: Job) => {
   if (x.state === 'waiting') return t('monWaiting')
   if (x.state === 'paused') return x.ended ? tf('monLastRun', { ago: ago(x.ended) }) : ''
@@ -75,12 +72,7 @@ const jobNote = (x: Job) => {
   const last = x.ended ?? x.started, parts = [x.state === 'missing' ? tf('monExpected', { t: when(x.since!) }) : x.state === 'failed' && x.code ? tf('monExit', { n: x.code }) : '', last && tf('monLastRun', { ago: ago(last) }), x.state !== 'missing' && x.due && tf('monNext', { t: when(x.due) })]
   return parts.filter(Boolean).join(' · ')
 }
-const siteNote = (x: Site) => (x.state === 'waiting' || !x.last ? t('monNotChecked') : [x.state === 'down' && x.error ? checkError(x.error) + (x.error === 'status' && x.code ? ` (${x.code})` : '') : x.ms !== null && dur(x.ms), tf('monChecked', { ago: ago(x.last) }), certLeft(x) !== null && x.target.certDays > 0 && certLeft(x)! < x.target.certDays && (certLeft(x)! < 0 ? t('monCertOver') : tf('monCertLeft', { d: unit(certLeft(x)!, 'day') }))].filter(Boolean).join(' · '))
-/** Yoklamanın neye baktığı: "Ping example.com" */
-const what = (x: Site) => (x.kind === 'http' || x.kind === 'ws' ? x.target.url : `${CHECKS[x.kind] ?? x.kind}${x.target.record ? ` ${x.target.record}` : ''} ${x.target.url}`)
-const certLeft = (x: Site) => (x.expires ? Math.floor((Date.parse(x.expires) - Date.now()) / 86400e3) : null)
 const Budget = ({ left }: { left: number }) => <div style={{ width: 128 }}><div className="meter" role="meter" aria-label={t('sloBudget')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.max(0, Math.round(left))}><i className={left < 25 ? 'warn' : ''} style={{ width: `${Math.max(0, Math.min(100, left))}%` }} /></div><span className={left < 0 ? 'err' : 'faint'}>{left < 0 ? t('sloSpent') : tf('sloLeft', { p: percent(left / 100) })}</span></div>
-const Fact = ({ k, tip, children }: { k: string; tip?: string; children: ReactNode }) => <div><span className="faint row" style={{ gap: 4 }}>{tip && <InfoTip text={tip} />}{k}</span><b className="any">{children}</b></div>
 
 // ---- işler
 
@@ -122,12 +114,6 @@ function JobView({ j, onChanged, onEdit, onToken, onClose }: { j: Job; onChanged
       {ask && <Confirm text={tf('monAddressAsk', { name: j.name })} yes={t('monAddressNew')} onYes={() => act.run(async () => onToken((await send<{ token: string }>('POST', `/heartbeats/${j.id}/token`)).token))} onClose={() => setAsk(false)} />}
     </Drawer>
   )
-}
-
-function Pause({ path, x, onChanged }: { path: string; x: Place; onChanged: () => void }) {
-  const act = useAct(), toast = useToast()
-  useEffect(() => { if (act.err) toast(tErr(act.err)) }, [act.err]) // eslint-disable-line
-  return <button className="btn" data-tour="monitor-pause" disabled={act.busy} onClick={() => act.run(async () => { await send('PUT', `/${path}/${x.id}/enabled`, { enabled: !x.enabled }); onChanged() })}>{t(x.enabled ? 'monPause' : 'monResume')}</button>
 }
 
 /** Üç formun ortak parçaları: silme, kaydetme, yer, kanallar. */
@@ -208,41 +194,22 @@ function JobForm({ j, channels, onSaved, onClose, onCreated }: { j: Job | null; 
 
 // ---- yoklamalar
 
-interface SiteData { from: string; to: string; step: number; checks: number; failed: number; rows: { t: string; n: number; bad: number; avg: number | null; max: number | null }[]; failures: { ts: string; code: number; error: string; ms: number }[] }
-function SiteView({ s, onChanged, onEdit, onClose }: { s: Site; onChanged: () => void; onEdit: () => void; onClose: () => void }) {
-  const [range, setRange] = useState('24h'), r = useApi<SiteData>(`/monitors/${s.id}` + qs({ from: range }), 30_000), d = r.data
-  const times = d ? slots(d.from, d.to, d.step) : [], at = new Map(d?.rows.map((x) => [Date.parse(x.t), x])), pick = (k: 'avg' | 'max' | 'bad') => times.map((x) => at.get(x)?.[k] ?? NaN)
-  const sum = d?.rows.reduce((a, x) => (x.avg === null ? a : [a[0] + x.avg * (x.n - x.bad), a[1] + x.n - x.bad]), [0, 0]) ?? [0, 0], left = certLeft(s)
-  return (
-    <Drawer title={s.name} onClose={onClose} footer={s.mine ? (close) => <><button className="btn" onClick={close}>{t('close')}</button><Pause path="uptime" x={s} onChanged={onChanged} /><button className="btn primary" data-tour="monitor-edit" onClick={onEdit}>{t('edit')}</button></> : undefined}>
-      <div className="stack" style={{ gap: 18 }}>
-        <div className="row wrap"><State s={s.state} /><span className="soft">{siteNote(s)}</span></div>
-        <span className="mono any">{s.kind === 'http' ? `${s.target.method} ` : ''}{what(s)}</span>
-        <Segments label={t('monRange')} tour="monitor-range" value={range} onChange={setRange} items={[{ id: '24h', label: unit(24, 'hour') }, { id: '7d', label: unit(7, 'day') }, { id: '30d', label: unit(30, 'day') }]} />
-        <Bar on={r.loading} />{r.error && <Err e={r.error} retry={r.reload} />}
-        {d && (d.checks ? <><div className="mapstats"><Fact k={t('monAvailability')} tip={t('monAvailabilityTip')}>{share(d.checks - d.failed, d.checks)}</Fact><Fact k={t('monResponse')}>{sum[1] ? dur(sum[0] / sum[1]) : '–'}</Fact>{(s.kind === 'http' || s.kind === 'ws') && <Fact k={t('monCert')}>{left === null ? '–' : left < 0 ? t('monCertOver') : unit(left, 'day')}</Fact>}</div>
-          <Lanes times={times} step={d.step} lanes={[{ key: 'ms', kind: 'lines', height: 120, fmt: dur, series: [{ key: 'avg', name: t('monResponse'), color: 'var(--c1)', values: pick('avg') }, { key: 'max', name: t('monSlowest'), color: 'var(--quiet)', values: pick('max') }] }, ...(d.failed ? [{ key: 'bad', kind: 'bars' as const, height: 36, series: [{ key: 'bad', name: t('monFailed'), color: 'var(--error-fill)', values: pick('bad') }] }] : [])]} legend={<><span><i className="dot" style={{ background: 'var(--c1)' }} />{t('monResponse')}</span><span><i className="dot" style={{ background: 'var(--quiet)' }} />{t('monSlowest')}</span>{d.failed > 0 && <span><i className="dot error" />{t('monFailed')} <b>{num(d.failed)}</b></span>}</>} />
-          <div className="stack" style={{ gap: 8 }}><b>{t('monFailures')}</b>{d.failures.length ? <div className="sessions">{d.failures.map((x) => <div key={x.ts} className="item row"><span className="grow any">{checkError(x.error)}{x.code > 0 && x.error === 'status' && ` (${x.code})`}</span><time className="faint nowrap" dateTime={x.ts}>{when(x.ts)}</time></div>)}</div> : <p className="soft">{t('monNoFailures')}</p>}</div></> : <Empty title={t('monNotChecked')} text={t('monNotCheckedText')} />)}
-      </div>
-    </Drawer>
-  )
-}
 const EVERY = [30, 60, 120, 300, 600, 900, 1800, 3600]
 const HINT: Record<string, string> = { http: 'https://example.com/health', ws: 'wss://example.com/live', tcp: 'mail.example.com:25', ping: 'router.example.com', dns: 'example.com' }
 const RECORDS = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA', 'SOA', 'PTR']
-function SiteForm({ s, channels, onSaved, onClose }: { s: Site | null; channels: Ch[]; onSaved: () => void; onClose: () => void }) {
-  const g = s?.target, f = useForm(() => ({ ...start(s), kind: s?.kind ?? 'http', url: g?.url ?? '', method: g?.method || 'GET', expect: g?.expect || '200-299', contains: g?.contains ?? '', timeout: String(g?.timeout ?? 10), every: g?.every ?? 60, certDays: String(g?.certDays || 14), cert: g ? g.certDays > 0 : true, anyCert: g?.anyCert ?? false, writeLog: s?.writeLog ?? false,
-    headers: (g?.headers ?? '').split('\n').filter(Boolean).map((x) => x + ':').join('\n'), body: g?.body ?? '', user: g?.user ?? '', password: '', jsonPath: g?.jsonPath ?? '', jsonValue: g?.jsonValue ?? '', record: g?.record || 'A', resolver: g?.resolver ?? '' }), 'uptime', s?.id ?? null, onSaved), { v, set } = f
+function SiteForm({ s, copy, channels, onSaved, onClose }: { s: Site | null; copy: boolean; channels: Ch[]; onSaved: () => void; onClose: () => void }) {
+  const g = s?.target, f = useForm(() => ({ ...start(s), ...(copy ? { name: tf('monCopyName', { name: s!.name }).slice(0, 100) } : {}), kind: s?.kind ?? 'http', url: g?.url ?? '', method: g?.method || 'GET', expect: g?.expect || '200-299', contains: g?.contains ?? '', timeout: String(g?.timeout ?? 10), every: g?.every ?? 60, certDays: String(g?.certDays || 14), cert: g ? g.certDays > 0 : true, anyCert: g?.anyCert ?? false, writeLog: s?.writeLog ?? false,
+    headers: (g?.headers ?? '').split('\n').filter(Boolean).map((x) => x + ':').join('\n'), body: g?.body ?? '', user: g?.user ?? '', password: '', jsonPath: g?.jsonPath ?? '', jsonValue: g?.jsonValue ?? '', record: g?.record || 'A', resolver: g?.resolver ?? '' }), 'uptime', copy ? null : s?.id ?? null, onSaved), { v, set } = f
   const http = v.kind === 'http', web = http || v.kind === 'ws', dns = v.kind === 'dns', secure = web && /^(https|wss):/i.test(v.url.trim()), bodied = http && v.method !== 'GET' && v.method !== 'HEAD', kept = !!g?.user && g.user === v.user.trim()
   const [seen, setSeen] = useState<{ up: boolean; ms: number; code: number; error: string; expires: string | null }>(), [more, setMore] = useState(!!(g?.headers || g?.body || g?.user || g?.jsonPath)), test = useAct()
   // Dokunulmayan parola gönderilmez: sunucu kayıtlı olanı korur
-  const body = () => ({ name: v.name.trim(), kind: v.kind, enabled: v.enabled, project: v.project, service: v.service, env: v.env, channels: v.channels, tags: words(v.tags), writeLog: v.writeLog, url: v.url.trim(), method: v.method, expect: v.expect, contains: (http && v.method !== 'HEAD') || dns ? v.contains : '', timeout: Number(v.timeout), every: v.every, certDays: web && v.cert ? Number(v.certDays) : 0, anyCert: web && v.anyCert,
+  const body = () => ({ ...(copy && { id: s!.id }), name: v.name.trim(), kind: v.kind, enabled: v.enabled, project: v.project, service: v.service, env: v.env, channels: v.channels, tags: words(v.tags), writeLog: v.writeLog, url: v.url.trim(), method: v.method, expect: v.expect, contains: (http && v.method !== 'HEAD') || dns ? v.contains : '', timeout: Number(v.timeout), every: v.every, certDays: web && v.cert ? Number(v.certDays) : 0, anyCert: web && v.anyCert,
     headers: web ? v.headers : '', user: web ? v.user.trim() : '', password: kept && !v.password ? undefined : v.password, body: bodied ? v.body : '', jsonPath: http && v.method !== 'HEAD' ? v.jsonPath.trim() : '', jsonValue: v.jsonValue.trim(), record: v.record, resolver: dns ? v.resolver.trim() : '' })
   // Deneme sürerken değişen adresin altında eski adresin sonucu yazmasın
   const turn = useRef(0), change = (x: Partial<typeof v>) => { turn.current++; setSeen(undefined); set(x) }
   const text = (k: 'expect' | 'contains' | 'jsonPath' | 'jsonValue' | 'resolver' | 'user', label: Key, tour: string, max: number, tip?: Key, hint?: string) => <Field label={t(label)} tip={tip && t(tip)}>{(id) => <input id={id} className="input" data-tour={tour} autoComplete="off" spellCheck={false} maxLength={max} placeholder={hint} value={v[k]} onChange={(e) => change({ [k]: e.target.value })} />}</Field>
   return (
-    <Shell title={s ? s.name : t('monNew.uptime')} name={s?.name} f={f} body={body} isNew={!s} scope="monitor-uptime-form" valid={!!v.name.trim() && !!v.url.trim()} onClose={onClose}>
+    <Shell title={copy ? tf('monCopyOf', { name: s!.name }) : s ? s.name : t('monNew.uptime')} name={s?.name} f={f} body={body} isNew={!s || copy} scope="monitor-uptime-form" valid={!!v.name.trim() && !!v.url.trim()} onClose={onClose}>
       <NameField value={v.name} hint={t('monSiteHint')} onChange={(name) => set({ name })} />
       {!s && <Field label={t('monCheckKind')}>{(id) => <Select id={id} label={t('monCheckKind')} tour="monitor-check-kind" width="100%" value={v.kind} onChange={(kind) => change({ kind })} options={Object.entries(CHECKS).map(([value, label]) => ({ value, label }))} />}</Field>}
       <Field label={t(web ? 'monUrl' : v.kind === 'ping' ? 'monHost' : dns ? 'monDnsName' : 'monHostPort')} tip={t(http ? 'monUrlTip' : v.kind === 'ws' ? 'monWsTip' : v.kind === 'ping' ? 'monPingTip' : dns ? 'monDnsTip' : v.kind === 'tcp' ? 'monHostPortTip' : 'monServerTip')}>{(id) => <input id={id} className="input mono" data-tour="monitor-url" autoComplete="off" spellCheck={false} maxLength={2000} inputMode="url" placeholder={HINT[v.kind] ?? 'db.example.com'} value={v.url} onChange={(e) => change({ url: e.target.value })} />}</Field>

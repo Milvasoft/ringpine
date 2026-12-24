@@ -2,6 +2,10 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## 0.6.0
+
+- Uptime has a new list: a strip of results, availability and response time for each check over 24 hours to 90 days, checks that are down first, groups by tag or service, search and filters. A check shows its outages with their reason and can be copied.
+
 ## 0.5.0
 
 - Alert channels for Crewhall and Notifike. Notifike sends e-mail, SMS, mobile push and WhatsApp.

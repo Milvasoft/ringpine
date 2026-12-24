@@ -73,6 +73,10 @@ An alert opens when a job fails, runs too long, or has not reported by the expec
 
 Ping works in Docker without a setting. In Kubernetes, "This server may not send pings" means that the pod needs the safe sysctl `net.ipv4.ping_group_range`; the chart sets it with `server.ping: true`.
 
+The list shows a strip of results for each check over 24 hours, 7, 30 or 90 days, all on the same time axis: a taller bar means slower answers than usual for that check, red from the top means failures. The first row shows how many checks failed at the same time. Checks that are down come first; the rest can be grouped by tag or service, searched and filtered by state. A check opens with its availability over four periods, response times, certificate and outages with their reason. It can be paused, edited, copied or deleted there. A copy takes over the stored passwords and header values as long as its address stays on the same server.
+
+The strips are read with one query for all checks and kept in memory; after that only the newest results are read, at most every 10 seconds.
+
 Good to know:
 
 - Only roles that manage settings can add checks, because a check can reach what the server can reach. Private addresses are allowed on purpose, so that you can check your own services. If that is too much, limit the server's outgoing traffic in your network.

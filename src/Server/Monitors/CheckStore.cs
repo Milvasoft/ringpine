@@ -53,14 +53,14 @@ public sealed partial class CheckStore(ClickHouse ch)
         }
     }
 
-    public sealed record Uptime(DateTime Ts, bool Up, double Ms, int Code, string Error, DateTime? Expires, long Checks, long Failed, double Avg);
+    public sealed record Uptime(DateTime Ts, bool Up, double Ms, int Code, string Error, DateTime? Expires, long Checks, long Failed, double Avg, DateTime? Good = null);
 
-    /// <summary>Yoklamaların son sonucu ve son bir günün özeti.</summary>
+    /// <summary>Yoklamaların son sonucu ve son bir günün özeti. Good: son başarılı yoklama.</summary>
     public async Task<Dictionary<string, Uptime>> Day(IReadOnlyCollection<string> ids, CancellationToken ct) =>
         ids.Count == 0 ? [] : (await _ch.Query($"""
-            SELECT monitor, max(c.ts) AS last, argMax(c.status, c.ts) AS s, argMax(c.ms, c.ts) AS m, argMax(c.code, c.ts) AS k, argMax(c.detail, c.ts) AS d, argMaxIf(c.cert, c.ts, toUnixTimestamp(c.cert) > 0) AS e, count() AS n, countIf(c.status = 'down') AS bad, avgIf(c.ms, c.status = 'up') AS a
+            SELECT monitor, max(c.ts) AS last, argMax(c.status, c.ts) AS s, argMax(c.ms, c.ts) AS m, argMax(c.code, c.ts) AS k, argMax(c.detail, c.ts) AS d, argMaxIf(c.cert, c.ts, toUnixTimestamp(c.cert) > 0) AS e, count() AS n, countIf(c.status = 'down') AS bad, avgIf(c.ms, c.status = 'up') AS a, maxIf(c.ts, c.status = 'up') AS g
             FROM {_ch.Db}.checks AS c WHERE monitor IN {"{ids:Array(String)}"} AND c.ts >= now() - INTERVAL 1 DAY GROUP BY monitor
-            """, new Dictionary<string, object> { ["ids"] = ids.ToArray() }, ct)).ToDictionary(r => Str(r, "monitor"), r => new Uptime(Time(r, "last"), Str(r, "s") == "up", Num(r, "m"), (int)Num(r, "k"), Str(r, "d"), Time(r, "e") is { Year: > 1970 } x ? x : null, (long)Num(r, "n"), (long)Num(r, "bad"), Num(r, "a")));
+            """, new Dictionary<string, object> { ["ids"] = ids.ToArray() }, ct)).ToDictionary(r => Str(r, "monitor"), r => new Uptime(Time(r, "last"), Str(r, "s") == "up", Num(r, "m"), (int)Num(r, "k"), Str(r, "d"), Time(r, "e") is { Year: > 1970 } x ? x : null, (long)Num(r, "n"), (long)Num(r, "bad"), Num(r, "a"), Num(r, "n") > Num(r, "bad") ? Time(r, "g") : null));
 
     /// <summary>Yanıt süresi ve başarısız yoklamalar, dilim dilim.</summary>
     public Task<List<JsonElement>> Series(string id, DateTime from, DateTime to, int step, CancellationToken ct) =>
@@ -68,6 +68,26 @@ public sealed partial class CheckStore(ClickHouse ch)
 
     public Task<List<JsonElement>> Failures(string id, DateTime from, DateTime to, int limit, CancellationToken ct) =>
         _ch.Query($"SELECT ts, code, detail, ms FROM {_ch.Db}.checks WHERE monitor = {{id:String}} AND status = 'down' AND ts >= {{from:DateTime64(3, 'UTC')}} AND ts < {{to:DateTime64(3, 'UTC')}} ORDER BY ts DESC LIMIT {limit}", new Dictionary<string, object> { ["id"] = id, ["from"] = from, ["to"] = to }, ct);
+
+    /// <summary>Verilen anlardan bugüne toplamlar. Başlangıçlar listedeki şeritlerle aynı olursa iki ekrandaki yüzdeler birbirini tutar.</summary>
+    public async Task<Slice[]> Totals(string id, DateTime[] from, CancellationToken ct)
+    {
+        var args = new Dictionary<string, object> { ["id"] = id, ["min"] = from.Min() };
+        for (var i = 0; i < from.Length; i++) args[$"f{i}"] = from[i];
+        var columns = from.Select((_, i) => { var since = $"ts >= {{f{i}:DateTime64(3, 'UTC')}}"; return $"countIf({since}) AS n{i}, countIf({since} AND status = 'down') AS bad{i}, sumIf(ms, {since} AND status = 'up') AS total{i}, maxIf(ms, {since} AND status = 'up') AS slowest{i}"; });
+        var r = (await _ch.Query($"SELECT {string.Join(", ", columns)} FROM {_ch.Db}.checks WHERE monitor = {{id:String}} AND ts >= {{min:DateTime64(3, 'UTC')}}", args, ct)).First();
+        return [.. from.Select((_, i) => new Slice((long)Num(r, $"n{i}"), (long)Num(r, $"bad{i}"), Num(r, $"total{i}"), Num(r, $"slowest{i}")))];
+    }
+
+    /// <summary>Art arda aynı sonuçlar tek satırda, yeniden eskiye.</summary>
+    public async Task<List<Outages.Stretch>> Stretches(string id, DateTime from, DateTime to, int limit, CancellationToken ct) =>
+        [.. (await _ch.Query($"""
+            SELECT s, min(ts) AS a, max(ts) AS b, count() AS n, argMin(code, ts) AS k, argMin(detail, ts) AS d FROM (
+              SELECT ts, status AS s, code, detail, sum(turn) OVER (ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS part FROM (
+                SELECT ts, toString(status) AS status, code, detail, status != lagInFrame(status) OVER (ORDER BY ts ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS turn
+                FROM {_ch.Db}.checks WHERE monitor = {"{id:String}"} AND ts >= {"{from:DateTime64(3, 'UTC')}"} AND ts < {"{to:DateTime64(3, 'UTC')}"}))
+            GROUP BY part, s ORDER BY a DESC LIMIT {limit}
+            """, new Dictionary<string, object> { ["id"] = id, ["from"] = from, ["to"] = to }, ct)).Select(r => new Outages.Stretch(Str(r, "s") == "up", Time(r, "a"), Time(r, "b"), (long)Num(r, "n"), (int)Num(r, "k"), Str(r, "d")))];
 
     public async Task<List<Run>> Runs(string id, int limit, CancellationToken ct) =>
         Beats.Runs((await _ch.Query($"SELECT ts, status, code, detail FROM {_ch.Db}.checks WHERE monitor = {{id:String}} ORDER BY ts DESC LIMIT {limit * 2}", new Dictionary<string, object> { ["id"] = id }, ct)).Reverse<JsonElement>().Select(r => (Time(r, "ts"), Str(r, "status"), (int)Num(r, "code"), Str(r, "detail")))).Take(limit).ToList();

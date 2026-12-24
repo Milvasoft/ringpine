@@ -74,6 +74,14 @@ export default async function (ok, { port, opened }) {
     ok('but not for another server', (await c.put('/uptime/' + priv, { ...secret, url: 'http://127.0.0.2:9/', password: undefined, headers: 'X-Token:' })).d.error === 'secret_again')
     ok('a check can be paused and resumed', (await c.put(`/uptime/${priv}/enabled`, { enabled: false })).s === 204 && (await mine()).state === 'paused' && (await c.put(`/uptime/${priv}/enabled`, { enabled: true })).s === 204 && (await mine()).enabled)
     ok('tags are kept', (await mine()).tags.join() === 'web')
+    // kopya: yazılmamış sırlar aslından gelir, başka sunucuya gitmez
+    const again = { ...secret, id: priv, name: 'Private (copy)', password: undefined, headers: 'X-Token:' }
+    site.token = site.auth = ''
+    const clone = (await c.post('/uptime', again)).d.id
+    ok('a copy is a check of its own with the saved secrets', clone && clone !== priv && await until(async () => (await c.get('/monitors')).d.uptime.find((x) => x.id === clone)?.state === 'up') && site.token === 'hidden-value-1' && !!(await mine()), clone)
+    ok('but not on another server', (await c.post('/uptime', { ...again, url: 'http://127.0.0.2:9/' })).d.error === 'secret_again')
+    ok('an unknown check cannot be copied', (await c.post('/uptime', { ...again, id: 'nothing' })).s >= 400)
+    await c.del('/uptime/' + clone)
     await c.del('/uptime/' + priv)
 
     // Uptime Kuma yedeği
@@ -99,6 +107,16 @@ export default async function (ok, { port, opened }) {
     const past = (await c.get(`/monitors/${shop}?from=1h`)).d
     ok('history has response times and failures', past.checks >= 3 && past.failed >= 1 && past.rows.some((r) => r.avg !== null) && past.failures[0]?.code === 500, past)
 
+    ok('outages have a reason and an end', past.outages.length === 1 && past.outages[0].code === 500 && past.outages[0].ended && !past.outages[0].lost, past.outages)
+    // 40 gün önceki bir kesinti uzun aralıklarda görünür, kısa olanda görünmez
+    await sql(`INSERT INTO monitor.checks (ts, monitor, kind, status, ms, code, detail, project, service) SELECT now64(3) - INTERVAL 40 DAY + toIntervalMinute(number), '${shop}', 'http', if(number < 5, 'down', 'up'), 50, if(number < 5, 503, 200), if(number < 5, 'status', ''), '', 'shop' FROM numbers(20)`)
+    const long = (await c.get(`/monitors/${shop}?from=90d`)).d, days = Object.fromEntries(long.windows.map((w) => [w.range, w]))
+    ok('availability is given for four periods', days['90d'].checks >= days['30d'].checks + 20 && days['90d'].failed === days['30d'].failed + 5 && long.outages.at(-1).checks === 5, long.windows)
+    const strips = (await c.get('/monitors/history?range=90d')).d, line = strips.checks[shop]
+    ok('the list has a strip for each check', strips.count === 90 && line.n.length === 90 && line.checks >= days['90d'].checks && line.failed === days['90d'].failed && line.bad.reduce((a, b) => a + b) === line.failed, line)
+    ok('an unknown range falls back to a day', (await c.get('/monitors/history?range=5y')).d.range === '24h')
+    ok('the list knows the last good answer', Date.parse((await state()).good) > Date.now() - 120e3, await state())
+
     // ---- yetkiler
     const viewer = s.client()
     const role = (await c.post('/roles', { name: 'Jobs only', permissions: ['logs.read', 'alerts.write'], limits: [{ project: 'default', services: ['jobs'] }] })).d.id
@@ -106,6 +124,7 @@ export default async function (ok, { port, opened }) {
     await viewer.login('mina', 'temp-password-1'); await viewer.post('/me/password', { current: 'temp-password-1', password: 'test-password-2' }); await viewer.login('mina', 'test-password-2')
     const seen = (await viewer.get('/monitors')).d
     ok('people see only the services they may read', seen.heartbeats?.length === 1 && seen.uptime?.length === 0, seen)
+    ok('and only their history', Object.keys((await viewer.get('/monitors/history?range=90d')).d.checks).length === 0 && (await viewer.get('/monitors/' + shop)).s === 404)
     ok('checks need the settings permission', (await viewer.post('/uptime', check)).s === 403 && (await viewer.post('/uptime/test', check)).s === 403)
     ok('a job of another service cannot be added', (await viewer.post('/heartbeats', { ...job, service: 'shop' })).d.error === 'out_of_scope')
 

@@ -48,7 +48,7 @@ builder.Services.AddSingleton<AiService>().AddSingleton<AiAlerts>();
 builder.Services.AddSingleton<LogServer.Processing.Processor>();
 if (s.Ingests) builder.Services.AddHostedService(p => p.GetRequiredService<LogServer.Processing.Processor>());
 if (s.Queries) builder.Services.AddHostedService<LogServer.Apm.CallMap>();
-if (s.Queries) builder.Services.AddSingleton<LogServer.Monitors.Watches>().AddSingleton<LogServer.Monitors.CheckStore>().AddSingleton<LogServer.Monitors.SloMath>().AddHostedService<LogServer.Monitors.MonitorWorker>();
+if (s.Queries) builder.Services.AddSingleton<LogServer.Monitors.Watches>().AddSingleton<LogServer.Monitors.CheckStore>().AddSingleton<LogServer.Monitors.History>().AddSingleton<LogServer.Monitors.SloMath>().AddHostedService<LogServer.Monitors.MonitorWorker>();
 if (s.Queries) builder.Services.AddSingleton<LogServer.Status.StatusStore>().AddSingleton<LogServer.Status.StatusMail>().AddHostedService<LogServer.Status.StatusWorker>();
 if (s.Queries) builder.Services.AddHostedService<Janitor>().AddHostedService(p => p.GetRequiredService<Backups>());
 if (s.TrustProxy) builder.Services.Configure<ForwardedHeadersOptions>(o => { o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost; o.KnownIPNetworks.Clear(); o.KnownProxies.Clear(); });

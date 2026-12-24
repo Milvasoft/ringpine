@@ -31,6 +31,7 @@ public static class MonitorEndpoints
 
         var read = app.MapGroup("/api/monitors").Need(Perm.Logs);
         read.MapGet("", List);
+        read.MapGet("/history", Bars);
         read.MapGet("/{id}", Detail);
 
         var jobs = app.MapGroup("/api/heartbeats").Need(Perm.Alerts);
@@ -69,7 +70,8 @@ public static class MonitorEndpoints
         {
             await w.Fresh(0, ct);
             if (w.All.Count(x => x.Target is not null) >= MaxUptime) throw new ArgumentException("monitor_limit");
-            var x = Build(c, m, null, r);
+            // Kopyada yazılmamış sırlar aslından gelir; başka sunucuya gidecekse yine istenir
+            var x = Build(c, m, string.IsNullOrEmpty(r.Id) ? null : await Mine(c, w, r.Id, false, ct), r) with { Id = NewId(), Since = DateTime.UtcNow };
             await w.Save(x, ct);
             await log.Add(c, "monitor.create", x.Name, $"{x.Kind} {MonitorWorker.Shown(x.Target!.Url)}");
             return Results.Json(new { x.Id }, statusCode: 201);
@@ -206,8 +208,29 @@ public static class MonitorEndpoints
         x.Id, x.Name, x.Kind, x.Enabled, project = Project.Shown(x.Project), x.Service, x.Env, x.Channels, tags = x.Tags ?? [], x.WriteLog, mine = Owns(c, x), hasPassword = Owns(c, x) && x.Target!.User.Length > 0,
         // Adresin sorgu bölümünde anahtar olabilir; tamamını yalnızca değiştirebilen görür
         target = Owns(c, x) ? x.Target! with { Vault = "" } : x.Target! with { Vault = "", Url = MonitorWorker.Shown(x.Target.Url), Contains = "", Headers = "", Body = "", User = "", JsonPath = "", JsonValue = "", Resolver = "" },
-        state = !x.Enabled ? "paused" : u is null ? "waiting" : u.Up ? "up" : "down", last = u?.Ts, u?.Ms, u?.Code, u?.Error, u?.Expires, u?.Checks, u?.Failed, u?.Avg,
+        state = !x.Enabled ? "paused" : u is null ? "waiting" : u.Up ? "up" : "down", last = u?.Ts, u?.Ms, u?.Code, u?.Error, u?.Expires, u?.Checks, u?.Failed, u?.Avg, u?.Good,
     };
+
+    /// <summary>Listedeki şeritler: görülebilen bütün yoklamaların geçmişi, dilim dilim.</summary>
+    private static async Task<IResult> Bars(HttpContext c, Watches w, History history, string? range, CancellationToken ct)
+    {
+        await w.Fresh(2, ct);
+        var (reads, now, x) = (c.Reads(), DateTime.UtcNow, History.Of(range));
+        var all = w.All.Where(v => v.Target is not null).ToList();
+        var past = await history.Get(x, [.. all.Select(v => v.Id)], [.. all.Where(v => reads.Allows(v.Project, v.Service)).Select(v => v.Id)], now, ct);
+        return Results.Json(new
+        {
+            range = x.Name, from = x.From(now), x.Step, x.Count,
+            checks = past.ToDictionary(p => p.Key, p => new
+            {
+                p.Value.Checks, p.Value.Failed, avg = Short(p.Value.Avg),
+                n = p.Value.Slices.Select(v => v.Checks),
+                bad = p.Value.Failed > 0 ? p.Value.Slices.Select(v => v.Failed) : null,
+                ms = p.Value.Slices.Select(v => v.Checks > v.Failed ? Short(v.Sum / (v.Checks - v.Failed)) : null),
+            }),
+        });
+    }
+    private static double? Short(double? v) => v is { } x ? Math.Round(x, x < 10 ? 1 : 0) : null;
 
     private static async Task<IResult> Detail(HttpContext c, Watches w, CheckStore store, string id, string? from, string? to, CancellationToken ct)
     {
@@ -216,12 +239,21 @@ public static class MonitorEndpoints
         if (x.Schedule is not null) return Results.Json(new { runs = await store.Runs(id, 60, ct) });
         var (f, t) = TimeArg.Range(from, to, "24h");
         var step = Math.Max(x.Target!.Every, Step(t - f, 150));
-        var rows = await store.Series(id, f, t, step, ct);
+        const int most = 100;
+        var now = DateTime.UtcNow;
+        var series = store.Series(id, f, t, step, ct);
+        var stretches = store.Stretches(id, f, t, most, ct);
+        var failures = store.Failures(id, f, t, 50, ct);
+        var windows = store.Totals(id, [.. History.Windows.Select(v => v.From(now))], ct);
+        await Task.WhenAll(series, stretches, failures, windows);
+        var rows = await series;
         return Results.Json(new
         {
             from = f, to = t, step, checks = rows.Sum(r => Num(r, "n")), failed = rows.Sum(r => Num(r, "bad")),
             rows = rows.Select(r => new { t = Time(r, "t"), n = Num(r, "n"), bad = Num(r, "bad"), avg = Str(r, "avg").Length > 0 ? Num(r, "avg") : (double?)null, max = Num(r, "n") > Num(r, "bad") ? Num(r, "max") : (double?)null }),
-            failures = (await store.Failures(id, f, t, 50, ct)).Select(r => new { ts = Time(r, "ts"), code = (int)Num(r, "code"), error = Str(r, "detail"), ms = Num(r, "ms") }),
+            windows = History.Windows.Zip(await windows, (v, p) => new { range = v.Name, p.Checks, p.Failed, avg = p.Checks > p.Failed ? p.Sum / (p.Checks - p.Failed) : (double?)null, max = p.Checks > p.Failed ? p.Max : (double?)null }),
+            outages = Outages.Of(await stretches, f, t < now ? t : now, x.Target.Every, (await stretches).Count == most, x.Enabled),
+            failures = (await failures).Select(r => new { ts = Time(r, "ts"), code = (int)Num(r, "code"), error = Str(r, "detail"), ms = Num(r, "ms") }),
         });
     }
 
