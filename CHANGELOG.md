@@ -2,6 +2,10 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- The daily quota of a key no longer opens for a moment while usage is being saved.
+
 ## 0.8.2
 
 - Apps: a session that crashed stays crashed when the app reports the same session as closed after a restart, as Android apps do. The crash-free rate was too high.

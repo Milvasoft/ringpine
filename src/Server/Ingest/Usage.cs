@@ -12,7 +12,7 @@ namespace LogServer.Ingest;
 /// </summary>
 public sealed class Usage(ClickHouse ch, Bootstrap boot, ILogger<Usage> log) : BackgroundService
 {
-    private sealed class Count { public long Lines, Bytes, Minute, InMinute; public string Project = ""; }
+    private sealed class Count { public long Lines, Bytes, Saving, Minute, InMinute; public string Project = ""; }
 
     private readonly ClickHouse _ch = ch;
     private readonly Bootstrap _boot = boot;
@@ -53,7 +53,7 @@ public sealed class Usage(ClickHouse ch, Bootstrap boot, ILogger<Usage> log) : B
         Full.Enqueue((k, limit));
     }
 
-    public long Today(string key) => (DateTime.UtcNow.Date == _day ? _bytes.GetValueOrDefault(key) : 0) + (_new.TryGetValue(key, out var c) ? Interlocked.Read(ref c.Bytes) : 0);
+    public long Today(string key) => (DateTime.UtcNow.Date == _day ? _bytes.GetValueOrDefault(key) : 0) + (_new.TryGetValue(key, out var c) ? Interlocked.Read(ref c.Bytes) + Interlocked.Read(ref c.Saving) : 0);
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -81,6 +81,8 @@ public sealed class Usage(ClickHouse ch, Bootstrap boot, ILogger<Usage> log) : B
             foreach (var (key, c) in _new)
             {
                 var (lines, bytes) = (Interlocked.Exchange(ref c.Lines, 0), Interlocked.Exchange(ref c.Bytes, 0));
+                // Yazılmakta olan sayı toplam geri okunana kadar burada durur; yoksa dolmuş kota o arada açılırdı
+                Interlocked.Exchange(ref c.Saving, bytes);
                 if (lines == 0 && bytes == 0) continue;
                 taken.Add((c, lines, bytes));
                 sb.Append(System.Text.Json.JsonSerializer.Serialize(new { day = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), key, project = c.Project, lines, bytes }, Json.Relaxed)).Append('\n');
@@ -89,15 +91,20 @@ public sealed class Usage(ClickHouse ch, Bootstrap boot, ILogger<Usage> log) : B
             if (sb.Length > 0) await _ch.Execute($"INSERT INTO {_ch.Db}.usage (day, key, project, lines, bytes) FORMAT JSONEachRow\n{sb}", ct);
             taken.Clear();
             var rows = await _ch.Query($"SELECT key, sum(bytes) AS b FROM {_ch.Db}.usage WHERE day = toDate({{d:String}}) GROUP BY key", new Dictionary<string, object> { ["d"] = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }, ct);
-            _bytes = rows.ToDictionary(r => LogQueries.Str(r, "key"), r => (long)LogQueries.Num(r, "b"));
+            var saved = rows.ToDictionary(r => LogQueries.Str(r, "key"), r => (long)LogQueries.Num(r, "b"));
+            Saved();
+            _bytes = saved;
             _day = today;
         }
         catch (Exception e) when (e is ClickHouseException or HttpRequestException or TaskCanceledException)
         {
             // Yazılamayan sayı geri konur; bir sonraki turda gider
+            Saved();
             foreach (var (c, lines, bytes) in taken) { Interlocked.Add(ref c.Lines, lines); Interlocked.Add(ref c.Bytes, bytes); }
             if (!ct.IsCancellationRequested) _log.LogWarning("Usage was not saved, will retry: {Error}", e.Message.Split('\n')[0]);
         }
+
+        void Saved() { foreach (var (_, c) in _new) Interlocked.Exchange(ref c.Saving, 0); }
     }
 
     /// <summary>Son 30 günün toplamı, anahtar başına.</summary>
