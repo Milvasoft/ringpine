@@ -60,7 +60,7 @@ export default async function (ok, { port, opened }) {
     ok('another scheme is refused', (await test({ url: 'file:///etc/passwd' })).error === 'target_invalid')
     ok('too frequent checks are refused', (await c.post('/uptime', { ...check, every: 5 })).d.error === 'check_every_invalid')
     ok('a port can be checked', (await test({ kind: 'tcp', url: url.slice(7) })).up === true && (await test({ kind: 'tcp', url: '127.0.0.1:1' })).up === false)
-    ok('a database answers in its own protocol only', (await test({ kind: 'redis', url: url.slice(7) })).error === 'protocol')
+    const redis = await test({ kind: 'redis', url: url.slice(7) }); ok('a database answers in its own protocol only', redis.error === 'protocol', redis)
     const localPing = await test({ kind: 'ping', url: '127.0.0.1' })
     ok('ping works or says why not', localPing.up || localPing.error === 'ping_forbidden', localPing)
 
