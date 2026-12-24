@@ -1,6 +1,6 @@
 // Every number, name and command on the site comes from here. Texts per language are in i18n/.
 // Sources: README.md, CHANGELOG.md, docs/operations.md and docs/measurements.md of the same version.
-export const VERSION = '0.8.2'
+export const VERSION = '0.9.0'
 
 /** Demo shop, 6 hours of tools/demo.mjs. The counts add up to 48,306 lines. */
 export const PATTERNS = [
