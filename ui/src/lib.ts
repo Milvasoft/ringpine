@@ -109,7 +109,24 @@ export function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
 
 /** Arama dilinde güvenli değer: boşluk veya özel karakter varsa tırnaklanır. */
 export const quote = (v: string) => (/^[\p{L}\p{N}_.\-/]+$/u.test(v) ? v : `"${v.replace(/[\\"]/g, '\\$&')}"`)
-export const addFilter = (q: string, f: string) => (q.trim() ? (/\bor\b/i.test(q) ? `(${q.trim()}) and ${f}` : `${q.trim()} and ${f}`) : f)
+/** En dıştaki "and" ile bağlı koşullar; en dışta "or" varsa sorgu tek koşul sayılır. Tırnak ve parantez içine bakılmaz. */
+export function conditions(q: string): string[] {
+  const out: string[] = []; let depth = 0, from = 0
+  for (const m of q.matchAll(/"(?:\\.|[^"\\])*"?|[()]|(?<![\p{L}\p{N}_.\-/])(?:and|or)(?![\p{L}\p{N}_.\-/])/giu)) {
+    const x = m[0].toLowerCase()
+    if (x === '(') depth++
+    else if (x === ')') depth--
+    else if (!depth && x === 'or') return [q.trim()]
+    else if (!depth && x === 'and') { out.push(q.slice(from, m.index).trim()); from = m.index + 3 }
+  }
+  return [...out, q.slice(from).trim()].filter(Boolean)
+}
+const sameFilter = (a: string, b: string) => a.replace(/\s*(!?=)\s*/, ' $1 ') === b
+export const hasFilter = (q: string, f: string) => conditions(q).some((x) => sameFilter(x, f))
+/** Sorguda zaten olan koşul ikinci kez eklenmez. */
+export const addFilter = (q: string, f: string) => { const l = conditions(q); return !l.length ? f : l.some((x) => sameFilter(x, f)) ? q.trim() : l.length === 1 && /\bor\b/i.test(q) ? `(${q.trim()}) and ${f}` : `${q.trim()} and ${f}` }
+/** Varsa çıkarır, yoksa ekler. */
+export const toggleFilter = (q: string, f: string) => (hasFilter(q, f) ? conditions(q).filter((x) => !sameFilter(x, f)).join(' and ') : addFilter(q, f))
 /** Tarayıcı panoyu yalnızca https ve localhost'ta açar; iç ağda http ile kurulan sunucuda eski yola düşülür. */
 export async function copy(text: string) {
   if (navigator.clipboard) try { return await navigator.clipboard.writeText(text) } catch { /* izin yok: eski yol */ }

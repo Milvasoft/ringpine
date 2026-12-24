@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LogHistogram } from '../chart'
 import { num, t, tErr, when, type Key } from '../i18n'
-import { addFilter, api, qs, quote, scope, setParams, useApi, useLocation, useRange, useScope, useStored, type ApiError, type Deploy, type Histogram, type Log } from '../lib'
+import { addFilter, api, hasFilter, qs, quote, scope, setParams, toggleFilter, useApi, useLocation, useRange, useScope, useStored, type ApiError, type Deploy, type Histogram, type Log } from '../lib'
 import { RangePicker } from '../range'
 import { useCan } from '../me'
 import { Bar, Empty, Err, Icon, Link, Menu, useDismiss } from '../ui'
@@ -66,7 +66,7 @@ export function Logs() {
       </div>
       {error && error.position === undefined && <Err e={error} retry={() => setTick(tick + 1)} />}
       <WithLog className="explorer" log={sel} onPick={setSel} onFilter={filter}>
-        <aside className={'facets' + (showFacets ? ' open' : '')} aria-label={t('filters')}><Facets range={range} q={q} onPick={filter} /></aside>
+        <aside className={'facets' + (showFacets ? ' open' : '')} aria-label={t('filters')}><Facets range={range} q={q} onPick={(f) => setParams({ q: toggleFilter(q, f) || null })} /></aside>
         <div className="stack grow">
           {!live && !hist.error && <div className="card body" style={{ minHeight: 206 }}>{hist.data && <LogHistogram h={hist.data} marks={deploys.data?.map((d) => ({ at: Date.parse(d.time), label: `${d.service} ${d.version}` }))} onRange={(a, b) => setParams({ from: new Date(a).toISOString(), to: new Date(b).toISOString() })} />}</div>}
           {live && skipped > 0 && <div className="note warn" role="status">{num(skipped)} {t('skipped')}</div>}
@@ -146,5 +146,5 @@ function FacetValues({ f, range, q, onPick }: { f: string; range: { from: string
   if (r.error) return <p className="faint" style={{ padding: '0 8px 10px' }}>{r.error.position !== undefined ? '' : tErr(r.error)}</p>
   if (r.data && !r.data.length) return <p className="faint" style={{ padding: '0 8px 10px' }}>{t('none')}</p>
   const sum = Math.max(1, (r.data ?? []).reduce((s, x) => s + Number(x.n), 0))
-  return <ul>{r.data?.map((x) => <li key={x.v}><button className="fv" style={{ '--p': Number(x.n) / sum } as React.CSSProperties} title={t('onlyThis')} onClick={() => onPick(x.v ? `${f} = ${quote(x.v)}` : `not has(${f})`)}>{f === 'level' && <i className={`dot ${x.v}`} />}<span className="grow cut">{x.v || t('empty')}</span><span>{num(x.n)}</span></button></li>)}</ul>
+  return <ul>{r.data?.map((x) => { const cond = x.v ? `${f} = ${quote(x.v)}` : `not has(${f})`, on = hasFilter(q, cond); return <li key={x.v}><button className="fv" aria-pressed={on} style={{ '--p': Number(x.n) / sum } as React.CSSProperties} title={t(on ? 'clearFilter' : 'onlyThis')} onClick={() => onPick(cond)}>{f === 'level' && <i className={`dot ${x.v}`} />}<span className="grow cut">{x.v || t('empty')}</span><span>{num(x.n)}</span>{on && <Icon n="close" s={13} />}</button></li> })}</ul>
 }

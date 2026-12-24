@@ -2,6 +2,10 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## 0.6.2
+
+- Logs: a second click on a value in the filter list removes it from the search instead of adding it again. Active values are marked.
+
 ## 0.6.1
 
 - A name inside a message, such as `[{ServiceName}] Started` or `http://{Host}/`, is no longer taken for the application or the machine that wrote the line. On OpenTelemetry logs the resource decides.
