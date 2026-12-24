@@ -83,7 +83,7 @@ public sealed partial class CodeReader(Protector protector)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(20));
-        try
+        for (var again = false; ; again = true) try
         {
             using var q = Request(r, url, raw);
             using var a = await Outbound.Http.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, limit.Token);
@@ -100,6 +100,8 @@ public sealed partial class CodeReader(Protector protector)
             for (int k; (k = await s.ReadAsync(b, limit.Token)) > 0;) { if (m.Length + k > max) throw new CodeException("code_too_large"); m.Write(b, 0, k); }
             return m.ToArray();
         }
+        // Boşta bekleyen bağlantıyı karşı taraf kapatmış olabilir; yalnızca okunduğu için bir kez daha sormak zararsızdır
+        catch (Exception e) when (!again && !limit.IsCancellationRequested && (e is IOException || e is HttpRequestException && !e.Message.Contains("address_not_allowed", StringComparison.Ordinal))) { }
         catch (HttpRequestException e) { throw new CodeException(e.Message.Contains("address_not_allowed", StringComparison.Ordinal) ? "address_not_allowed" : "code_down"); }
         catch (Exception e) when (e is IOException || e is OperationCanceledException && !ct.IsCancellationRequested) { throw new CodeException("code_down"); }
     }

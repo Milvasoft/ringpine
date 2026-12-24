@@ -13,12 +13,13 @@ const MOVED = { ...FILES, 'src/Shop/Cart.cs': '// Totals\n' + BROKEN }
 
 /** GitHub, GitLab, Bitbucket ve Azure DevOps'un okuma arayüzleri tek sunucuda. */
 async function git(port) {
-  const g = { out: '', seen: [], methods: new Set(), auth: new Set() }
+  const g = { out: '', drop: 0, seen: [], methods: new Set(), auth: new Set() }
   const at = (ref) => ({ [RUN]: FILES, [HEAD]: MOVED, main: MOVED, [OLD]: { 'src/Shop/Cart.cs': BEFORE } })[ref]
   const patch = `@@ -5,5 +5,6 @@\n     public decimal Total(Order o)\n     {\n         var sum = o.Lines.Sum(l => l.Price);\n-        return sum;\n+        var c = coupons.Find(o.Code);\n+        return sum - c.Amount;\n     }\n }`
   const time = new Date(Date.now() - 3600e3).toISOString()
   g.http = createServer((q, r) => {
     const u = new URL(q.url, 'http://x'), p = decodeURIComponent(u.pathname), s = u.searchParams
+    if (g.drop-- > 0) return q.socket.destroy()
     g.seen.push(q.url); g.methods.add(q.method); g.auth.add(q.headers.authorization ?? q.headers['private-token'] ?? '')
     const json = (o, code = 200) => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)) }, raw = (t) => { r.writeHead(t === undefined ? 404 : 200, { 'content-type': 'text/plain' }); r.end(t ?? '') }
     const kind = p.startsWith('/api/v3') ? 'github' : p.startsWith('/api/v4') ? 'gitlab' : p.startsWith('/2.0') ? 'bitbucket' : 'azure', want = { github: 'Bearer ' + KEY, gitlab: KEY, bitbucket: 'Bearer ' + KEY, azure: 'Basic ' + Buffer.from(':' + KEY).toString('base64') }[kind]
@@ -143,13 +144,16 @@ export default async function (ok, { port, opened }) {
   ok('files that hold secrets are not read', (await c.mcp('read_code', { service: 'api', path: '.env' })).includes('code_hidden') && !(await c.mcp('read_commit', { service: 'api', commit: RUN })).includes('hunter2') && !g.seen.some((u) => /\.env/.test(u)))
   ok('a name that fits two files is not guessed', (await c.mcp('read_code', { service: 'api', path: 'Same.cs' })).includes('a/Same.cs'))
   ok('files are found by name', (await c.mcp('find_code_files', { service: 'api', name: 'coupons' })) === 'src/Shop/Coupons.cs')
+  await c.put('/settings/repos', { ...repo, branch: 'main' }); g.drop = 1
+  ok('a dropped connection is tried once more', (await c.mcp('read_code', { service: 'api', path: 'src/Shop/Coupons.cs' })).includes('public Coupon? Find') && g.drop < 0, g.drop)
+  await c.put('/settings/repos', repo)
   ok('the repository is only read', [...g.methods].join() === 'GET', [...g.methods])
 
   // ---- teşhis
   const run = events(await c.post('/ai/diagnose', { pattern, language: 'tr' })), end = run.at(-1), d = end.diagnosis?.result
   ok('a diagnosis is made', end.done && d?.summary.startsWith('Orders') && d.confidence === 'high' && d.now.length === 1, run)
   const look = Object.fromEntries((run.find((x) => x.looked)?.looked ?? []).map((x) => [x.id, x.state]))
-  ok('it says what was looked at', ['logs', 'trace', 'calls', 'servers', 'deploys', 'code'].every((k) => look[k] === 'found') && look.monitors === 'missing', look)
+  ok('it says what was looked at', ['logs', 'trace', 'calls', 'servers', 'deploys', 'code'].every((k) => look[k] === 'found') && look.monitors === 'missing', run.find((x) => x.looked)?.looked)
   ok('its steps are shown', run.some((x) => x.step?.tool === 'read_code' && x.step.ok), run)
   ok('evidence is put in order of time', d.evidence.map((x) => x.text).join() === 'Version 1.1 came first,The error,Made up,No null check', d.evidence)
   ok('only sources that were seen are linked', d.evidence[0].url.endsWith('/commit/' + RUN) && d.evidence[1].ref === 'log:' + id && d.evidence[2].ref === '' && d.evidence[3].url.endsWith(`/blob/${RUN}/src/Shop/Cart.cs#L9`), d.evidence)
