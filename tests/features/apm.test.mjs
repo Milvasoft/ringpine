@@ -8,7 +8,8 @@ export default async function (ok, { port, opened }) {
   const attrs = (o) => Object.entries(o).map(([key, v]) => ({ key, value: { stringValue: String(v) } })), hex = (n, l) => n.toString(16).padStart(l, '0')
   const send = (service, version, spans) => post('/v1/traces', { resourceSpans: [{ resource: { attributes: attrs({ 'service.name': service, 'service.version': version, 'deployment.environment.name': 'prod' }) }, scopeSpans: [{ spans }] }] })
   // Harita biten dakikaları sayar; şimdi gönderilen adımlar en geç iki dakika içinde görünür
-  const t0 = Date.now() - 2000, ns = (ms) => String(BigInt(Math.round(t0 + ms)) * 1000000n), CLIENT = 3, SERVER = 2, PRODUCER = 4, CONSUMER = 5
+  // Adımlar dakika sınırına bölünmesin: yarısı sonraki dakikaya kalırsa harita önce yalnızca ilk yarıyı sayar
+  const now = Date.now() - 2000, t0 = now - Math.max(0, now % 60_000 - 58_000), ns = (ms) => String(BigInt(Math.round(t0 + ms)) * 1000000n), CLIENT = 3, SERVER = 2, PRODUCER = 4, CONSUMER = 5
   const span = (trace, id, parent, name, kind, start, ms, a = {}, bad = false) => ({ traceId: hex(trace, 32), spanId: hex(trace * 100 + id, 16), ...(parent && { parentSpanId: hex(trace * 100 + parent, 16) }), name, kind, startTimeUnixNano: ns(start), endTimeUnixNano: ns(start + ms), attributes: attrs(a), ...(bad && { status: { code: 2 } }) })
   const web = [], orders = [], mailer = []
   for (let i = 1; i <= 40; i++) {
