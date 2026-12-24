@@ -41,7 +41,7 @@ ApiDoc.Add(builder.Services);
 builder.Services.AddSingleton<Passkeys>();
 if (s.Queries) builder.Services.AddHostedService<ActivityForward>();
 builder.Services.AddSingleton<Backups>().AddSingleton<Issues>();
-builder.Services.AddSingleton<LogServer.Sources.SourceMaps>().AddSingleton<LogServer.Sources.CodeLinks>().AddSingleton<LogServer.Sources.Stacks>().AddSingleton<LogServer.Sources.IssueLog>().AddSingleton<LogServer.Sources.Commits>();
+builder.Services.AddSingleton<LogServer.Sources.SourceMaps>().AddSingleton<LogServer.Sentry.Symbols>().AddSingleton<LogServer.Sentry.Uploads>().AddSingleton<LogServer.Sources.CodeLinks>().AddSingleton<LogServer.Sources.Stacks>().AddSingleton<LogServer.Sources.IssueLog>().AddSingleton<LogServer.Sources.Commits>();
 if (s.Queries) builder.Services.AddHostedService<LogServer.Sources.SourcesJanitor>();
 builder.Services.AddSingleton<Duty>().AddSingleton<Reports>().AddSingleton<LogServer.Trackers.TrackerDesk>().AddHostedService<NotifyWorker>();
 builder.Services.AddSingleton<AiService>().AddSingleton<AiAlerts>();
@@ -66,7 +66,7 @@ if (s.TrustProxy) app.UseForwardedHeaders();
 if (s.Queries) app.UseMiddleware<LogServer.Status.StatusSite>();
 app.UseMiddleware<Guard>();
 app.UseResponseCompression();
-if (s.Ingests) IngestEndpoints.Map(app);
+if (s.Ingests) { IngestEndpoints.Map(app); LogServer.Sentry.SentryInput.Map(app); }
 if (s.Queries)
 {
     app.UseDefaultFiles();
@@ -88,6 +88,9 @@ if (s.Queries)
     Issues.Map(app);
     Workspace.Map(app);
     LogServer.Sources.SourceMaps.Map(app);
+    LogServer.Sentry.Symbols.Map(app);
+    LogServer.Sentry.Uploads.Map(app);
+    LogServer.Sentry.AppHealth.Map(app);
     LogServer.Sources.CodeLinks.Map(app);
     LogServer.Sources.Stacks.Map(app);
     LogServer.Sources.IssueDetail.Map(app);
@@ -107,7 +110,7 @@ if (s.Queries)
 
 // Yetkisi yazılmamış uç zaten kapalıdır; unutulduğu ilk açılışta görülsün
 foreach (var e in ((IEndpointRouteBuilder)app).DataSources.SelectMany(x => x.Endpoints).OfType<RouteEndpoint>())
-    if (e.RoutePattern.RawText is { } route && route.TrimStart('/').StartsWith("api/", StringComparison.Ordinal) && !route.Contains("api/events") && !route.Contains("api/auth") && e.Metadata.GetMetadata<Need>() is null) throw new InvalidOperationException($"no permission is set for {route}");
+    if (e.RoutePattern.RawText is { } route && route.TrimStart('/').StartsWith("api/", StringComparison.Ordinal) && !route.Contains("api/events") && !route.Contains("api/auth") && e.Metadata.GetMetadata<Need>() is null && e.Metadata.GetMetadata<LogServer.Sentry.OwnKey>() is null) throw new InvalidOperationException($"no permission is set for {route}");
 Metrics.Map(app, s);
 app.MapGet("/health", (IServiceProvider sp) => s.Ingests && (sp.GetRequiredService<DiskQueue>().Failed || sp.GetRequiredService<SpanQueue>().Queue.Failed) ? Results.Text("queue writer stopped", statusCode: 503) : Results.Text("ok"));
 app.MapGet("/ready", (Bootstrap b, DiskQueue q, MetaStore m) => b.DatabaseUp || (m.Ready && s.Ingests && q.Full(0) is null) ? Results.Text("ready") : Results.StatusCode(503));

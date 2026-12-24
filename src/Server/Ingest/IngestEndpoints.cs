@@ -13,7 +13,15 @@ public static class IngestEndpoints
     private enum Format { Otlp, Clef, Metrics, Traces, Elastic, Loki, Gelf, Own }
 
     /// <summary>Kendi yetki başlığı ve cevabı olan girişler (<see cref="Inputs"/>). Weight, gövdenin açılınca kaç kat büyüyebileceğidir.</summary>
-    internal sealed record Own(string? Key, string Batch, int Weight, Func<ReadOnlyMemory<byte>, Room, List<LogEvent>> Parse);
+    internal sealed record Own(string? Key, string Batch, int Weight, Func<ReadOnlyMemory<byte>, Room, List<LogEvent>> Parse)
+    {
+        /// <summary>Parti kimliği gövdeden çıkıyorsa.</summary>
+        public Func<string>? Later;
+        public Func<List<Span>>? Spans;
+        /// <summary>Kuyruğa girmeden önce.</summary>
+        public Func<IngestKey, CancellationToken, Task>? First;
+        public Func<IngestKey, CancellationToken, Task>? Then;
+    }
 
     public static void Map(WebApplication app)
     {
@@ -159,7 +167,11 @@ public static class IngestEndpoints
 
                 var events = own is not null ? own.Parse(data, room) : format == Format.Elastic ? Bulk(c, data.Span) : format == Format.Loki ? IsJson(c) ? LokiParser.ParseJson(data) : LokiParser.ParseProtobuf(data.Span, s.MaxBodyBytes * 4) : format == Format.Gelf ? GelfParser.ParseLines(data.Span)
                     : format == Format.Clef ? ClefParser.Parse(new ReadOnlySequence<byte>(data)) : IsJson(c) ? OtlpParser.ParseJson(new ReadOnlySequence<byte>(data)) : OtlpParser.ParseProtobuf(data.Span);
-                await pipe.Accept(events, own?.Batch is { Length: > 0 } batch ? BatchId(batch, key) : BatchId(c, key), who, c.RequestAborted);
+                var id = (own?.Later?.Invoke() ?? own?.Batch) is { Length: > 0 } batch ? BatchId(batch, key) : BatchId(c, key);
+                if (own?.First is { } first) await first(who, c.RequestAborted);
+                await pipe.Accept(events, id, who, c.RequestAborted);
+                if (own?.Spans is { } spans) await pipe.Accept(spans(), id, who, c.RequestAborted);
+                if (own?.Then is { } then) await then(who, c.RequestAborted);
                 return (200, null);
             }
             finally { inflated?.Dispose(); }

@@ -20,7 +20,7 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> l
         c.Response.Headers["Referrer-Policy"] = "same-origin";
         c.Response.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'";
         var path = c.Request.Path;
-        var api = path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/events") && !path.StartsWithSegments("/api/auth");
+        var api = c.GetEndpoint()?.Metadata.GetMetadata<LogServer.Sentry.OwnKey>() is null && path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/events") && !path.StartsWithSegments("/api/auth");
         var mcp = path.StartsWithSegments("/mcp");
         // İzinli ağ kuralı kişileri ilgilendirir; anahtarla gelen istekler (log gönderen sunucular, betikler) her yerden gelebilir
         if (path.StartsWithSegments("/api/auth") && !_meta.NetworkAllowed(c.Connection.RemoteIpAddress)) { await Fail(c, 403, new { error = "network_not_allowed" }); return; }

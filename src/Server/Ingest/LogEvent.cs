@@ -29,6 +29,11 @@ public sealed class LogEvent
     /// <summary>Seviye ve zaman gönderenden mi geldi, yoksa varsayılan mı?</summary>
     public bool LevelKnown, TimeKnown;
 
+    /// <summary>Gönderenin verdiği gruplama anahtarı. Doluysa kalıp metinden değil bundan belirlenir.</summary>
+    public string Group = "";
+    /// <summary>Hatanın yeri gönderenden geldi; stack metninde aranmaz.</summary>
+    public bool Placed;
+
     public ulong Id;
     public ulong PatternId;
 

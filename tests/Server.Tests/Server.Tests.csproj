@@ -7,4 +7,5 @@
     <ProjectReference Include="../../src/Server/Server.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup><None Include="../features/symbols.json" Link="symbols.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>

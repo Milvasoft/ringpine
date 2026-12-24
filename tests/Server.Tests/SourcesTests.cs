@@ -277,7 +277,7 @@ public class SourcesTests
     }
 
     private static JsonElement Broken(string version) => JsonSerializer.SerializeToElement(new { project = "", service = "web", version, exception = "TypeError: x\n    at t (https://shop.example.com/assets/a.js:2:45)\n    at o (https://shop.example.com/assets/a.js:2:85)" });
-    private static Stacks Reader(ClickHouse ch, Settings s) { var m = new MetaStore(ch, s, NullLogger<MetaStore>.Instance); return new(new SourceMaps(ch, m, s, NullLogger<SourceMaps>.Instance), new CodeLinks(m), m); }
+    private static Stacks Reader(ClickHouse ch, Settings s) { var m = new MetaStore(ch, s, NullLogger<MetaStore>.Instance); return new(new SourceMaps(ch, m, s, NullLogger<SourceMaps>.Instance), new CodeLinks(m), m, new LogServer.Sentry.Symbols(ch, s, NullLogger<LogServer.Sentry.Symbols>.Instance)); }
 
     [Fact]
     public async Task Sources_minified_name_comes_from_the_line_that_calls_it()

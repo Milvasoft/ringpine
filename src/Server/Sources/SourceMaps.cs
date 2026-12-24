@@ -117,24 +117,32 @@ public sealed class SourceMaps(ClickHouse ch, MetaStore meta, Settings settings,
         [.. (await _ch.Query($"SELECT version, max(m.created) AS last FROM {_ch.Db}.source_maps AS m WHERE project = {{p:String}} AND service = {{s:String}} AND part = 0 GROUP BY version ORDER BY last DESC LIMIT 50", new Dictionary<string, object> { ["p"] = project, ["s"] = service }, ct)).Select(r => Str(r, "version"))];
 
     /// <summary>Üretilmiş dosyadaki yerlerin özgün karşılıkları. Harita yoksa hepsi null; ilk değer bu sürüme harita yüklenmiş mi.</summary>
-    public async Task<(bool Any, Original?[] Found)> Resolve(string project, string service, string version, IReadOnlyList<(string File, int Line, int Column)> at, CancellationToken ct)
+    /// <param name="ids">Dosyaların derleme kimlikleri. Kimliği bilinen dosyanın haritası sürüm ve servis adı tutmasa da bulunur.</param>
+    public async Task<(bool Any, Original?[] Found)> Resolve(string project, string service, string version, IReadOnlyList<(string File, int Line, int Column)> at, CancellationToken ct, Dictionary<string, string>? ids = null)
     {
         var found = new Original?[at.Count];
-        if (version.Length == 0 || at.Count == 0) return (false, found);
+        var exact = ids is { Count: > 0 } && at.Count > 0 ? await ById(project, ids, ct) : [];
+        if (version.Length == 0 && exact.Count == 0 || at.Count == 0) return (false, found);
+        var home = (Service: service, Version: version);
         var a = Args(project, service, version);
         var files = (await _ch.Query($"SELECT file, toString(max(m.created)) AS made FROM {_ch.Db}.source_maps AS m WHERE {Same} AND part = 0 GROUP BY file", a, ct)).ToDictionary(r => Str(r, "file"), r => Str(r, "made"));
-        if (files.Count == 0) return (false, found);
+        if (files.Count == 0 && exact.Count == 0) return (false, found);
+        var touched = new HashSet<string>();
         foreach (var g in at.Select((x, i) => (x.File, x.Line, x.Column, i)).GroupBy(x => x.File).Take(20))
         {
-            if (Match(files.Keys, g.Key) is not { } file) continue;
-            string Id(int line, int column) => $"{project}|{service}|{version}|{file}|{files[file]}|{line}:{column}";
+            string file, made;
+            if (exact.TryGetValue(g.Key, out var own)) (service, version, file, made) = own;
+            else if (Match(files.Keys, g.Key, files) is { } name) (service, version, file, made) = (home.Service, home.Version, name, files[name]);
+            else continue;
+            string Id(int line, int column) => $"{project}|{service}|{version}|{file}|{made}|{line}:{column}";
+            touched.Add(Key(project, service, version));
             var missing = g.Where(x => !_known.TryGetValue(Id(x.Line, x.Column), out found[x.i])).ToList();
             if (missing.Count == 0) continue;
             // Harita açılamıyorsa stack olduğu gibi gösterilir; okuyan bekletilmez
             if (!await _heavy.WaitAsync(TimeSpan.FromSeconds(10), ct)) break;
             try
             {
-                a["f"] = file; a["made"] = files[file];
+                a["s"] = service; a["v"] = version; a["f"] = file; a["made"] = made;
                 var parts = await _ch.Query($"SELECT parts, data FROM {_ch.Db}.source_maps FINAL WHERE {Same} AND file = {{f:String}} AND created = {{made:DateTime64(3, 'UTC')}} ORDER BY part", a, ct);
                 if (parts.Count == 0 || parts.Count != (int)Num(parts[0], "parts")) continue; // yükleme sürüyor
                 using var raw = new PooledWriter(1 << 20);
@@ -150,8 +158,17 @@ public sealed class SourceMaps(ClickHouse ch, MetaStore meta, Settings settings,
             finally { _heavy.Release(); }
         }
 
-        if (found.Any(x => x is not null)) await Touch(Key(project, service, version), ct);
+        if (found.Any(x => x is not null)) foreach (var key in touched) await Touch(key, ct);
         return (true, found);
+    }
+
+    private async Task<Dictionary<string, (string Service, string Version, string File, string Made)>> ById(string project, Dictionary<string, string> ids, CancellationToken ct)
+    {
+        var want = ids.Values.Distinct().Take(40).ToArray();
+        var a = new Dictionary<string, object>(want.Select((w, i) => KeyValuePair.Create($"i{i}", (object)w))) { ["p"] = project };
+        var rows = await _ch.Query($"SELECT splitByChar('#', file)[-1] AS id, argMax((service, version, file), m.created) AS f, toString(max(m.created)) AS made FROM {_ch.Db}.source_maps AS m WHERE project = {{p:String}} AND part = 0 AND position(file, '#') > 0 AND id IN ({string.Join(',', want.Select((_, i) => $"{{i{i}:String}}"))}) GROUP BY id", a, ct);
+        var known = rows.ToDictionary(r => Str(r, "id"), r => { var f = r.GetProperty("f"); return (f[0].GetString()!, f[1].GetString()!, f[2].GetString()!, Str(r, "made")); });
+        return ids.Where(x => known.ContainsKey(x.Value)).ToDictionary(x => x.Key, x => known[x.Value]);
     }
 
     /// <summary>Son kullanım günde iki kezden sık yazılmaz.</summary>
@@ -185,8 +202,15 @@ public sealed class SourceMaps(ClickHouse ch, MetaStore meta, Settings settings,
     /// Stack'teki dosyaya uyan harita: yolun sonu yüklenen adla aynı olan (en uzunu). Hiçbiri uymuyorsa ve aynı dosya adını taşıyan
     /// tek harita varsa o; CI "dist/assets/a.js" yüklerken sitede "/assets/a.js" yazar.
     /// </summary>
-    internal static string? Match(IEnumerable<string> names, string file)
+    internal static string? Match(IEnumerable<string> names, string file, Dictionary<string, string>? made = null)
     {
+        // Aynı sürüm iki kez derlenmiş olabilir; kimliği bilinmiyorsa en son yüklenen
+        if (made is not null && names.Any(n => n.Contains('#')))
+        {
+            var last = names.GroupBy(n => n.Split('#')[0]).ToDictionary(g => g.Key, g => g.MaxBy(n => made[n])!);
+            return Match(last.Keys, file) is { } hit ? last[hit] : null;
+        }
+
         file = Bare(file);
         if (file.Length == 0) return null;
         var all = names as ICollection<string> ?? [.. names];
@@ -236,9 +260,10 @@ public sealed class SourceMaps(ClickHouse ch, MetaStore meta, Settings settings,
 }
 
 /// <summary>Bu klasördeki zamanlı temizlik. Kira sayesinde bir anda tek sunucu yapar.</summary>
-public sealed class SourcesJanitor(SourceMaps maps, MetaStore meta, Bootstrap boot, ILogger<SourcesJanitor> log) : BackgroundService
+public sealed class SourcesJanitor(SourceMaps maps, Sentry.Symbols symbols, MetaStore meta, Bootstrap boot, ILogger<SourcesJanitor> log) : BackgroundService
 {
     private readonly SourceMaps _maps = maps;
+    private readonly Sentry.Symbols _symbols = symbols;
     private readonly MetaStore _meta = meta;
     private readonly Bootstrap _boot = boot;
     private readonly ILogger<SourcesJanitor> _log = log;
@@ -251,7 +276,7 @@ public sealed class SourcesJanitor(SourceMaps maps, MetaStore meta, Bootstrap bo
             while (true)
             {
                 await Task.Delay(TimeSpan.FromMinutes(20), stop);
-                try { if (_boot.Works && !_meta.Paused && await _meta.Lease("sources", TimeSpan.FromMinutes(45), stop)) await _maps.Expire(stop); }
+                try { if (_boot.Works && !_meta.Paused && await _meta.Lease("sources", TimeSpan.FromMinutes(45), stop)) { await _maps.Expire(stop); await _symbols.Expire(stop); } }
                 catch (Exception e) when (!stop.IsCancellationRequested && e is ClickHouseException or HttpRequestException or TaskCanceledException or JsonException) { _log.LogWarning("Old source maps were not removed, will retry: {Error}", e.Message.Split('\n')[0]); }
             }
         }

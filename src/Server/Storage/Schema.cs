@@ -160,6 +160,28 @@ public static class Schema
               parts UInt32, size UInt64, stored UInt64, data String CODEC(ZSTD(1)), created DateTime64(3, 'UTC')
             ) ENGINE = ReplacingMergeTree(created) ORDER BY (project, service, version, file, part)
             """;
+        // iOS ve Android derlemelerinin çözülmüş sembolleri; blok ya bir adres aralığı ya da bir Android sınıfıdır
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.symbols (
+              project LowCardinality(String), id String, block String, start UInt64, data String CODEC(ZSTD(3)), created DateTime64(3, 'UTC')
+            ) ENGINE = ReplacingMergeTree(created) ORDER BY (project, id, block, start)
+            SETTINGS index_granularity = 64
+            """;
+        // Yüklenen dosyaların birleştirilmeyi bekleyen parçaları
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.upload_chunks (
+              project LowCardinality(String), sha String, part UInt32, parts UInt32, size UInt64, data String CODEC(NONE), created DateTime DEFAULT now()
+            ) ENGINE = MergeTree PARTITION BY toDate(created) ORDER BY (project, sha, part)
+            TTL created + INTERVAL 1 DAY DELETE
+            """;
+        // Uygulama açılışları: çökmesiz oturum oranı bundan çıkar. Açılış ve kapanış aynı satırdır, büyük seq geçerlidir
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.app_sessions (
+              project LowCardinality(String), service LowCardinality(String), env LowCardinality(String), version LowCardinality(String), sid String, user String,
+              started DateTime64(3, 'UTC'), seq UInt64, total UInt64, errored UInt64, crashed UInt64, abnormal UInt64, seconds Float64
+            ) ENGINE = ReplacingMergeTree(seq) PARTITION BY toYYYYMM(started) ORDER BY (project, service, env, version, sid)
+            TTL toDateTime(started) + INTERVAL {Math.Max(s.RetentionDays, 90)} DAY DELETE
+            """;
         // Bir hatanın geçmişi: yorumlar, durum değişiklikleri, birleştirmeler
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.issue_events (

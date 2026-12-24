@@ -50,7 +50,7 @@ public static partial class StackParser
             else if (e.Exception.Contains("panic:", StringComparison.Ordinal)) e.ExceptionType = "panic";
         }
 
-        if (e.SourceFile.Length > 0 && e.SourceLine > 0) return;
+        if (e.Placed || e.SourceFile.Length > 0 && e.SourceLine > 0) return;
         var f = Frame(Readable(e.Exception));
         if (f is null) return;
         e.SourceFile = Clean(f.Value.File);

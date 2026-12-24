@@ -22,7 +22,7 @@ public static class PatternExtractor
         // Genel bir catch cümlesi altında farklı hatalar toplanmasın diye hata türü ve ilk uygulama satırı da kimliğe girer.
         // Seviye de girer: istek satırının 500'lü (error) hali 200'lü (info) halinin içinde kaybolmasın.
         var key = e.Level + "\n" + (e.ExceptionType.Length == 0 && e.SourceFunction.Length == 0 ? template : $"{template}\n{e.ExceptionType}\n{(e.ExceptionType.Length > 0 ? e.SourceFunction : "")}");
-        e.PatternId = Hash(key);
+        e.PatternId = Hash(e.Group.Length > 0 ? $"{e.Level}\ngroup\n{e.Group}" : key);
         return template;
     }
 

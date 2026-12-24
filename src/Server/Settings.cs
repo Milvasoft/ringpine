@@ -73,6 +73,8 @@ public sealed class Settings
 
     /// <summary>Bu kadar gün ne yüklenen ne kullanılan source map silinir. Sınır, sıkıştırılmış toplam boyuttur.</summary>
     public int SourceMapDays = 90;
+    /// <summary>iOS ve Android sembolleri: eski bir uygulama sürümü telefonlarda aylarca kalır.</summary>
+    public int SymbolDays = 365;
     public long SourceMapMaxBytes = 5L << 30;
 
     public bool Ingests => Role is "all" or "ingest";
@@ -135,6 +137,7 @@ public sealed class Settings
         x.BackupS3Region = S("BACKUP_S3_REGION", x.BackupS3Region);
         x.BackupDir = S("BACKUP_DIR", "");
         x.SourceMapDays = (int)Math.Clamp(L("SOURCEMAP_DAYS", x.SourceMapDays), 1, 3650);
+        x.SymbolDays = (int)Math.Clamp(L("SYMBOL_DAYS", x.SymbolDays), 1, 3650);
         x.SourceMapMaxBytes = Math.Max(1, L("SOURCEMAP_MAX_MB", x.SourceMapMaxBytes >> 20)) << 20;
         x.MetricsToken = S("METRICS_TOKEN", "");
         x.Metrics = B("METRICS", x.MetricsToken.Length > 0);
