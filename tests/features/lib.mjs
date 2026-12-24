@@ -19,13 +19,18 @@ export const cleanup = () => { try { rmSync(tmp, { recursive: true, force: true 
 /** Soğuk depolu ayrı veritabanı: depo adresi açılışta gerektiği için ortak olanla karışmaz. */
 export const COLD = 18145
 export const cold = () => docker('run', '-d', '--name', `${N}-cold`, '-p', `${COLD}:8123`, '--add-host', 'host.docker.internal:host-gateway', '-v', `${join(root, 'deploy/clickhouse-cold.xml')}:/etc/clickhouse-server/config.d/cold.xml:ro`, '-e', `COLD_S3_URL=${s3('cold')}/logs/`, '-e', `COLD_S3_KEY=${s3Key}`, '-e', `COLD_S3_SECRET=${s3Secret}`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, 'clickhouse/clickhouse-server:26.8')
-/** Kovayı imzalı istekle oluşturur. */
+/** Kovayı imzalı istekle oluşturur. İçine bir dosya da yazar: yeni açılan depo ilk yazmada yer ayırırken veritabanının süre sınırını aşabiliyor. */
 export async function bucket(name, port = S3) {
+  await put(name, port)
+  await put(`${name}/ready`, port, 'ready')
+}
+
+async function put(name, port, body = '') {
   const h = (k, v) => createHmac('sha256', k).update(v).digest(), sha = (v) => createHash('sha256').update(v).digest('hex')
   const t = new Date().toISOString().replace(/[-:]|\.\d+/g, ''), d = t.slice(0, 8), host = `localhost:${port}`, scope = `${d}/us-east-1/s3/aws4_request`
-  const canon = `PUT\n/${name}\n\nhost:${host}\nx-amz-content-sha256:${sha('')}\nx-amz-date:${t}\n\nhost;x-amz-content-sha256;x-amz-date\n${sha('')}`
+  const canon = `PUT\n/${name}\n\nhost:${host}\nx-amz-content-sha256:${sha(body)}\nx-amz-date:${t}\n\nhost;x-amz-content-sha256;x-amz-date\n${sha(body)}`
   const sig = createHmac('sha256', h(h(h(h('AWS4' + s3Secret, d), 'us-east-1'), 's3'), 'aws4_request')).update(`AWS4-HMAC-SHA256\n${t}\n${scope}\n${sha(canon)}`).digest('hex')
-  if (!(await until(async () => { const r = await fetch(`http://${host}/${name}`, { method: 'PUT', headers: { 'x-amz-date': t, 'x-amz-content-sha256': sha(''), authorization: `AWS4-HMAC-SHA256 Credential=${s3Key}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${sig}` } }); return r.ok || r.status === 409 }))) throw new Error('bucket was not created')
+  if (!(await until(async () => { const r = await fetch(`http://${host}/${name}`, { method: 'PUT', body: body || undefined, headers: { 'x-amz-date': t, 'x-amz-content-sha256': sha(body), authorization: `AWS4-HMAC-SHA256 Credential=${s3Key}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${sig}` } }); return r.ok || r.status === 409 }))) throw new Error('bucket was not created')
 }
 
 /** Bir denemenin sonuçları. */
