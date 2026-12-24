@@ -290,14 +290,15 @@ public class ParserTests
     }
 
     [Theory]
-    [InlineData("ringpine-agent", "service", "shop-api", "", "shop-api")]
-    [InlineData("ringpine-agent", "Application", "shop-api", "", "shop-api")]
-    [InlineData("ringpine-agent", "ServiceName", "Dispatcher", "[{ServiceName}] Started", "backend")]
-    [InlineData("ringpine-agent", "service", "", "", "backend")]
-    [InlineData("other", "service", "shop-api", "", "backend")]
-    public void Agent_lines_keep_the_name_the_application_writes(string scope, string key, string value, string template, string expected)
+    [InlineData("log.iostream", "service", "shop-api", "", "shop-api")]
+    [InlineData("log.iostream", "Application", "shop-api", "", "shop-api")]
+    [InlineData("log.iostream", "ServiceName", "Dispatcher", "[{ServiceName}] Started", "backend")]
+    [InlineData("log.iostream", "service", "", "", "backend")]
+    [InlineData("log.file.path", "service", "shop-api", "", "shop-api")]
+    [InlineData("thread.name", "service", "shop-api", "", "backend")]
+    public void Agent_lines_keep_the_name_the_application_writes(string source, string key, string value, string template, string expected)
     {
-        var e = OtlpParser.ParseJson(new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes($$$"""{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"backend"}},{"key":"container.name","value":{"stringValue":"shop-backend"}}]},"scopeLogs":[{"scope":{"name":"{{{scope}}}"},"logRecords":[{"body":{"stringValue":"Started"},"attributes":[{"key":"{{{key}}}","value":{"stringValue":"{{{value}}}"}},{"key":"message_template.text","value":{"stringValue":"{{{template}}}"}}]}]}]}]}""")))[0];
+        var e = OtlpParser.ParseJson(new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes($$$"""{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"backend"}},{"key":"container.name","value":{"stringValue":"shop-backend"}}]},"scopeLogs":[{"logRecords":[{"body":{"stringValue":"Started"},"attributes":[{"key":"{{{source}}}","value":{"stringValue":"stdout"}},{"key":"{{{key}}}","value":{"stringValue":"{{{value}}}"}},{"key":"message_template.text","value":{"stringValue":"{{{template}}}"}}]}]}]}]}""")))[0];
         Assert.Equal(expected, e.Service);
     }
 
