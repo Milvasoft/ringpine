@@ -2,6 +2,11 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## 0.7.0 (not released yet)
+
+- Azure DevOps can report deploys: one service hook for all pipelines of a project, with a list of which pipeline deploys which services.
+- Lines and traces without a version get the version and commit of the last deploy reported for their service, so "what broke since the deploy" works without changing the application.
+
 ## 0.6.2
 
 - Logs: a second click on a value in the filter list removes it from the search instead of adding it again. Active values are marked.

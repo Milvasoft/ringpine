@@ -19,6 +19,9 @@ public sealed record IngestKey(string Id, string Name, string Project = "", stri
     public static readonly IngestKey Open = new("open", "OPEN_INGEST"), Env = new("env", "INGEST_KEY");
 }
 
+/// <summary>Bir servisin son bildirilen deploy'u. Sürümünü yazmayan log satırları bunu alır.</summary>
+public sealed record Running(string Project, string Service, string Env, string Version, string Commit);
+
 /// <param name="PublicUrl">Tarayıcıdan görülen adres; SSO dönüş adresi ve bildirimlerdeki bağlantılar bundan üretilir.</param>
 /// <param name="PasswordLogin">Kapalıysa yalnızca SSO ile girilir. İlk yönetici hesabı her zaman parolayla girebilir.</param>
 public sealed record General(string PublicUrl = "", bool PasswordLogin = true, string Language = "en");
@@ -29,7 +32,7 @@ public sealed record General(string PublicUrl = "", bool PasswordLogin = true, s
 /// </summary>
 public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStore> log)
 {
-    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null, Retention? Retention = null, List<Session>? Sessions = null, SecurityPolicy? Security = null, List<ScimProvider>? Scim = null, List<LogServer.Processing.ProcessingRule>? Processing = null);
+    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null, Retention? Retention = null, List<Session>? Sessions = null, SecurityPolicy? Security = null, List<ScimProvider>? Scim = null, List<LogServer.Processing.ProcessingRule>? Processing = null, List<Running>? Running = null);
     /// <summary>Kurulumdaki ilk hesap. Parolası ortam değişkeninden verilebilir ve silinemez; böylece SSO bozulsa da içeri girilir.</summary>
     public const string FirstUser = "admin";
 
@@ -65,10 +68,26 @@ public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<
     /// <summary>İlk sırada hazır proje durur; adı değiştirilebilir, silinemez.</summary>
     public IReadOnlyList<Project> Projects => [_snap?.Projects?.FirstOrDefault(p => p.Id == "") ?? new("", "Default", "", default), .. (_snap?.Projects ?? []).Where(p => p.Id != "").OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)];
 
+    private volatile Dictionary<(string, string, string), Running> _running = [];
+    private static Dictionary<(string, string, string), Running> Index(Snapshot? s) => (s?.Running ?? []).GroupBy(r => (r.Project, r.Service, r.Env)).ToDictionary(g => g.Key, g => g.Last());
+
+    /// <summary>Servisin son bildirilen deploy'u; ortamı yazılmadan bildirilen deploy her ortama uyar.</summary>
+    public Running? RunningNow(string project, string service, string env) =>
+        _running.Count == 0 ? null : _running.GetValueOrDefault((project, service, env)) ?? (env.Length > 0 ? _running.GetValueOrDefault((project, service, "")) : null);
+
+    /// <summary>Şu an çalışan sürümü yazar. Geçmişe dönük bildirilen deploy çalışan sürümü değiştirmez.</summary>
+    public async Task Run(IEnumerable<LogServer.Query.Deploy> deploys, CancellationToken ct)
+    {
+        var l = deploys.Where(d => d.Time > DateTime.UtcNow.AddHours(-6)).Select(d => new Running(d.Project, d.Service, d.Env, d.Version, d.Commit)).ToList();
+        if (l.Count == 0) return;
+        await PutAll(l.Select(r => ("running", $"{r.Project}/{r.Service}|{r.Env}", JsonSerializer.Serialize(r), false)), ct);
+        await Refresh(ct);
+    }
+
     public void LoadCache()
     {
         if (!File.Exists(_file)) return;
-        try { _snap = JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(_file)); }
+        try { _snap = JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(_file)); _running = Index(_snap); }
         catch (Exception e) when (e is JsonException or IOException) { _log.LogWarning(e, "Could not read the metadata cache"); }
     }
 
@@ -85,13 +104,13 @@ public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<
     private async Task Read(CancellationToken ct)
     {
         await SaveSessions(ct);
-        var rows = (await _ch.Query($"SELECT kind, key, value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind IN ('key', 'secret', 'user', 'role', 'sso', 'setting', 'channel', 'rule', 'project', 'session', 'processing', 'scim') ORDER BY kind, key", null, ct))
+        var rows = (await _ch.Query($"SELECT kind, key, value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind IN ('key', 'secret', 'user', 'role', 'sso', 'setting', 'channel', 'rule', 'project', 'session', 'processing', 'scim', 'running') ORDER BY kind, key", null, ct))
             .Select(r => (Kind: r.GetProperty("kind").GetString()!, Key: r.GetProperty("key").GetString()!, Value: r.GetProperty("value").GetString()!)).ToList();
         _pause = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "pause").Value is { } p ? JsonSerializer.Deserialize<DateTime>(p).ToUniversalTime() : default;
         string Secret(string name) => rows.FirstOrDefault(r => r.Kind == "secret" && r.Key == name).Value ?? "";
         List<T> All<T>(string kind) => rows.Where(r => r.Kind == kind).Select(r => JsonSerializer.Deserialize<T>(r.Value)!).ToList();
         var general = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "general").Value;
-        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"), rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "retention").Value is { } ret ? JsonSerializer.Deserialize<Retention>(ret) : null, Sessions: All<Session>("session"), Security: rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "security").Value is { } sec ? JsonSerializer.Deserialize<SecurityPolicy>(sec) : null, Scim: All<ScimProvider>("scim"), Processing: All<LogServer.Processing.ProcessingRule>("processing"));
+        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"), rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "retention").Value is { } ret ? JsonSerializer.Deserialize<Retention>(ret) : null, Sessions: All<Session>("session"), Security: rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "security").Value is { } sec ? JsonSerializer.Deserialize<SecurityPolicy>(sec) : null, Scim: All<ScimProvider>("scim"), Processing: All<LogServer.Processing.ProcessingRule>("processing"), Running: All<Running>("running"));
         if (snap.SigningKey.Length == 0 || snap.MaskKey.Length == 0)
         {
             if (snap.SigningKey.Length == 0) await Put("secret", "signing", Schema.NewSecret(), ct);
@@ -120,6 +139,7 @@ public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<
         var text = JsonSerializer.Serialize(snap);
         if (_snap is not null && JsonSerializer.Serialize(_snap) == text) return;
         _snap = snap;
+        _running = Index(snap);
         _checked.Clear();
         var tmp = _file + ".tmp";
         await File.WriteAllTextAsync(tmp, text, ct);

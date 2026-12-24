@@ -69,6 +69,7 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
                 if (!run.Apply(e, Masker, key.Service)) { kept--; continue; }
             }
 
+            Stamp(e);
             Masker.Mask(e);
             var template = PatternExtractor.Apply(e);
             if (!_limiter.Admit(e.Project, e.Service, e.PatternId)) { e.PatternId = PatternLimiter.OtherId; template = "(other: pattern limit reached)"; }
@@ -98,6 +99,7 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
             if (key.Service.Length > 0) s.E.Service = key.Service;
             Clean(s.E, now);
             run?.Apply(s, Masker);
+            Stamp(s.E);
             Masker.Mask(s.E);
             s.E.Message = Short(s.E.Message);
             if (s.Events.Length > 0) s.Events = Masker.Text(Cut(s.Events));
@@ -108,6 +110,14 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
         run?.Commit();
         Interlocked.Add(ref _stats.Spans, spans.Count);
         _usage.Add(key, spans.Count, buf.WrittenMemory.Length);
+    }
+
+    /// <summary>Sürümünü yazmayan satır, servisin son bildirilen deploy'unun sürümünü alır. Eski tarihli satır hangi sürümden, bilinmez.</summary>
+    private void Stamp(LogEvent e)
+    {
+        if (e.Version.Length > 0 || e.Timestamp < DateTime.UtcNow.AddMinutes(-10) || _meta.RunningNow(e.Project, e.Service, e.Env) is not { } r) return;
+        e.Version = r.Version;
+        if (e.Commit.Length == 0) e.Commit = r.Commit;
     }
 
     private void Clean(LogEvent e, DateTime now)

@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>$(Brand).Server</AssemblyName>
     <RootNamespace>LogServer</RootNamespace>
-    <Version>0.6.2</Version>
+    <Version>0.7.0</Version>
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>

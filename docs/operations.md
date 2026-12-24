@@ -299,13 +299,27 @@ Add the repository of a service under **Settings → Code and deploys → Reposi
 - The link uses the commit of the recorded deploy of that version, otherwise the branch you enter.
 - Stack traces often have the path of the build machine. Replace its start: `/app/` with `src/Shop/`, for example. A full path that no rule matches gets no link.
 
-## Deploys from GitHub and GitLab
+## Deploys from GitHub, GitLab and Azure DevOps
 
-Instead of a step in CI, a webhook can record deploys. Create it under **Settings → Code and deploys → Deploy webhooks**; the page gives the address, the secret (shown once) and the events to choose. `/hooks/deploy/…` must be reachable from GitHub or GitLab. Requests without the right signature or token are refused.
+Instead of a step in CI, a webhook can record deploys. Create it under **Settings → Code and deploys → Deploy webhooks**; the page gives the address, the secret (shown once) and the events to choose. `/hooks/deploy/…` must be reachable from there. Requests without the right signature or token are refused.
 
 - **What counts as a deploy:** a published release, a deployment that succeeded, or a GitHub workflow or GitLab pipeline that succeeded, if you enter its name.
-- **Version:** the tag, or the first seven characters of the commit when there is no tag. It must be the version that your services write in their logs.
+- **Version:** the tag, or the first seven characters of the commit when there is no tag. It must be the version that your services write in their logs, or they write none: see below.
 - **Pushes** are kept as a list of commits with their changed files, no code. When an error is new after a deploy, the commits of that deploy that changed the files in its stack trace are shown first. This is a hint, not a proof.
+
+**Azure DevOps.** One webhook covers all pipelines of a project. In Azure DevOps create a service hook subscription of the type *Web Hooks* with the trigger *Build completed*. Enter the address, any user name, and the secret as the password. In Ringpine, list the pipelines that deploy and the services each one deploys:
+
+```
+Deploy API = api, worker
+Deploy web = web
+```
+
+A successful run of a listed pipeline is a deploy with the first seven characters of its commit as the version. Other pipelines, failed runs and pull request builds are ignored; the page shows the last event and why it was not used.
+
+**Services that write no version.** Once a deploy of a service is reported, by webhook or by API, new lines and traces of that service without a version get the version and commit of the last reported deploy. A version that the service writes itself always wins. Two limits:
+
+- The names must match: the service, and the environment unless the deploy has none.
+- The report arrives when the pipeline ends. Lines written between the start of the new version and that moment still carry the previous version. To be exact, let the service write its version.
 
 ## Working on an error
 

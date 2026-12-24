@@ -59,6 +59,24 @@ export default async function (ok, { port, opened }) {
   const web = await detail(await find('Cart broke'))
   ok('versions and distinct users are counted', web.versions.length === 2 && web.users === 2 && web.sessions === 1, web)
 
+  // ---- Azure DevOps ve sürümünü yazmayan servis
+  ok('an azure webhook needs its pipelines', (await c.post('/settings/hooks', { name: 'az', kind: 'azure', services: ['x'] })).s === 400 && (await c.post('/settings/hooks', { name: 'az', kind: 'azure', pipelines: { A: [] } })).s === 400)
+  const az = (await c.post('/settings/hooks', { name: 'az', kind: 'azure', env: 'prod', pipelines: { 'Deploy shop': ['cart', 'mailer'] } })).d
+  const built = async (name, sha, password = az.secret) => { const r = await fetch(`${s.base}/hooks/deploy/${az.id}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Basic ' + Buffer.from('azure:' + password).toString('base64') }, body: JSON.stringify({ eventType: 'build.complete', resource: { result: 'succeeded', status: 'completed', definition: { name }, sourceBranch: 'refs/heads/main', sourceVersion: sha, startTime: new Date().toISOString() } }) }); return { status: r.status, d: await r.json() } }
+  ok('azure: wrong password is refused', (await built('Deploy shop', SHA, 'no')).status === 401)
+  ok('azure: other pipelines are ignored', (await built('Tests', SHA)).d.result === 'pipeline not listed' && (await c.get('/settings/hooks')).d.find((h) => h.id === az.id).last.pipeline === 'Tests')
+  const say = async (text, more = {}) => { await s.send([{ '@l': 'Info', '@mt': text, service: 'mailer', env: 'prod', ...more }]); return until(async () => (await c.get('/search?from=1h&query=' + encodeURIComponent(`message = "${text}"`))).d.rows?.[0]) }
+  ok('without a deploy the version stays empty', (await say('Before'))?.version === '')
+  const taken = (await built('deploy shop', SHA)).d
+  ok('azure: a build is a deploy of each service', taken.services?.join() === 'cart,mailer' && (await c.get('/deploys?from=1h')).d.filter((d) => d.version === SHA.slice(0, 7) && d.source === 'azure').length === 2, taken)
+  const line = await say('After')
+  ok('a line without a version gets the deployed one', line?.version === SHA.slice(0, 7) && line.commit === SHA, line)
+  ok('its own version wins, another environment stays empty', (await say('Own', { version: '9' }))?.version === '9' && (await say('Elsewhere', { env: 'test' }))?.version === '')
+  await built('Deploy shop', OLD); const newer = await say('Second'); await built('Deploy shop', SHA)
+  ok('going back to an older version counts', newer?.version === OLD.slice(0, 7) && (await say('Rolled back'))?.version === SHA.slice(0, 7), newer)
+  await c.post('/deploys', { service: 'mailer', env: 'prod', version: 'old', time: '2020-01-01T00:00:00Z' })
+  ok('a deploy from the past does not change what runs', (await say('Still'))?.version === SHA.slice(0, 7))
+
   // ---- yorum
   await c.post('/users', { userName: 'elif', name: 'Elif', roles: ['member'], password: 'temp-password-1' })
   const elif = s.client(); await elif.login('elif', 'temp-password-1'); await elif.post('/me/password', { current: 'temp-password-1', password: 'own-password-12' })

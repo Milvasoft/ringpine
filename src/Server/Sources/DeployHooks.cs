@@ -12,13 +12,14 @@ using static LogServer.Query.LogQueries;
 
 namespace LogServer.Sources;
 
-/// <summary>GitHub ya da GitLab'dan gelen haberleri deploy kaydına çeviren adres.</summary>
+/// <summary>GitHub, GitLab ya da Azure DevOps'tan gelen haberleri deploy kaydına çeviren adres.</summary>
 /// <param name="Services">Bu depodan çıkan servisler; her deploy hepsine yazılır.</param>
 /// <param name="Env">Boşsa haberdeki ortam adı kullanılır.</param>
 /// <param name="Branch">İş akışı haberlerinde yalnızca bu dal sayılır; boşsa deponun ana dalı.</param>
 /// <param name="Workflow">Yalnızca bu adı taşıyan iş akışı; boşsa iş akışları deploy sayılmaz, çünkü çoğu yalnızca testtir.</param>
 /// <param name="DropV">"v1.2.0" etiketi "1.2.0" sürümü olarak yazılır.</param>
-public sealed record Hook(string Id, string Name, string Kind, string Project, string[] Services, string Env, string Branch, string Workflow, bool DropV, string Secret, bool Enabled, DateTime Created, string By);
+/// <param name="Pipelines">Azure DevOps: hangi pipeline hangi servisleri çıkarır. Listede olmayan pipeline sayılmaz.</param>
+public sealed record Hook(string Id, string Name, string Kind, string Project, string[] Services, string Env, string Branch, string Workflow, bool DropV, string Secret, bool Enabled, DateTime Created, string By, Dictionary<string, string[]>? Pipelines = null);
 
 public sealed record Commit(string Sha, string Author, string Message, string Url, DateTime At, string[] Files);
 public sealed record Suspected(string Sha, string Author, string Message, string Url, DateTime At, string[] Files, double Score);
@@ -130,7 +131,7 @@ public static class DeployHooks
 
     public sealed record Release(string Version, string Commit, string Env, string Url, string Message, DateTime Time);
     /// <param name="Note">Haberin sonucu: deploy, commits, ping ya da neden sayılmadığı.</param>
-    internal sealed record Result(string Note, Release? Release = null, List<Commit>? Commits = null, string Branch = "");
+    internal sealed record Result(string Note, Release? Release = null, List<Commit>? Commits = null, string Branch = "", string[]? Services = null, string Pipeline = "");
 
     private static JsonElement At(JsonElement e, params string[] path) { foreach (var p in path) if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(p, out e)) return default; return e; }
     private static string S(JsonElement e, params string[] path) => At(e, path) is { ValueKind: JsonValueKind.String } v ? v.GetString()! : "";
@@ -175,6 +176,20 @@ public static class DeployHooks
                 default: return new("not used");
             }
 
+        if (h.Kind == "azure")
+        {
+            if (S(b, "eventType") != "build.complete") return new("not used");
+            var build = At(b, "resource");
+            var name = Cut(S(build, "definition", "name"), 200);
+            if ((h.Pipelines ?? []).FirstOrDefault(p => p.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value is not { } services) return new("pipeline not listed", Pipeline: name);
+            // Kaynak sürümü 1.0 sonucu "status" alanına, 2.0 "result" alanına yazar
+            if ((S(build, "result") is { Length: > 0 } done ? done : S(build, "status")) != "succeeded") return new("workflow did not succeed", Pipeline: name);
+            if (S(build, "reason") == "pullRequest" || h.Branch.Length > 0 && Branch(S(build, "sourceBranch")) != h.Branch) return new("other branch", Pipeline: name);
+            var commit = Sha(S(build, "sourceVersion") is { Length: > 0 } sv ? sv : S(build, "sourceGetVersion").Split(':')[^1]);
+            // Yeni kapsayıcı pipeline bitmeden çalışmaya başlar; başlangıç saati alınmazsa ilk hataları deploy'dan önce görünürdü
+            return Made(new(commit.Length > 0 ? Short(commit) : Version(S(build, "buildNumber")), commit, h.Env, Web(S(build, "_links", "web", "href")), Cut(S(build, "triggerInfo", "ci.message"), 300), When(S(build, "startTime")))) with { Services = services, Pipeline = name };
+        }
+
         switch (S(b, "object_kind"))
         {
             case "push": return Push();
@@ -201,10 +216,15 @@ public static class DeployHooks
     internal static bool Signed(string kind, string secret, IHeaderDictionary headers, ReadOnlySpan<byte> body)
     {
         if (secret.Length == 0) return false;
-        if (kind == "gitlab") return CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(headers["X-Gitlab-Token"].ToString())), SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+        bool Is(string token) => CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(token)), SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+        if (kind == "gitlab") return Is(headers["X-Gitlab-Token"].ToString());
+        // Azure DevOps gövdeyi imzalamaz; sır, temel kimlik doğrulamanın parolasıdır. Kullanıcı adına bakılmaz
+        if (kind == "azure") return headers.Authorization.ToString() is var a && a.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase) && Decoded(a[6..]) is { } user && user.IndexOf(':') is >= 0 and var at && Is(user[(at + 1)..]);
         var given = headers["X-Hub-Signature-256"].ToString();
         return given.Length == 71 && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(given.ToLowerInvariant()), Encoding.ASCII.GetBytes("sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body))));
     }
+
+    private static string? Decoded(string s) { var b = new byte[s.Length]; return Convert.TryFromBase64String(s.Trim(), b, out var n) ? Encoding.UTF8.GetString(b, 0, n) : null; }
 
     /// <summary>GitHub, ayarı değiştirilmemişse gövdeyi form alanı olarak yollar: payload=...</summary>
     private static ReadOnlyMemory<byte> Payload(HttpRequest r, ReadOnlyMemory<byte> body)
@@ -230,14 +250,20 @@ public static class DeployHooks
             try { using var d = JsonDocument.Parse(Payload(c.Request, raw.WrittenMemory), new() { MaxDepth = 64 }); r = Read(h, c.Request.Headers["X-GitHub-Event"].ToString(), d.RootElement); }
             catch (JsonException) { throw new ArgumentException("the body is not JSON"); }
             if (r.Commits is { Count: > 0 } l) await commits.Add(h.Id, r.Branch, [.. l.Select(x => x with { Message = pipe.Masker.Output(x.Message) })], ct);
-            if (r.Release is { } e) foreach (var service in h.Services) await Save(m, commits, h, service, e with { Message = pipe.Masker.Output(e.Message) }, ct);
-            await m.Put("hook_last", h.Id, JsonSerializer.Serialize(new { time = DateTime.UtcNow, note = r.Note, version = r.Release?.Version ?? "", commits = r.Commits?.Count ?? 0 }), ct);
-            return Results.Json(new { result = r.Note, version = r.Release?.Version, commits = r.Commits?.Count });
+            if (r.Release is { } e)
+            {
+                var saved = new List<Deploy>();
+                foreach (var service in r.Services ?? h.Services) saved.Add(await Save(m, commits, h, service, e with { Message = pipe.Masker.Output(e.Message) }, ct));
+                // Eski bir sürüme dönülmüş olabilir: kaydın saati ilk deploy'unki kalır, çalışan sürüm yine de değişir
+                await m.Run(saved.Select(d => d with { Time = e.Time }), ct);
+            }
+            await m.Put("hook_last", h.Id, JsonSerializer.Serialize(new { time = DateTime.UtcNow, note = r.Note, version = r.Release?.Version ?? "", commits = r.Commits?.Count ?? 0, pipeline = r.Pipeline }), ct);
+            return Results.Json(new { result = r.Note, version = r.Release?.Version, commits = r.Commits?.Count, pipeline = r.Pipeline.Length > 0 ? r.Pipeline : null, services = r.Services });
         }
         finally { Reading.Release(); }
     }
 
-    private static async Task Save(MetaStore m, Commits commits, Hook h, string service, Release e, CancellationToken ct)
+    private static async Task<Deploy> Save(MetaStore m, Commits commits, Hook h, string service, Release e, CancellationToken ct)
     {
         var before = (await m.List("deploy", ct)).Select(x => x.Value.Deserialize<Deploy>(Json.Relaxed)!).Where(x => x.Project == h.Project && x.Service == service && x.Env == e.Env).ToList();
         // Aynı sürüm hem release hem deployment haberiyle gelebilir; ilk saat ve dolu alanlar korunur
@@ -248,14 +274,23 @@ public static class DeployHooks
         var files = (await commits.Between(d, ct)).SelectMany(x => x.Files).Distinct().Take(300).ToArray();
         if (files.Length > 0) d = d with { Files = files };
         await m.Put("deploy", $"{(d.Project.Length > 0 ? d.Project + "/" : "")}{service}|{d.Env}|{d.Version}", JsonSerializer.Serialize(d, Json.Relaxed), ct);
+        return d;
     }
 
-    public sealed record HookRequest(string? Name, string? Kind, string? Project, string[]? Services, string? Env, string? Branch, string? Workflow, bool DropV = true, bool Enabled = true, bool NewSecret = false);
+    public sealed record HookRequest(string? Name, string? Kind, string? Project, string[]? Services, string? Env, string? Branch, string? Workflow, bool DropV = true, bool Enabled = true, bool NewSecret = false, Dictionary<string, string[]>? Pipelines = null);
     private static Hook Checked(MetaStore m, HookRequest r, Hook old)
     {
-        var services = (r.Services ?? []).Select(x => AccessEndpoints.Text(x, 200)).Where(x => x.Length > 0).Distinct().ToArray();
-        if (services.Length is 0 or > 20) throw new ArgumentException("hook_services");
-        return old with { Name = AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), Project = CodeLinks.Known(m, r.Project), Services = services, Env = AccessEndpoints.Text(r.Env, 100), Branch = AccessEndpoints.Text(r.Branch, 200), Workflow = AccessEndpoints.Text(r.Workflow, 200), DropV = r.DropV, Enabled = r.Enabled };
+        static string[] Names(string[]? l) => (l ?? []).Select(x => AccessEndpoints.Text(x, 200)).Where(x => x.Length > 0).Distinct().ToArray() is { Length: > 0 and <= 20 } n ? n : throw new ArgumentException("hook_services");
+        Dictionary<string, string[]>? pipelines = null;
+        if (old.Kind == "azure")
+        {
+            pipelines = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var (k, v) in r.Pipelines ?? []) if (!pipelines.TryAdd(AccessEndpoints.Required(AccessEndpoints.Text(k, 200), "hook_pipelines"), Names(v))) throw new ArgumentException("hook_pipelines");
+            if (pipelines.Count is 0 or > 200) throw new ArgumentException("hook_pipelines");
+        }
+
+        var services = pipelines is null ? Names(r.Services) : [.. pipelines.Values.SelectMany(x => x).Distinct()];
+        return old with { Pipelines = pipelines, Name = AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), Project = CodeLinks.Known(m, r.Project), Services = services, Env = AccessEndpoints.Text(r.Env, 100), Branch = AccessEndpoints.Text(r.Branch, 200), Workflow = AccessEndpoints.Text(r.Workflow, 200), DropV = r.DropV, Enabled = r.Enabled };
     }
 
     public static void Map(WebApplication app)
@@ -265,12 +300,12 @@ public static class DeployHooks
         app.MapGet("/api/settings/hooks", async (HttpContext c, MetaStore m, Sso sso, CancellationToken ct) =>
         {
             var last = (await m.List("hook_last", ct)).ToDictionary(x => x.Key, x => x.Value);
-            return Results.Json((await All(m, ct)).OrderBy(h => h.Name).Select(h => new { h.Id, h.Name, h.Kind, project = Project.Shown(h.Project), h.Services, h.Env, h.Branch, h.Workflow, h.DropV, h.Enabled, h.Created, h.By, url = $"{sso.PublicUrl(c)}/hooks/deploy/{h.Id}", last = last.TryGetValue(h.Id, out var l) ? l : (JsonElement?)null }));
+            return Results.Json((await All(m, ct)).OrderBy(h => h.Name).Select(h => new { h.Id, h.Name, h.Kind, project = Project.Shown(h.Project), h.Services, h.Pipelines, h.Env, h.Branch, h.Workflow, h.DropV, h.Enabled, h.Created, h.By, url = $"{sso.PublicUrl(c)}/hooks/deploy/{h.Id}", last = last.TryGetValue(h.Id, out var l) ? l : (JsonElement?)null }));
         }).Need(Perm.Settings);
         // Sır yalnızca burada, bir kez gösterilir
         app.MapPost("/api/settings/hooks", async (HttpContext c, MetaStore m, Sso sso, Protector p, Activity log, HookRequest r, CancellationToken ct) =>
         {
-            if (r.Kind is not ("github" or "gitlab")) throw new ArgumentException("hook_kind");
+            if (r.Kind is not ("github" or "gitlab" or "azure")) throw new ArgumentException("hook_kind");
             if ((await All(m, ct)).Count >= 200) throw new ArgumentException("hook_many");
             var secret = NewSecret();
             var h = Checked(m, r, new(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12)), "", r.Kind, "", [], "", "", "", true, p.Protect(secret), true, DateTime.UtcNow, c.Actor().Name));

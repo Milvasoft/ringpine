@@ -68,8 +68,8 @@ function Maps() {
   </>
 }
 
-interface Hook { id: string; name: string; kind: 'github' | 'gitlab'; project: string; services: string[]; env: string; branch: string; workflow: string; dropV: boolean; enabled: boolean; url: string; last: { time: string; note: string; version: string; commits: number } | null }
-const result = (l: NonNullable<Hook['last']>) => (l.note === 'deploy' ? tf('srcHookDeploy', { v: l.version }) : l.note === 'commits' ? tf('srcHookCommits', { n: l.commits }) : tOr(`srcHook.${l.note.replaceAll(' ', '_')}`, l.note))
+interface Hook { id: string; name: string; kind: 'github' | 'gitlab' | 'azure'; project: string; services: string[]; pipelines?: Record<string, string[]> | null; env: string; branch: string; workflow: string; dropV: boolean; enabled: boolean; url: string; last: { time: string; note: string; version: string; commits: number; pipeline?: string } | null }
+const result = (l: NonNullable<Hook['last']>) => (l.note === 'deploy' ? tf('srcHookDeploy', { v: l.version }) : l.note === 'commits' ? tf('srcHookCommits', { n: l.commits }) : l.note === 'pipeline not listed' ? tf('srcHookNotListed', { name: l.pipeline || '?' }) : tOr(`srcHook.${l.note.replaceAll(' ', '_')}`, l.note))
 function Hooks({ add, onAdded }: { add: boolean; onAdded: () => void }) {
   const r = useApi<Hook[]>('/settings/hooks'), [edit, setEdit] = useState<Hook | null>(null)
   return <>
@@ -79,30 +79,33 @@ function Hooks({ add, onAdded }: { add: boolean; onAdded: () => void }) {
   </>
 }
 function HookForm({ h, onSaved, onClose }: { h: Hook | null; onSaved: () => void; onClose: () => void }) {
-  const first = { name: h?.name ?? '', kind: h?.kind ?? ('github' as Hook['kind']), project: h?.project ?? 'default', services: h?.services.join(', ') ?? '', env: h?.env ?? '', branch: h?.branch ?? '', workflow: h?.workflow ?? '', dropV: h?.dropV ?? true, enabled: h?.enabled ?? true }
-  const [v, setV] = useState(first), [done, setDone] = useState(false), [del, setDel] = useState(false), [fresh, setFresh] = useState<{ url: string; secret: string }>(), act = useAct(), toast = useToast()
-  const dirty = !done && JSON.stringify(v) !== JSON.stringify(first), set = (c: Partial<typeof v>) => setV({ ...v, ...c }), services = v.services.split(',').map((x) => x.trim()).filter(Boolean), hub = v.kind === 'github'
+  const first = { name: h?.name ?? '', kind: h?.kind ?? ('github' as Hook['kind']), project: h?.project ?? 'default', services: h?.services.join(', ') ?? '', pipelines: Object.entries(h?.pipelines ?? {}).map(([k, x]) => `${k} = ${x.join(', ')}`).join('\n'), env: h?.env ?? '', branch: h?.branch ?? '', workflow: h?.workflow ?? '', dropV: h?.dropV ?? true, enabled: h?.enabled ?? true }
+  const [v, setV] = useState(first), [done, setDone] = useState(false), [del, setDel] = useState(false), [fresh, setFresh] = useState<{ url: string; secret: string }>(), act = useAct(), toast = useToast(), [typing, setTyping] = useState(false)
+  const dirty = !done && JSON.stringify(v) !== JSON.stringify(first), set = (c: Partial<typeof v>) => setV({ ...v, ...c }), names = (x: string) => x.split(',').map((y) => y.trim()).filter(Boolean), services = names(v.services), hub = v.kind === 'github', azure = v.kind === 'azure'
+  // Satır başına bir pipeline: "ad = servis, servis". Adın içinde "=" olabilir, son eşittir ayırır
+  const lines = v.pipelines.split('\n').map((x) => x.trim()).filter(Boolean).map((x) => { const i = x.lastIndexOf('='); return { text: x, name: x.slice(0, Math.max(i, 0)).trim(), to: i < 0 ? [] : names(x.slice(i + 1)) } }), wrong = lines.find((x, i) => !x.name || !x.to.length || lines.findIndex((y) => y.name.toLowerCase() === x.name.toLowerCase()) !== i)
+  const ready = azure ? lines.length > 0 && !wrong : services.length > 0
   const save = (close: () => void, newSecret = false) => act.run(async () => {
-    const b = { ...(newSecret ? { ...first, services: h!.services } : { ...v, services }), newSecret }, x = await (h ? send<{ url: string; secret: string | null }>('PUT', `/settings/hooks/${h.id}`, b) : send<{ url: string; secret: string | null }>('POST', '/settings/hooks', b))
+    const b = { ...(newSecret ? { ...first, services: h!.services, pipelines: h!.pipelines } : { ...v, services, pipelines: azure ? Object.fromEntries(lines.map((x) => [x.name, x.to])) : null }), newSecret }, x = await (h ? send<{ url: string; secret: string | null }>('PUT', `/settings/hooks/${h.id}`, b) : send<{ url: string; secret: string | null }>('POST', '/settings/hooks', b))
     onSaved()
     if (x.secret) { setDone(true); setFresh({ url: x.url, secret: x.secret }) } else { setDone(true); toast(t('saved')); close() }
   })
   const text = (f: 'name' | 'services' | 'env' | 'branch' | 'workflow', label: string, hint: string, tip?: string) => <Field label={label} tip={tip}>{(id) => <input id={id} className="input" data-tour={`hook-${f}`} autoComplete="off" spellCheck={false} placeholder={hint} value={v[f]} onChange={(e) => set({ [f]: e.target.value })} />}</Field>
   let shut = () => {}
   if (fresh) return <Drawer title={t('srcHookReady')} onClose={onClose} footer={(close) => <button className="btn primary" onClick={close}>{t('close')}</button>}>
-    <div className="stack" style={{ gap: 16 }}><p className="note warn" role="status">{t('srcSecretOnce')}</p><b style={{ fontWeight: 550 }}>{t('srcHookUrl')}</b><Code text={fresh.url} tour="hook-copy-url" /><b style={{ fontWeight: 550 }}>{t(hub ? 'srcSecret' : 'srcSecretToken')}</b><Code text={fresh.secret} tour="hook-copy-secret" /><p className="soft">{t(hub ? 'srcHookHelpGithub' : 'srcHookHelpGitlab')}</p></div>
+    <div className="stack" style={{ gap: 16 }}><p className="note warn" role="status">{t('srcSecretOnce')}</p><b style={{ fontWeight: 550 }}>{t('srcHookUrl')}</b><Code text={fresh.url} tour="hook-copy-url" /><b style={{ fontWeight: 550 }}>{t(hub ? 'srcSecret' : azure ? 'password' : 'srcSecretToken')}</b><Code text={fresh.secret} tour="hook-copy-secret" /><p className="soft">{t(hub ? 'srcHookHelpGithub' : azure ? 'srcHookHelpAzure' : 'srcHookHelpGitlab')}</p></div>
   </Drawer>
   return <Drawer title={h ? h.name : t('srcNewHook')} dirty={dirty} onClose={onClose} actions={h && <button className="btn ghost icon" data-tour-act="never" aria-label={t('remove')} onClick={() => setDel(true)}><Icon n="trash" /></button>}
-    footer={(close) => { shut = close; return <>{h && <button className="btn" data-tour="hook-new-secret" data-tour-act="never" disabled={act.busy || dirty} onClick={() => save(close, true)}>{t('srcNewSecret')}</button>}<span className="grow" /><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="hook-save" disabled={act.busy || !v.name.trim() || !services.length || (!!h && !dirty)} onClick={() => save(close)}>{t('save')}</button></> }}>
+    footer={(close) => { shut = close; return <>{h && <button className="btn" data-tour="hook-new-secret" data-tour-act="never" disabled={act.busy || dirty} onClick={() => save(close, true)}>{t('srcNewSecret')}</button>}<span className="grow" /><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="hook-save" disabled={act.busy || !v.name.trim() || !ready || (!!h && !dirty)} onClick={() => save(close)}>{t('save')}</button></> }}>
     <div className="stack" data-tour-scope="hook-form" style={{ gap: 16 }}>{act.err && <Err e={act.err} />}
-      {!h && <Field label={t('srcHost')}>{(id) => <Select id={id} label={t('srcHost')} tour="hook-kind" width="100%" value={v.kind} onChange={(kind) => set({ kind: kind as Hook['kind'] })} options={[{ value: 'github', label: 'GitHub' }, { value: 'gitlab', label: 'GitLab' }]} />}</Field>}
+      {!h && <Field label={t('srcHost')}>{(id) => <Select id={id} label={t('srcHost')} tour="hook-kind" width="100%" value={v.kind} onChange={(kind) => set({ kind: kind as Hook['kind'] })} options={[{ value: 'github', label: 'GitHub' }, { value: 'gitlab', label: 'GitLab' }, { value: 'azure', label: 'Azure DevOps' }]} />}</Field>}
       {text('name', t('name'), 'company/shop')}
       <ProjectField value={v.project} onChange={(project) => set({ project })} />
-      {text('services', t('srcHookServices'), 'api, web', t('srcHookServicesTip'))}
-      {text('env', t('env'), 'production', t('srcHookEnvTip'))}
-      {text('workflow', t(hub ? 'srcWorkflow' : 'srcPipeline'), 'Deploy', t(hub ? 'srcWorkflowTip' : 'srcPipelineTip'))}
-      {v.workflow.trim() && text('branch', t('srcBranch'), 'main', t('srcHookBranchTip'))}
-      <Switch label={t('srcDropV')} tip={t('srcDropVTip')} tour="hook-drop-v" on={v.dropV} onChange={(dropV) => set({ dropV })} />
+      {azure ? <div className="stack" style={{ gap: 6 }}><Field label={t('srcPipelines')} tip={t('srcPipelinesTip')}>{(id) => <textarea id={id} className="input mono" rows={6} data-tour="hook-pipelines" autoComplete="off" spellCheck={false} maxLength={40000} placeholder={'Deploy API = api, worker\nDeploy web = web'} onFocus={() => setTyping(true)} onBlur={() => setTyping(false)} aria-invalid={!!wrong && !typing} value={v.pipelines} onChange={(e) => set({ pipelines: e.target.value })} />}</Field>{wrong && !typing && <p className="note warn" role="status">{tf('srcPipelineWrong', { line: wrong.text })}</p>}</div> : text('services', t('srcHookServices'), 'api, web', t('srcHookServicesTip'))}
+      {text('env', t('env'), 'production', t(azure ? 'srcHookEnvAzureTip' : 'srcHookEnvTip'))}
+      {!azure && text('workflow', t(hub ? 'srcWorkflow' : 'srcPipeline'), 'Deploy', t(hub ? 'srcWorkflowTip' : 'srcPipelineTip'))}
+      {(azure || v.workflow.trim()) && text('branch', t('srcBranch'), 'main', t(azure ? 'srcHookBranchAzureTip' : 'srcHookBranchTip'))}
+      {!azure && <Switch label={t('srcDropV')} tip={t('srcDropVTip')} tour="hook-drop-v" on={v.dropV} onChange={(dropV) => set({ dropV })} />}
       <Switch label={t('enabled')} tour="hook-enabled" on={v.enabled} onChange={(enabled) => set({ enabled })} />
       {h && <div className="stack" style={{ gap: 6 }}><b style={{ fontWeight: 550 }}>{t('srcHookUrl')}</b><Code text={h.url} tour="hook-copy-url" /></div>}</div>
     {del && <Confirm text={tf('srcDeleteHook', { name: h!.name })} yes={t('remove')} onYes={async () => { if (await act.run(() => send('DELETE', `/settings/hooks/${h!.id}`))) { setDone(true); onSaved(); shut() } }} onClose={() => setDel(false)} />}

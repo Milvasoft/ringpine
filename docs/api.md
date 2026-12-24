@@ -68,4 +68,6 @@ curl https://logs.example.com/api/deploys -H "X-Api-Key: $KEY" -H "Content-Type:
   -d '{ "service": "checkout", "version": "1.4.2", "commit": "3f2c1ab" }'
 ```
 
+Lines of that service that carry no version get this one from now on, unless `time` is more than six hours ago.
+
 How to send logs is in the [README](../README.md#send-logs). For scripts there is a [command line tool](operations.md#command-line).

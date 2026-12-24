@@ -96,6 +96,7 @@ public static class ApiEndpoints
             var d = new Deploy(r.Service.Trim(), r.Env ?? "", r.Version.Trim(), r.Commit ?? "", r.PreviousVersion ?? "", r.PreviousCommit ?? "", (r.Time ?? DateTime.UtcNow).ToUniversalTime(), "api", r.Url ?? "", r.Message ?? "", (r.Files ?? []).Take(300).ToArray(), c.ProjectFor(Perm.Deploys, r.Project));
             c.Require(Perm.Deploys, d.Project, d.Service);
             await m.Put("deploy", $"{(d.Project.Length > 0 ? d.Project + "/" : "")}{d.Service}|{d.Env}|{d.Version}", JsonSerializer.Serialize(d, Json.Relaxed), ct);
+            await m.Run([d], ct);
             return Results.Json(d, statusCode: 201);
         }).Need(Perm.Deploys);
 

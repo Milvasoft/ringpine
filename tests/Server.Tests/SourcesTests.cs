@@ -160,6 +160,25 @@ public class SourcesTests
     }
 
     [Fact]
+    public void Sources_azure_builds_become_deploys_of_the_listed_services()
+    {
+        var h = H("azure", "prod") with { Pipelines = new() { ["Deploy API"] = ["api", "worker"] } };
+        var build = "{\"eventType\":\"build.complete\",\"resource\":{\"buildNumber\":\"20260102.1\",\"status\":\"completed\",\"result\":\"succeeded\",\"reason\":\"individualCI\",\"definition\":{\"name\":\"deploy api\"},\"sourceBranch\":\"refs/heads/main\",\"sourceVersion\":\"" + Sha + "\",\"startTime\":\"2026-01-02T03:04:05Z\",\"_links\":{\"web\":{\"href\":\"https://dev.azure.com/a/b\"}},\"triggerInfo\":{\"ci.message\":\"Fix cart\\nmore\"}}}";
+        var r = Event(h, "", build);
+        Assert.Equal(("0123456", Sha, "prod", "Fix cart", new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc)), (r.Release!.Version, r.Release.Commit, r.Release.Env, r.Release.Message, r.Release.Time));
+        Assert.Equal(["api", "worker"], r.Services!);
+        Assert.Equal(("pipeline not listed", "Tests"), (Event(h, "", build.Replace("deploy api", "Tests")).Note, Event(h, "", build.Replace("deploy api", "Tests")).Pipeline));
+        foreach (var bad in new[] { "failed", "partiallySucceeded", "canceled" }) Assert.Null(Event(h, "", build.Replace("succeeded", bad)).Release);
+        Assert.Null(Event(h, "", build.Replace("individualCI", "pullRequest")).Release);
+        Assert.Null(Event(h with { Branch = "release" }, "", build).Release);
+        Assert.NotNull(Event(h with { Branch = "main" }, "", build).Release);
+        Assert.Equal("20260102.1", Event(h, "", build.Replace(Sha, "")).Release!.Version);
+        // Kaynak sürümü 1.0
+        Assert.Equal(Sha, Event(h, "", "{\"eventType\":\"build.complete\",\"resource\":{\"status\":\"succeeded\",\"definition\":{\"name\":\"Deploy API\"},\"sourceGetVersion\":\"LG:refs/heads/main:" + Sha + "\"}}").Release!.Commit);
+        foreach (var odd in new[] { "{}", "[]", "1", "{\"eventType\":\"build.complete\"}", "{\"eventType\":\"build.complete\",\"resource\":[1]}" }) Assert.Null(Event(h, "", odd).Release);
+    }
+
+    [Fact]
     public void Sources_signatures_are_checked()
     {
         var body = "{}"u8.ToArray();
@@ -171,6 +190,12 @@ public class SourcesTests
         Assert.False(DeployHooks.Signed("gitlab", "other", h, body));
         Assert.False(DeployHooks.Signed("gitlab", "", new HeaderDictionary(), body));
         Assert.False(DeployHooks.Signed("github", "s3cret", new HeaderDictionary(), body));
+        static HeaderDictionary Basic(string s) => new() { ["Authorization"] = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(s)) };
+        Assert.True(DeployHooks.Signed("azure", "s3cret", Basic("any:s3cret"), body));
+        Assert.True(DeployHooks.Signed("azure", "s3cret", Basic(":s3cret"), body));
+        foreach (var bad in new[] { "any:other", "s3cret", "any:s3cret:x", "" }) Assert.False(DeployHooks.Signed("azure", "s3cret", Basic(bad), body));
+        Assert.False(DeployHooks.Signed("azure", "s3cret", new HeaderDictionary { ["Authorization"] = "Basic %%%" }, body));
+        Assert.False(DeployHooks.Signed("azure", "s3cret", new HeaderDictionary { ["Authorization"] = "Bearer s3cret" }, body));
     }
 
     [Fact]
