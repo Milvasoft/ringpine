@@ -48,7 +48,12 @@ public sealed class Reports(MetaStore meta, ClickHouse ch, Issues issues, Sender
     private readonly Sender _sender = sender;
     private readonly ILogger<Reports> _log = log;
 
-    public async Task<List<Report>> All(CancellationToken ct) => [.. (await _meta.List("report", ct)).Select(x => x.Value.Deserialize<Report>()!).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)];
+    public async Task<List<Report>> All(CancellationToken ct)
+    {
+        // Silinmiş kanal raporda var gibi görünmesin
+        var there = (await _meta.List("channel", ct)).Select(x => x.Key).ToHashSet();
+        return [.. (await _meta.List("report", ct)).Select(x => x.Value.Deserialize<Report>()!).Select(r => r with { Channels = [.. r.Channels.Where(there.Contains)] }).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)];
+    }
     private sealed record Stat(DateTime Slot, DateTime Time, string Error = "");
 
     /// <summary>Kirayı alan sunucuda çalışır. Kapalı kalınan sürede kaçan özet 12 saate kadar sonradan gönderilir.</summary>

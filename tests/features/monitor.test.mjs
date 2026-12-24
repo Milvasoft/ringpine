@@ -131,6 +131,14 @@ export default async function (ok, { port, opened }) {
     // ---- hedefler
     await sql(`INSERT INTO monitor.logs (id, ts, level, service, env, pattern_id, template, message, duration_ms) SELECT number + 1, now64(9) - INTERVAL 1 MINUTE, if(number < 20, 'error', 'info'), 'pay', 'prod', 7, 'request', 'request', 12 FROM numbers(40)`)
     ok('a target needs a service', (await c.post('/slos', { name: 'x', enabled: true, source: 'logs', percent: 99, days: 28 })).d.error === 'slo_service')
+    // ---- silinen kanal hiçbir yerde kalmaz
+    const gone = (await c.post('/channels', { name: 'Gone', kind: 'webhook', enabled: true, target: 'https://hooks.example.com/x' })).d.id
+    const kept = [(await c.post('/heartbeats', { ...job, name: 'Told', channels: [gone] })).d.id, (await c.post('/uptime', { ...check, name: 'Told too', enabled: false, channels: [gone] })).d.id]
+    const report = (await c.post('/reports', { name: 'Weekly', enabled: false, weekly: true, day: 1, time: 540, zone: 'UTC', services: [], env: '', channels: [gone], language: 'en' })).d.id
+    const channels = async () => { const m = (await c.get('/monitors')).d; return [...[...m.heartbeats, ...m.uptime].filter((x) => kept.includes(x.id)), ...(await c.get('/reports')).d.filter((x) => x.id === report)].map((x) => x.channels.length).join() }
+    const had = await channels(); await c.del(`/channels/${gone}`)
+    ok('a deleted channel leaves monitors and reports', had === '1,1,1' && await until(async () => (await channels()) === '0,0,0'), [had, await channels()])
+    await c.del(`/heartbeats/${kept[0]}`); await c.del(`/uptime/${kept[1]}`); await c.del(`/reports/${report}`)
     const goal = (await c.post('/slos', { name: 'Payments', enabled: true, project: 'default', service: 'pay', env: '', channels: [], source: 'logs', limitMs: 0, percent: 99.9, days: 28, alert: true })).d.id
     const slo = await until(async () => { const x = (await c.get('/monitors')).d.slos.find((v) => v.id === goal); return x?.total ? x : null })
     ok('a target counts good and bad requests', slo?.total === 40 && slo.good === 20 && slo.left < 0 && slo.burning === 'fast', slo)

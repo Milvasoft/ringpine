@@ -57,6 +57,8 @@ public sealed class ControlTools(ApiBook book, Pipeline pipeline, IHttpContextAc
         Section("Apps, crash-free sessions", [.. a.Select(x => $"{Name(x)}: {(N(x, "sessions") > 0 ? (100 * (1 - N(x, "crashed") / N(x, "sessions"))).ToString("0.00", CultureInfo.InvariantCulture) : "–")}% of {S(x, "sessions")}, {S(x, "crashed")} crashed")], "no sessions");
         Section("Deploys", [.. L(await deploys).Take(6).Select(x => $"{Name(x)} {S(x, "version")} {S(x, "env")} {(S(x, "ts") is { Length: > 0 } t ? t : S(x, "time"))}".TrimEnd())], "none in this window");
         var quiet = L(await rules).Count(x => S(x, "enabled") == "true" && x?["channels"] is JsonArray { Count: 0 });
+        var mute = checks.Concat(jobs).Count(x => S(x, "enabled") == "true" && x?["channels"] is JsonArray { Count: 0 });
+        if (mute > 0) sb.Append("Note: ").Append(mute).Append(" monitor(s) have no notification channel, so nobody is told when they fail.\n");
         if (quiet > 0) sb.Append("Note: ").Append(quiet).Append(" alert rule(s) have no notification channel, so they show only in the interface.\n");
         return _pipeline.Masker.Output(sb.ToString());
     });

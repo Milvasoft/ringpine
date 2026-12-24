@@ -8,6 +8,7 @@ The client libraries have their own versions; see [sdks](sdks).
 - New page **Apps**: crash-free sessions and users, crashes and versions of mobile and web apps.
 - An error shows the steps that led to it and the device it happened on.
 - AI agents can control the whole server: new MCP tools `get_overview`, `find_calls`, `call_read`, `call_change` and `call_delete` reach everything the API can do. Changing needs a new kind of key, **Control**, which acts in the name of the person who made it.
+- A deleted notification channel no longer stays on uptime checks, heartbeats, SLOs and reports, where it looked as if somebody would be told.
 - The API description shows the right fields for calls that shared a schema name.
 
 ## 0.7.0

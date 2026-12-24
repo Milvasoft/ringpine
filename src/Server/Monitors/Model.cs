@@ -72,8 +72,11 @@ public sealed class Watches(MetaStore meta)
             if (seconds > 0 && _failed > DateTime.UtcNow.AddSeconds(-1)) { if (_read != default) return; throw new HttpRequestException("database_unavailable"); }
             try
             {
-                var all = await Read<Watch>(Kind, ct);
-                _slos = await Read<Slo>(SloKind, ct);
+                // Silinmiş kanalın kimliği kayıtta kalmış olabilir; var görünüp kimseye haber vermesin
+                var there = (await _meta.List("channel", ct)).Select(x => x.Key).ToHashSet();
+                string[] Real(string[] c) => c.All(there.Contains) ? c : [.. c.Where(there.Contains)];
+                var all = (await Read<Watch>(Kind, ct)).ConvertAll(x => x with { Channels = Real(x.Channels ?? []) });
+                _slos = (await Read<Slo>(SloKind, ct)).ConvertAll(x => x with { Channels = Real(x.Channels ?? []) });
                 (_all, _hashes) = (all.ToDictionary(x => x.Id), all.Where(x => x.Hash.Length > 0).ToDictionary(x => x.Hash));
                 _read = DateTime.UtcNow;
             }
