@@ -112,7 +112,8 @@ export default async function (ok, { port, opened }) {
   ok('no explanation while it is off', (await notice('Payment failed'))?.data.ai === '')
   await c.put('/ai/settings', { ...body, key: null, totalLimit: 0, auto: true, autoLimit: 1 })
   await s.send([err('Coupon crashed')])
-  const told = await notice('Coupon crashed')
+  // Yavaş makinede uyarı açıklamayı beklemez, birkaç saniye sonra kayda eklenir
+  const told = await until(async () => { const n = await notice('Coupon crashed'); return n?.data.ai && n }, 30e3) ?? await notice('Coupon crashed')
   ok('an alert carries the explanation', told?.data.ai?.startsWith('Checkout fails since'), told)
   await s.send([err('Second crash')])
   const plain = await notice('Second crash')

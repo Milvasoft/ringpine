@@ -26,6 +26,8 @@ try {
   let sent = 0, stop = false, lost = 0
   const batch = async (n, extra = {}) => { const x = await s.send(Array.from({ length: n }, (_, i) => ({ '@l': i % 10 ? 'Information' : 'Error', '@mt': 'order {n} {what}', n: sent + i, what: i % 2 ? 'paid' : 'packed', service: i % 3 ? 'web' : 'api', duration_ms: i, ...extra }))); if (x.ok) sent += n; else lost++ }
   for (let i = 0; i < 30; i++) { await batch(100); await sleep(60) }
+  // Her parti rastgele bir parçaya gider: az parti olunca hepsi aynı parçaya düşebilir
+  for (let i = 0; i < 40 && (await each('SELECT count() FROM logs.logs')).filter((x) => x > 0).length < 4; i++) { await batch(100); await sleep(700) }
   const total = async (who = c) => Number((await who.post('/dashboards/data', { from: '6h', kind: 'number', measure: { source: 'logs' } })).d.value)
   ok('every line is counted once', await until(async () => (await total()) === sent), [await total(), sent])
   const n = await each('SELECT count() FROM logs.logs')
