@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 
 const root = 'plugin/skills', bad = [], read = (f) => readFileSync(f, 'utf8').replaceAll('\r', '')
 const files = (d) => readdirSync(d, { withFileTypes: true }).flatMap((x) => (x.isDirectory() ? files(join(d, x.name)) : [join(d, x.name)]))
-const tools = new Set([...(read('src/Server/Ai/McpTools.cs') + read('src/Server/Ai/ControlTools.cs')).matchAll(/McpServerTool\(Name = "(\w+)"/g)].map((m) => m[1]))
+const tools = new Set([...readdirSync('src/Server/Ai').filter((f) => f.endsWith('.cs')).map((f) => read(join('src/Server/Ai', f))).join('\n').matchAll(/McpServerTool\(Name = "(\w+)"/g)].map((m) => m[1]))
 const readme = read('README.md'), all = files(root).filter((f) => f.endsWith('.md'))
 for (const s of readdirSync(root)) {
   const m = read(join(root, s, 'SKILL.md')).match(/^---\nname: (.+)\ndescription: (.+)\n(?:.+\n)*?---\n/)

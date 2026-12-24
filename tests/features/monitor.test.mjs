@@ -55,7 +55,7 @@ export default async function (ok, { port, opened }) {
     const test = async (more) => (await c.post('/uptime/test', { ...check, ...more })).d
     ok('a check can be tried before saving', (await test()).up === true, await test())
     ok('missing text is noticed', (await test({ contains: 'nothing' })).error === 'text_missing')
-    for (const [name, address] of [['the metadata address', 'http://169.254.169.254/'], ['its mapped form', 'http://[::ffff:169.254.169.254]/'], ['a redirect to it', url + '/meta']]) ok(name + ' is refused', (await test({ url: address })).error === 'address_not_allowed', await test({ url: address }))
+    for (const [name, address] of [['the metadata address', 'http://169.254.169.254/'], ['its mapped form', 'http://[::ffff:169.254.169.254]/'], ['a redirect to it', url + '/meta']]) { const said = await test({ url: address }); ok(name + ' is refused', said.error === 'address_not_allowed', said) }
     ok('a redirect to a file is refused', (await test({ url: url + '/file' })).error === 'redirect_refused')
     ok('another scheme is refused', (await test({ url: 'file:///etc/passwd' })).error === 'target_invalid')
     ok('too frequent checks are refused', (await c.post('/uptime', { ...check, every: 5 })).d.error === 'check_every_invalid')

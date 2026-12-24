@@ -19,13 +19,14 @@ try {
   docker('run', '-d', '--name', `${N}-ch`, ...user, '--add-host', 'host.docker.internal:host-gateway', '-v', `${join(tmp, 'backups')}:/backups`, '-v', `${join(root, 'deploy/clickhouse-backup.xml')}:/etc/clickhouse-server/config.d/backup.xml:ro`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, '--ulimit', 'nofile=262144', 'clickhouse/clickhouse-server:26.8')
   if (!(await until(async () => (await sql('SELECT 1')) === '1'))) throw new Error('database did not start')
   if (want.includes('cold')) cold()
-  // Bölümler ayrı veritabanı ve ayrı kapıda çalışır, o yüzden aynı anda yürür
-  await Promise.all(want.map(async (name) => {
+  // Bölümler ayrı veritabanı ve ayrı kapıda çalışır, o yüzden yan yana yürür. Hepsi birden makineyi boğar ve süreli denetimler boş yere düşer
+  const left = [...want], run = async (name) => {
     const r = report(name), opened = []
     try { await (await import(`./${name}.test.mjs`)).default(r.ok, { port: 18150 + all.indexOf(name) * 3, opened }) } catch (e) { r.bad++; console.log(`FAIL ${name}: ${e.stack}`) }
     for (const s of opened) { if (r.bad) console.log(s.out.split('\n').filter((l) => /warn|fail|crit|Exception/.test(l)).slice(-12).map((l) => `     ${name} server: ${l}`).join('\n')); await s.stop() }
     bad += r.bad; n += r.n
-  }))
+  }
+  await Promise.all(Array.from({ length: 8 }, async () => { while (left.length) await run(left.shift()) }))
 } finally { clean(); cleanup() }
 console.log(bad ? `\n${bad} of ${n} checks failed` : `\nall ${n} checks passed`)
 process.exit(bad ? 1 : 0)
