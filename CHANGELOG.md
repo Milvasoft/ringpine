@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## 0.8.0 (not released yet)
+## 0.8.0
 
 - Apps that use a Sentry SDK can send to Ringpine; only the DSN changes. Errors, crashes, breadcrumbs, devices, logs, traces and sessions are stored. `sentry-cli` uploads source maps, dSYM files, native libraries and ProGuard mappings, and stack traces of iOS and Android show function, file and line.
 - New page **Apps**: crash-free sessions and users, crashes and versions of mobile and web apps.
