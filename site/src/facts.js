@@ -47,7 +47,7 @@ export const BENCH = { runs: 12, times: 7.7, model: 'claude-sonnet-5-6', arms: [
 export const LOAD = { peak: 254000, peakLines: 3e6, medianMs: 24, steady: 20000, steadyP99: 622, bytesPerLine: 57 }
 export const CHAOS = [{ id: 'db' }, { id: 'kill' }, { id: 'queue', refused: 323 }, { id: 'disk', refused: 374 }]
 
-export const TOOLS = ['get_incident_packet', 'list_patterns', 'compare_windows', 'search_logs', 'aggregate_logs', 'get_log', 'get_trace', 'list_projects', 'record_resolution', 'set_issue_status']
+export const TOOLS = ['get_incident_packet', 'list_patterns', 'compare_windows', 'search_logs', 'aggregate_logs', 'get_log', 'get_trace', 'list_projects', 'record_resolution', 'set_issue_status', 'get_overview', 'find_calls', 'call_read', 'call_change', 'call_delete']
 
 export const CMD = {
   clone: 'git clone https://github.com/Milvasoft/ringpine\ncd ringpine\ndocker compose up -d',
