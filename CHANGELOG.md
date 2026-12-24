@@ -2,6 +2,10 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- Apps: a session that crashed stays crashed when the app reports the same session as closed after a restart, as Android apps do. The crash-free rate was too high.
+
 ## 0.8.1
 
 - Lines read by the agent keep the service name that the application writes itself. Since 0.6.1 the name of the container's Compose service replaced it.

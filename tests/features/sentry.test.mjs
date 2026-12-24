@@ -75,6 +75,8 @@ export default async function (ok, { port, opened }) {
   const session = (sid, status, more = {}) => ['session', { sid, did: 'user-' + sid, init: status === 'ok', started: iso(-60e3), timestamp: iso(status === 'ok' ? -60e3 : 0), status, errors: 0, attrs: { release: app.release, environment: 'prod' }, ...more }]
   for (const x of ['s1', 's2', 's3', 's4']) await env([session(x, 'ok')])
   await env([session('s1', 'exited', { duration: 60 })]); await env([session('s2', 'crashed', { errors: 1 })])
+  // Android'de çöken uygulama yeniden açılınca aynı oturumu bir de kapanmış olarak gönderir
+  await env([session('s2', 'exited', { timestamp: iso(5e3), duration: 45 })])
   await env([['sessions', { attrs: { release: 'api@2.0' }, aggregates: [{ started: iso(-60e3), exited: 10, errored: 2, crashed: 1 }] }]])
   const health = (await c.get('/app-health?from=1h')).d, shop = health.apps.find((a) => a.service === 'com.example.shop'), api = health.apps.find((a) => a.service === 'api')
   ok('sessions are counted once', Number(shop?.sessions) === 4 && Number(shop.crashed) === 1 && Number(shop.users) === 4 && Number(shop.crashed_users) === 1, health)

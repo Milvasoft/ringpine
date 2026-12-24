@@ -5,7 +5,7 @@ using LogServer.Ingest;
 
 namespace LogServer.Sentry;
 
-/// <summary>Uygulamanın bir açılışı. Aynı sid yeniden gelir; son gelen (seq) geçerlidir.</summary>
+/// <summary>Uygulamanın bir açılışı. Aynı sid yeniden gelir; en kötü sonuç, eşitse son gelen (seq) geçerlidir.</summary>
 public sealed record AppSession(string Service, string Env, string Version, string Sid, string User, DateTime Started, ulong Seq, long Total, long Errored, long Crashed, long Abnormal, double Seconds);
 
 /// <summary>Sentry istemcilerinin gönderdiği zarf: satır satır JSON başlıklar ve gövdeler. Olaylar loga, işlemler ize, oturumlar çökme oranına dönüşür.</summary>
@@ -146,6 +146,8 @@ public static class Envelope
         var stamp = Time(At(x, "timestamp"), drift);
         // Sıra numarası olmayan istemcide sonlanan oturumun kaydı, açılış kaydını geçer
         var seq = At(x, "seq") is { ValueKind: JsonValueKind.Number } q && q.TryGetUInt64(out var n) ? n : (ulong)Math.Max(0, new DateTimeOffset(stamp).ToUnixTimeMilliseconds());
+        // Çöken uygulama yeniden açılınca aynı oturumu bir de "kapandı" diye bildirir; çöküş kaydı ona yenilmemeli
+        seq = Math.Min(seq, (1UL << 60) - 1) | (ulong)(crashed * 2 + abnormal) << 60;
         return new(e.Service, Cut(S(a, "environment"), 200), e.Version, Cut(sid, 100), S(x, "did"), Time(At(x, "started"), drift), seq, 1, crashed + abnormal == 0 && Number(x, "errors") > 0 ? 1 : 0, crashed, abnormal, Math.Clamp(Number(x, "duration"), 0, 1e8));
     }
 
