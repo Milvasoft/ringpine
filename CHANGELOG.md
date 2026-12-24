@@ -5,6 +5,7 @@ The client libraries have their own versions; see [sdks](sdks).
 ## 0.6.0
 
 - Uptime has a new list: a strip of results, availability and response time for each check over 24 hours to 90 days, checks that are down first, groups by tag or service, search and filters. A check shows its outages with their reason and can be copied.
+- Lines from Seq clients that name the application `AppName` or `ApplicationName` get it as their service instead of "unknown". `service_name` and `deployment_environment` are understood too.
 
 ## 0.5.0
 
