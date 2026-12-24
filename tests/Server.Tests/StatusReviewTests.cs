@@ -51,6 +51,7 @@ public sealed class StatusReviewTests : IDisposable
                     using var r = new StreamReader(c.Request.InputStream);
                     var sql = await r.ReadToEndAsync();
                     Interlocked.Increment(ref Asked);
+                    c.Response.KeepAlive = false;
                     if (Broken || sql.Contains($".{BrokenTable} ")) c.Response.StatusCode = 500; else await c.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(Answer(sql, c.Request.QueryString)));
                     c.Response.Close();
                 }

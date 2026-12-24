@@ -193,6 +193,7 @@ public class AiTests
                 seen.Add((c.Request.Url!.PathAndQuery, c.Request.Headers["Authorization"] ?? c.Request.Headers["x-api-key"] ?? "", JsonSerializer.Deserialize<JsonElement>(await r.ReadToEndAsync())));
                 c.Response.StatusCode = status;
                 c.Response.ContentType = body.StartsWith('{') ? "application/json" : "text/event-stream";
+                c.Response.KeepAlive = false;
                 await c.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(body));
                 c.Response.Close();
             }

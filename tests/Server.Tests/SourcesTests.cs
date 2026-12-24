@@ -250,6 +250,7 @@ public class SourcesTests
                 try { c = await l.GetContextAsync(); } catch (Exception e) when (e is HttpListenerException or ObjectDisposedException) { return; }
                 using var r = new StreamReader(c.Request.InputStream);
                 var rows = answer(await r.ReadToEndAsync(), c.Request.QueryString);
+                c.Response.KeepAlive = false;
                 await c.Response.OutputStream.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(new { data = rows }));
                 c.Response.Close();
             }

@@ -37,6 +37,7 @@ public class NotifyEdgeTests
                 {
                     using var r = new StreamReader(c.Request.InputStream);
                     var text = await answer(c, await r.ReadToEndAsync());
+                    c.Response.KeepAlive = false;
                     await c.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(text));
                     c.Response.Close();
                 });

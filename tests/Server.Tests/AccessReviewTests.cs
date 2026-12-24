@@ -54,6 +54,7 @@ public sealed class AccessReviewTests : IDisposable
                     try { c = await _l.GetContextAsync(); } catch (Exception e) when (e is HttpListenerException or ObjectDisposedException) { return; }
                     using var r = new StreamReader(c.Request.InputStream);
                     var answer = Encoding.UTF8.GetBytes(Answer(await r.ReadToEndAsync(), c.Request.QueryString));
+                    c.Response.KeepAlive = false;
                     await c.Response.OutputStream.WriteAsync(answer);
                     c.Response.Close();
                 }

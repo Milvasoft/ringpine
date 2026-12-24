@@ -576,6 +576,7 @@ public class MonitorTests
                 using var r = new StreamReader(c.Request.InputStream);
                 var (code, rows) = answer(await r.ReadToEndAsync(), c.Request.QueryString);
                 if (code > 0) { c.Response.StatusCode = 500; c.Response.Headers["X-ClickHouse-Exception-Code"] = code.ToString(); }
+                c.Response.KeepAlive = false;
                 await c.Response.OutputStream.WriteAsync(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { data = rows }));
                 c.Response.Close();
             }
