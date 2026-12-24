@@ -9,7 +9,7 @@
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
-  <ItemGroup><InternalsVisibleTo Include="Server.Tests" /></ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="Server.Tests" /><EmbeddedResource Include="ApiDoc.txt" LogicalName="ApiDoc.txt" /></ItemGroup>
   <ItemGroup>
     <PackageReference Include="AWSSDK.S3" Version="4.1.100.2" />
     <PackageReference Include="Anthropic" Version="13.25.0" />

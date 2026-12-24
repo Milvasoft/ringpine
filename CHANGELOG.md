@@ -2,6 +2,14 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## 0.8.0 (not released yet)
+
+- Apps that use a Sentry SDK can send to Ringpine; only the DSN changes. Errors, crashes, breadcrumbs, devices, logs, traces and sessions are stored. `sentry-cli` uploads source maps, dSYM files, native libraries and ProGuard mappings, and stack traces of iOS and Android show function, file and line.
+- New page **Apps**: crash-free sessions and users, crashes and versions of mobile and web apps.
+- An error shows the steps that led to it and the device it happened on.
+- AI agents can control the whole server: new MCP tools `get_overview`, `find_calls`, `call_read`, `call_change` and `call_delete` reach everything the API can do. Changing needs a new kind of key, **Control**, which acts in the name of the person who made it.
+- The API description shows the right fields for calls that shared a schema name.
+
 ## 0.7.0
 
 - Azure DevOps can report deploys: one service hook for all pipelines of a project, with a list of which pipeline deploys which services.

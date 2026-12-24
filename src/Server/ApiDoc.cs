@@ -4,33 +4,30 @@ using Microsoft.OpenApi;
 
 namespace LogServer;
 
-/// <summary>Uçlardan üretilen OpenAPI 3.1 belgesi. Elle yazılan yalnızca en çok kullanılan çağrıların açıklamasıdır; uç eklenince belgeye kendiliğinden girer.</summary>
+/// <summary>Uçlardan üretilen OpenAPI 3.1 belgesi. Elle yazılan yalnızca ApiDoc.txt içindeki açıklamalardır; uç eklenince belgeye kendiliğinden girer.</summary>
 public static class ApiDoc
 {
     public const string Path = "/api/openapi.json";
-    private static readonly Dictionary<string, (string Summary, string Description)> Main = new()
+    /// <summary>"GET /api/x" → özet ve ayrıntı. Belge de MCP araçları da buradan okur.</summary>
+    internal static readonly Dictionary<string, (string Summary, string Details)> Texts = Load();
+
+    private static Dictionary<string, (string, string)> Load()
     {
-        ["GET /api/search"] = ("Search logs", "Newest first. `query` uses the search language of the UI. `from` and `to` take a time or an age such as `15m`, `2h` or `7d`. Send the returned `cursor` back for the following page."),
-        ["GET /api/tail"] = ("Follow new logs", "Server-sent events. At most 200 lines a second are sent; the rest are counted."),
-        ["GET /api/logs/{id}"] = ("One log line", "All fields of one line."),
-        ["GET /api/incident"] = ("Incident packet", "A short summary for a time window: new and growing error patterns, sample lines, deploys. Small enough to hand to a model."),
-        ["GET /api/export"] = ("Download logs", "Streams `csv` or `ndjson`."),
-        ["POST /api/deploys"] = ("Record a deploy", "Marks a version on the charts and is used to find what broke."),
-        ["GET /api/system"] = ("State of the server", "Counters, queue, storage and database state."),
-        ["GET /api/settings/file"] = ("Export settings", "Dashboards, rules, saved searches, roles and the rest as one JSON file without secrets. Accepts a settings key."),
-        ["POST /api/settings/file"] = ("Compare or import settings", "Without `apply: true` nothing is written and the answer says what would change. Accepts a settings key."),
-        ["POST /api/events"] = ("Send logs", "Newline-delimited JSON. A 2xx answer means the lines are on disk."),
-    };
+        using var r = new StreamReader(typeof(ApiDoc).Assembly.GetManifestResourceStream("ApiDoc.txt")!);
+        return r.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(l => l[0] != '#').Select(l => l.Split(" | ", 3)).ToDictionary(p => p[0], p => (p[1], p.Length > 2 ? p[2] : ""));
+    }
 
     public static void Add(IServiceCollection services) => services.AddOpenApi(o =>
     {
         o.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1;
-        // Yakalayıcı yollar ve MCP belgeye girmez
-        o.ShouldInclude = d => d.RelativePath is { } p && !p.Contains("{*") && !p.StartsWith("mcp", StringComparison.Ordinal) && (p.StartsWith("api/", StringComparison.Ordinal) || Main.ContainsKey($"{d.HttpMethod} /{p}"));
+        // Yakalayıcı yollar, MCP ve sentry-cli'nin konuştuğu uçlar belgeye girmez
+        o.ShouldInclude = d => d.RelativePath is { } p && !p.Contains("{*") && !p.StartsWith("mcp", StringComparison.Ordinal) && !p.StartsWith("api/0", StringComparison.Ordinal) && p.StartsWith("api/", StringComparison.Ordinal);
+        // Farklı sınıflarda aynı adı taşıyan istekler (RuleRequest gibi) belgede birbirinin yerine geçmesin
+        o.CreateSchemaReferenceId = t => OpenApiOptions.CreateDefaultSchemaReferenceId(t) is not { } id ? null : t.Type.DeclaringType is { } outer ? outer.Name.Replace("Endpoints", "") + id : id;
         o.AddOperationTransformer((op, x, _) =>
         {
             var path = "/" + x.Description.RelativePath;
-            if (Main.TryGetValue($"{x.Description.HttpMethod} {path}", out var m)) (op.Summary, op.Description) = m;
+            if (Texts.TryGetValue($"{x.Description.HttpMethod} {path}", out var m)) (op.Summary, op.Description) = m;
             var need = x.Description.ActionDescriptor.EndpointMetadata.OfType<Need>().FirstOrDefault();
             var note = need is { Permission: { } p } ? $"Needs the permission `{p}`." : need is not null ? "Any signed-in user or key." : "";
             if (note.Length > 0) op.Description = string.IsNullOrEmpty(op.Description) ? note : op.Description + "\n\n" + note;

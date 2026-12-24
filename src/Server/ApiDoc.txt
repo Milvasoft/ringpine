@@ -1,0 +1,255 @@
+# One line per call: METHOD path | what it does | values and limits the schema does not show.
+# The API document and the MCP tools read this file. A test fails when a call is missing here.
+GET /api/inputs | Which inputs are open: syslog, Fluent forward, GELF ports
+
+GET /api/search | Search log lines, newest first | `query` uses the search language of the Logs page. `from` and `to` take a time or an age such as `15m`, `2h` or `7d`. Send the returned `cursor` back for the following page.
+GET /api/tail | Follow new log lines | Server-sent events. At most 200 lines a second are sent; the rest are counted.
+GET /api/histogram | Count log lines over time, by level
+GET /api/group | Most frequent values of a log field | `field`: level, project, service, env, host, version, exception_type, template or any attribute.
+GET /api/fields | Names of the log fields seen in a time window
+GET /api/logs/{id} | One log line with all its fields
+GET /api/logs/{id}/context | Log lines before and after one line | `each`: how many on each side.
+GET /api/logs/{id}/stack | Stack trace of one line with original file names and source lines, from source maps and symbols
+GET /api/export | Download log lines as a file | Streams `csv` or `ndjson`.
+GET /api/logs/purge | Deletions of log lines that ran or are running
+POST /api/logs/purge/preview | Count the log lines a deletion would remove
+POST /api/logs/purge | Delete log lines that match a query, permanently | Preview first and send the count back as `expect`.
+
+GET /api/patterns | Error patterns and other repeating lines with counts | `state`: open, resolved, ignored or mine. `sort`: score, count, first, last or change.
+GET /api/patterns/{id} | One pattern: counts over time, versions, hosts, samples
+GET /api/issues/{pattern}/detail | One error with its history, comments, assignee and affected releases
+PUT /api/issues | Resolve, ignore, reopen or assign errors | `status`: resolved, ignored or open. `until` ends an ignore. `next`: reopen only in a later release. `assignee`: a person id from GET /api/people, empty to clear.
+POST /api/issues/comments | Comment on an error, mention people | `mentions`: ids from GET /api/people.
+DELETE /api/issues/comments/{id} | Delete a comment on an error
+POST /api/issues/merge | Merge errors that are the same problem
+POST /api/issues/split | Undo a merge
+GET /api/people | People an error can be assigned to
+GET /api/resolutions | Recorded causes and fixes of past errors
+POST /api/resolutions | Record the cause and fix of an error
+DELETE /api/resolutions/{id} | Delete a recorded cause and fix
+GET /api/incident | Short summary of what went wrong in a time window | New and growing error patterns, sample lines, deploys. Small enough to hand to a model.
+POST /api/compare | Find what is common to slow or failed requests or log lines | `source`: logs or traces. `pick`: errors, slow (with `slowMs`) or query (with `pickQuery`).
+
+GET /api/services | Services with request, error and latency numbers
+GET /api/series | Log, error and latency numbers over time
+GET /api/map | Service map: which service calls which
+GET /api/traces | Traces and requests: slowest, failed or by operation
+GET /api/traces/{id} | Log lines of one trace
+GET /api/traces/{id}/spans | Steps (spans) of one trace
+GET /api/operations | Endpoints and operations of a service with latency and errors
+GET /api/operation | One endpoint or operation over time
+GET /api/operation/deploy | Compare an operation before and after a deploy
+GET /api/metrics | Metrics seen in a time window
+GET /api/metrics/names | Metric names with type and unit
+GET /api/metrics/labels | Labels of a metric
+GET /api/metrics/series | Values of a metric over time
+GET /api/app-health | Crash-free sessions and users of mobile and web apps, by version
+
+GET /api/deploys | Deploys and releases
+POST /api/deploys | Record a deploy | Marks a version on the charts and is used to find what broke.
+GET /api/sourcemaps | Uploaded source maps by service and version
+POST /api/sourcemaps | Upload a source map | The body is the file itself.
+DELETE /api/sourcemaps | Delete the source maps of a version
+GET /api/symbols | Uploaded iOS, Android and native symbol files (dSYM, ProGuard, R8, ELF)
+DELETE /api/symbols/{id} | Delete a symbol file
+
+GET /api/hosts | Servers (hosts) with CPU, memory and disk use
+GET /api/hosts/one | One server: CPU, memory, disks, network | `host`: a name from GET /api/hosts.
+GET /api/hosts/containers | Docker containers of a server
+GET /api/hosts/series | CPU, memory, disk and network of a server or container over time
+GET /api/hosts/services | Services that run on a server
+GET /api/hosts/at | State of a server at one moment
+DELETE /api/hosts | Remove a server from the list | It returns when its agent sends again.
+
+GET /api/monitors | All monitors with their state: uptime checks, heartbeats (cron jobs) and service level objectives
+GET /api/monitors/history | Up and down bars of all monitors | `range`: 1h, 24h, 7d, 30d or 90d.
+GET /api/monitors/{id} | One monitor: response times, outages, certificate
+POST /api/uptime | Create an uptime check for a web address, port, database, ping or DNS record | `kind`: http, ws, tcp, ping, dns, postgres, mysql, sqlserver, redis, mongodb or rabbitmq. `url`: the address, or host:port. `every`: 30 to 3600 seconds. `timeout`: 1 to 30 seconds. Both are required. `expect`: status codes such as 200-299. `contains`: text the answer must have. `certDays`: warn that many days before the certificate ends, 0 off. `channels`: ids from GET /api/channels.
+PUT /api/uptime/{id} | Change an uptime check | Send all fields, as for creating one.
+PUT /api/uptime/{id}/enabled | Pause or resume an uptime check
+DELETE /api/uptime/{id} | Delete an uptime check and its history
+POST /api/uptime/test | Try an uptime check once without saving it
+POST /api/uptime/import | Import monitors from an Uptime Kuma backup | Without `apply: true` nothing is written.
+POST /api/heartbeats | Create a heartbeat that warns when a cron job or worker stops reporting | All times are minutes: `every` 1 to 44640 (a day is 1440), or `cron` with `zone` instead. `grace`: how late it may be, 0 to 10080. `maxRun`: warn when a run takes longer, 0 off. The answer has the address the job must call.
+PUT /api/heartbeats/{id} | Change a heartbeat | Send all fields, as for creating one.
+PUT /api/heartbeats/{id}/enabled | Pause or resume a heartbeat
+DELETE /api/heartbeats/{id} | Delete a heartbeat and its history
+POST /api/heartbeats/{id}/token | Give a heartbeat a new address | The old address stops working.
+POST /api/heartbeats/schedule | Show the next run times of a cron expression
+POST /api/slos | Create a service level objective (SLO) | `source`: logs or traces. `service` is required. `percent`: 50 to 99.999. `days`: 7, 28 or 30. `limitMs`: slower requests count as bad, 0 off.
+GET /api/slos/{id} | One SLO: result, error budget and burn over time
+PUT /api/slos/{id} | Change an SLO | Send all fields, as for creating one.
+DELETE /api/slos/{id} | Delete an SLO
+
+GET /api/rules | Alert rules with their state
+POST /api/rules | Create an alert rule | `kind`: new_error, above or below (matches of `query` in `minutes`), metric_above or metric_below (with `measure`), anomaly, host (with `host.what`: down, disk, memory, cpu or container) or system. `minutes`: 1 to 1440. `measure.source`: duration or metric; `measure.agg`: p50, p95, p99, avg, max or min. `anomaly.sensitivity`: low, medium or high; `anomaly.direction`: up, down or both. `channels`: ids from GET /api/channels; without one the alert shows only in the interface. `escalate`: a second notice to other channels if nobody takes the first.
+PUT /api/rules/{id} | Change an alert rule | Send all fields, as for creating one.
+DELETE /api/rules/{id} | Delete an alert rule
+PUT /api/rules/{id}/mute | Mute an alert rule until a time | `until`: null ends the mute.
+POST /api/rules/preview | Show how often an alert rule would have fired
+GET /api/notices | Alerts and notifications that fired
+GET /api/notices/unread | Number of unread notifications
+POST /api/notices/read | Mark notifications as read
+POST /api/notices/{id}/ack | Take (acknowledge) an open alert
+GET /api/silences | Silences and maintenance windows for alerts
+POST /api/silences | Silence alerts for a time or every week | Once: `from` and `to`. Weekly: `weekly: true`, `days` 0 (Sunday) to 6, `start` as minute of the day, `minutes`, `zone`. `rules` and `services` empty means all.
+PUT /api/silences/{id} | Change a silence | Send all fields, as for creating one.
+DELETE /api/silences/{id} | End and delete a silence
+GET /api/channels | Notification channels: e-mail, Slack, Teams and others
+POST /api/channels | Create a notification channel | `kind`: email, slack, teams, gchat, telegram, webhook, pagerduty, discord, mattermost, ntfy, crewhall or notifike. `target`: the hook address, chat id or e-mail receivers. `secret`: token or password. E-mail also needs `host`, `port`, `from` and `security` (starttls, ssl or none).
+PUT /api/channels/{id} | Change a notification channel | Leave `secret` empty to keep the stored one.
+DELETE /api/channels/{id} | Delete a notification channel
+POST /api/channels/test | Send a real test message to a channel | `id` in the address uses the stored secrets of that channel.
+GET /api/reports | Daily and weekly summary reports
+POST /api/reports | Create a daily or weekly summary report | `time`: minute of the day. `day`: 0 (Sunday) to 6 for weekly ones. `language`: en, tr, fr or zh.
+PUT /api/reports/{id} | Change a summary report | Send all fields, as for creating one.
+DELETE /api/reports/{id} | Delete a summary report
+POST /api/reports/preview | Show a summary report without sending it
+POST /api/reports/{id}/send | Send a summary report now to its channels
+
+GET /api/trackers/options | Issue trackers an error can be sent to
+GET /api/trackers/draft | Prepared title and text for a tracker issue about an error
+GET /api/trackers/links | Tracker issues linked to an error
+POST /api/trackers/{id}/issues | Open an issue in GitHub, GitLab, Jira or Azure Boards for an error | `title` and `body`: start from GET /api/trackers/draft.
+DELETE /api/trackers/{id}/issues | Unlink a tracker issue from an error | The issue itself stays.
+GET /api/trackers | Issue tracker connections
+POST /api/trackers | Connect an issue tracker | `kind`: github, gitlab, jira or azure. `project`: owner/repo or project key. `secret`: access token. `sync`: resolve here when it closes there.
+PUT /api/trackers/{id} | Change an issue tracker connection | Leave `secret` empty to keep the stored one.
+DELETE /api/trackers/{id} | Remove an issue tracker connection
+POST /api/trackers/test | Try an issue tracker connection
+
+GET /api/dashboards | Dashboards
+GET /api/dashboards/{id} | One dashboard with its widgets
+POST /api/dashboards | Create a dashboard | Widget `kind`: lines, bars, number, top (needs `measure.group`) or text. `w`: 2 to 12 columns, `h`: 1 to 3. `measure.source`: logs, duration or metric (with `measure.metric`).
+PUT /api/dashboards/{id} | Change a dashboard | Send all widgets. `seen`: the `updated` value you read, so that nobody else's change is lost.
+DELETE /api/dashboards/{id} | Delete a dashboard
+POST /api/dashboards/data | Values for one widget: a chart, a number or a top list | `kind` and `measure` as in a widget.
+GET /api/searches | Saved searches
+POST /api/searches | Save a search | `page`: logs or patterns. `params`: the query string of that page.
+PUT /api/searches/{id} | Change a saved search
+DELETE /api/searches/{id} | Delete a saved search
+GET /api/shares | Public share links
+POST /api/shares | Create a public link to a log line or an incident | `kind`: log (with `id`) or incident. Anyone with the link can read it.
+DELETE /api/shares/{id} | Revoke a public link
+PUT /api/settings/sharing | Allow or forbid public links and set their longest life
+
+GET /api/status-pages | Status pages
+POST /api/status-pages | Create a public status page | `groups[].parts[].monitor`: an id from GET /api/monitors. `theme`: auto, light or dark. `language`: auto, en, tr, zh or fr. Everyone can read it once `published`.
+PUT /api/status-pages/{id} | Change a status page | Send all fields, as for creating one.
+DELETE /api/status-pages/{id} | Delete a status page
+GET /api/status-pages/{id}/preview | Show a status page as visitors see it
+PUT /api/settings/status-pages | Turn public status pages on or off
+PUT /api/status-pages/{id}/logo | Set the logo of a status page | `data`: the image as a data address.
+DELETE /api/status-pages/{id}/logo | Remove the logo of a status page
+POST /api/status-pages/{id}/incidents | Publish an incident or planned maintenance on a status page | `kind`: incident (with `state`: investigating, identified, monitoring or resolved) or maintenance (with `from` and `to`). `affected[].key`: a part of the page, `impact`: degraded or down. `notify` mails the subscribers.
+PUT /api/status-pages/{id}/incidents/{incident} | Change a published incident
+DELETE /api/status-pages/{id}/incidents/{incident} | Delete a published incident
+POST /api/status-pages/{id}/incidents/{incident}/updates | Post an update to a published incident | `state`: investigating, identified, monitoring or resolved. `notify` mails the subscribers.
+GET /api/status-pages/{id}/subscribers | E-mail subscribers of a status page
+DELETE /api/status-pages/{id}/subscribers/{key} | Remove a subscriber of a status page
+
+GET /api/ai/settings | AI settings: provider, model and limits
+PUT /api/ai/settings | Change the AI provider, model and limits | `provider`: anthropic or compatible (with `url`).
+POST /api/ai/test | Try the AI settings with one real request
+GET /api/ai/usage | AI use and cost by day and person
+POST /api/ai/ask | Ask the built-in assistant a question | Streams. Uses the AI budget of the server.
+GET /api/ai/chats | Your chats with the built-in assistant
+GET /api/ai/chats/{id} | One chat with the built-in assistant
+DELETE /api/ai/chats/{id} | Delete a chat with the built-in assistant
+POST /api/ai/query | Turn a sentence into a log search
+POST /api/ai/explain | Let the built-in assistant explain an incident | Streams. Uses the AI budget of the server.
+
+GET /api/keys | API keys with their use
+POST /api/keys | Create an API key for sending, reading or control | `scope`: ingest, read or control. The key is in the answer once. A control key does what its owner may do and can be made only in the interface.
+PUT /api/keys/{id} | Rename an API key or change its limits
+DELETE /api/keys/{id} | Revoke an API key | What uses it stops working.
+GET /api/projects | Projects
+POST /api/projects | Create a project
+PUT /api/projects/{id} | Rename a project
+DELETE /api/projects/{id} | Delete a project
+GET /api/users | Users
+POST /api/users | Create a user
+PUT /api/users/{id} | Change a user, their roles, or turn the account off
+DELETE /api/users/{id} | Delete a user
+POST /api/users/{id}/password | Set a new password for a user
+GET /api/users/{id}/sessions | Open sessions of a user
+DELETE /api/users/{id}/sessions/{session} | Sign a user out on one device
+DELETE /api/users/{id}/two-step | Turn off two-step sign-in of a user
+DELETE /api/users/{id}/passkeys | Remove the passkeys of a user
+GET /api/roles | Roles and all permissions
+POST /api/roles | Create a role | `limits`: only these projects and services. Empty means all.
+PUT /api/roles/{id} | Change a role
+DELETE /api/roles/{id} | Delete a role
+GET /api/sso | Single sign-on providers
+POST /api/sso | Add a single sign-on provider | `kind`: oidc, saml or ldap.
+PUT /api/sso/{id} | Change a single sign-on provider
+DELETE /api/sso/{id} | Remove a single sign-on provider
+POST /api/sso/test | Try a single sign-on provider
+GET /api/scim | Directory sync (SCIM) connections
+POST /api/scim | Create a directory sync (SCIM) connection
+PUT /api/scim/{id} | Change a directory sync connection
+DELETE /api/scim/{id} | Remove a directory sync connection
+POST /api/scim/{id}/token | Give a directory sync connection a new token
+GET /api/activity | Activity log: who changed what
+GET /api/activity/export | Download the activity log | Streams `csv` or `ndjson`.
+
+GET /api/system | State of the server: version, queue, storage, database
+GET /api/settings/general | General settings: public address, language, password sign-in
+PUT /api/settings/general | Change the general settings
+GET /api/settings/security | Security policy: second step, password length, session length, allowed networks
+PUT /api/settings/security | Change the security policy | `secondStep`: empty, everyone or roles. A wrong network list locks everyone out.
+POST /api/settings/security/forward-test | Send a test entry to where the activity log is forwarded
+GET /api/settings/retention | Retention: how long logs, metrics and traces are kept
+PUT /api/settings/retention | Change retention | Shorter times and smaller limits delete old data for good.
+GET /api/processing | Processing rules for incoming logs
+POST /api/processing | Create a processing rule for incoming logs | `kind`: extract (`method`: regex, grok, logfmt or json), drop (`keep`: percent to keep), field (`method`: set, rename, copy or remove), mask or metric (`to`: metric name). Changes only lines that come in later.
+PUT /api/processing/{id} | Change a processing rule | Send all fields, as for creating one.
+PUT /api/processing/{id}/enabled | Turn a processing rule on or off
+PUT /api/processing/order | Change the order of the processing rules
+DELETE /api/processing/{id} | Delete a processing rule
+POST /api/processing/preview | Show what a processing rule does to recent lines
+GET /api/settings/repos | Code repositories linked to services
+PUT /api/settings/repos | Link a service to its code repository | `kind`: github, gitlab, bitbucket, azure or custom.
+DELETE /api/settings/repos | Remove a link to a code repository
+GET /api/settings/hooks | Deploy hooks of GitHub, GitLab and Azure DevOps
+POST /api/settings/hooks | Create a deploy hook | `kind`: github, gitlab or azure. The answer has the address and, once, the secret.
+PUT /api/settings/hooks/{id} | Change a deploy hook | `newSecret: true` replaces the secret.
+DELETE /api/settings/hooks/{id} | Delete a deploy hook
+GET /api/backups | Backups and their plan
+POST /api/backups | Start a backup now
+PUT /api/backups/plan | Change the backup plan | `hour`: 0 to 23. `keep`: how many. `fullEvery`: every how many backups is a full one, 1 to 60.
+DELETE /api/backups/{name} | Delete a backup
+POST /api/backups/{name}/restore | Restore a backup | Replaces the current data.
+DELETE /api/backups/previous | Delete the data that was set aside by the last restore
+GET /api/settings/file | Export settings as one file | Dashboards, rules, saved searches, roles and the rest as JSON without secrets. Accepts a settings key.
+GET /api/settings/file/kinds | Parts a settings file can have
+POST /api/settings/file | Compare or import a settings file | Without `apply: true` nothing is written and the answer says what would change. `remove: true` deletes what is not in the file. Accepts a settings key.
+POST /api/settings/file/key | Create a settings key
+
+PUT /api/me | Change your own name and e-mail
+POST /api/me/password | Change your own password
+POST /api/me/sign-out-everywhere | Sign out on all devices
+GET /api/me/sessions | Your open sessions
+DELETE /api/me/sessions/{id} | Sign out on one device
+POST /api/me/two-step | Start two-step sign-in
+POST /api/me/two-step/confirm | Finish turning on two-step sign-in
+POST /api/me/two-step/off | Turn off two-step sign-in
+DELETE /api/me/links/{provider} | Unlink a sign-in provider
+GET /api/me/passkeys | Your passkeys
+POST /api/me/passkeys | Add a passkey
+POST /api/me/passkeys/options | Values the browser needs to add a passkey
+PUT /api/me/passkeys/{id} | Rename a passkey
+POST /api/me/passkeys/{id}/remove | Remove a passkey
+
+GET /api/auth | Sign-in state and the ways to sign in
+POST /api/auth/setup | Create the first administrator
+POST /api/auth/login | Sign in with a password
+POST /api/auth/logout | Sign out
+GET /api/auth/sso/{id} | Start single sign-on
+GET /api/auth/sso/callback | Return address of OpenID Connect
+GET /api/auth/saml/finish | Last step of SAML sign-in
+GET /api/auth/saml/metadata | SAML details for the identity provider
+POST /api/auth/saml/acs | Return address of SAML
+POST /api/auth/passkey/options | Values the browser needs to sign in with a passkey
+POST /api/auth/passkey | Sign in with a passkey
+

@@ -5,7 +5,7 @@ import { useCan } from '../me'
 import { Icon, Link, Segments } from '../ui'
 
 interface Frame { text: string; file: string; line: number; column: number; function: string; own: boolean; mapped: boolean; from: number; context: string[] | null; url: string }
-interface StackData { frames: Frame[]; hit: number; mapped: boolean; hint: '' | 'no_version' | 'no_map' }
+interface StackData { frames: Frame[]; hit: number; mapped: boolean; hint: '' | 'no_version' | 'no_map' | 'no_symbols' }
 
 /** Kod yeri; depo adresi biliniyorsa o commit'teki satıra gider. */
 export function CodeLink({ url, children }: { url?: string; children: ReactNode }) {
@@ -16,7 +16,7 @@ export function CodeLink({ url, children }: { url?: string; children: ReactNode 
 export function StackView({ log, children }: { log: Log; children: ReactNode }) {
   const r = useApi<StackData>(`/logs/${log.id}/stack`), can = useCan(), s = r.data, [view, setView] = useState('source'), [flipped, setFlipped] = useState<number[]>([])
   if (!s) return <>{children}</>
-  const hint = s.hint && <p className="note">{s.hint === 'no_version' ? t('srcNoVersion') : tf('srcNoMap', { v: log.version })}{s.hint === 'no_map' && can('settings.manage') && <> <Link className="link" data-tour="stack-upload-maps" to="/settings/code?tab=maps">{t('srcHowUpload')}</Link></>}</p>
+  const hint = s.hint && <p className="note">{s.hint === 'no_version' ? t('srcNoVersion') : s.hint === 'no_symbols' ? t('symMissing') : tf('srcNoMap', { v: log.version })}{s.hint !== 'no_version' && can('settings.manage') && <> <Link className="link" data-tour="stack-upload-maps" to="/settings/code?tab=maps">{t('srcHowUpload')}</Link></>}</p>
   if (!s.mapped && !s.frames.some((f) => f.url)) return <>{children}{hint}</>
   return <>
     {s.mapped && <div className="row"><Segments label={t('stack')} tour="stack-view" value={view} onChange={setView} items={[{ id: 'source', label: t('srcOriginal') }, { id: 'raw', label: t('srcAsSent') }]} /></div>}

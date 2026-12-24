@@ -6,7 +6,7 @@
     {
       "name": "ringpine",
       "source": "./plugin",
-      "description": "Connect applications to a Ringpine log server and find out what broke"
+      "description": "Connect applications to a Ringpine log server, find out what broke and manage the server"
     }
   ]
 }

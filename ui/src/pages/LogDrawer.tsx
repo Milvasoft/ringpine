@@ -7,6 +7,7 @@ import { cell, LogHead } from './LogView'
 import { HostLine } from './HostLine'
 import { ShareButton } from './Share'
 import { StackView } from './StackView'
+import { device, deviceText, HIDDEN, Steps } from './Steps'
 
 export const codeOf = (x: { source_file: string; source_line: number; source_function: string }) => [x.source_file && x.source_file + (x.source_line ? `:${x.source_line}` : ''), x.source_function].filter(Boolean).join('  ')
 
@@ -105,7 +106,7 @@ function Actions({ k, name, v, onFilter }: { k: string; name: string; v: string;
 }
 function Details({ log, onFilter }: Props) {
   const main: [string, string, string][] = ([['service', t('service'), log.service], ['env', t('env'), log.env], ['host', t('host'), log.host], ['version', t('version'), log.version], ['commit', t('commit'), log.commit], ['trace_id', 'TraceId', log.trace_id], ['span_id', 'SpanId', log.span_id], ['exception_type', t('exceptionType'), log.exception_type]] as [string, string, string][]).filter((x) => x[2])
-  const attrs = Object.entries(log.attrs)
+  const attrs = Object.entries(log.attrs).filter(([k]) => !HIDDEN.has(k))
   return <>
     <div className="stack" style={{ gap: 9 }}><div className="row"><span lang="en" className={`badge ${log.level}`}>{log.level}</span><span className="faint">{ago(log.ts)}</span><ProjectTag id={log.project} /><span className="grow" /><ShareButton small tour="log-share" body={{ kind: 'log', id: log.id }} /></div><h2 className="logtitle">{log.message}</h2></div>
     {log.host && <HostLine hosts={[log.host]} project={log.project} at={log.ts} />}
@@ -113,10 +114,12 @@ function Details({ log, onFilter }: Props) {
       <div><dt>{t('time')}</dt><dd className="mono">{date(log.ts)} {clock(log.ts)}</dd><Actions k="time" name={t('time')} v={log.ts} /></div>
       <div><dt>{t('level')}</dt><dd><Lv l={log.level} /></dd><Actions k="level" name={t('level')} v={log.level} onFilter={onFilter} /></div>
       {main.map(([k, name, v]) => <div key={k}><dt>{name}</dt><dd className={k.endsWith('_id') || k === 'commit' ? 'mono' : ''}>{v}</dd><Actions k={k} name={name} v={v} onFilter={k === 'span_id' ? undefined : onFilter} /></div>)}
+      {device(log.attrs).map(([k, name, v]) => <div key={k}><dt>{name}</dt><dd className="any">{deviceText(k, log.attrs)}</dd><Actions k={k} name={name} v={v} onFilter={onFilter} /></div>)}
       {log.duration_ms !== null && <div><dt>{t('duration')}</dt><dd>{num(log.duration_ms)} ms</dd></div>}
       <div><dt>{t('openPattern')}</dt><dd><Link className="link" to={`/patterns/${log.pattern_id}`} data-tour="log-pattern">{t('similar')}</Link></dd></div>
     </dl>
     {log.exception ? <section className="stack" style={{ gap: 8 }}><h2>{t('stack')}</h2><StackView key={log.id} log={log}><Stack log={log} /></StackView></section> : codeOf(log) && <section className="stack" style={{ gap: 8 }}><h2>{t('code')}</h2><p className="mono soft any">{codeOf(log)}</p></section>}
+    <Steps log={log} />
     {attrs.length > 0 && <section className="stack" style={{ gap: 8 }}><h2>{t('properties')}</h2>
       <div className="codewrap"><div className="codebox json"><pre>{'{'}</pre>{attrs.map(([k, v], i) => <div key={k} className="jrow"><pre><Colored json={`${JSON.stringify(k)}: ${JSON.stringify(typed(v), null, 2)}${i < attrs.length - 1 ? ',' : ''}`} /></pre><Actions k={k} name={k} v={v} onFilter={onFilter} /></div>)}<pre>{'}'}</pre></div>
         <CopyAll text={JSON.stringify(Object.fromEntries(attrs.map(([k, v]) => [k, typed(v)])), null, 2)} tour="log-copy-properties" /></div>

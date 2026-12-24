@@ -1,7 +1,7 @@
 import { brand } from './lib'
 
 /** Bağlan sayfasındaki örnekler. Paket adları brand.json'dan gelir; SDK testleri aynı çağrıları kullanır. */
-export const GROUPS = ['libraries', 'shippers', 'systems', 'traces'] as const
+export const GROUPS = ['libraries', 'shippers', 'systems', 'traces', 'sentry'] as const
 type Group = (typeof GROUPS)[number]
 /** Sunucunun HTTP dışındaki kapıları; 0 kapalı demektir. */
 export interface Inputs { here: boolean; syslog: number; syslogTls: number; forward: number; forwardTls: number; forwardKey: boolean }
@@ -59,8 +59,20 @@ export function snippets(url: string, key: string, service: string, inputs?: Inp
     { id: 't-dotnet', label: '.NET', install: 'dotnet add package OpenTelemetry.Extensions.Hosting\ndotnet add package OpenTelemetry.Instrumentation.AspNetCore\ndotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol', code: `builder.Services.AddOpenTelemetry()\n    .ConfigureResource(r => r.AddService("${service}"))\n    .WithTracing(t => t.AddAspNetCoreInstrumentation().AddOtlpExporter(o =>\n    {\n        o.Endpoint = new Uri("${url}/v1/traces");\n        o.Protocol = OtlpExportProtocol.HttpProtobuf;\n        o.Headers = "x-api-key=${key}";\n    }));` },
     { id: 't-collector', label: 'Collector', install: '', code: `exporters:\n  otlphttp/${s}:\n    endpoint: ${url}\n    headers:\n      x-api-key: ${key}\nservice:\n  pipelines:\n    traces: { receivers: [otlp], exporters: [otlphttp/${s}] }\n    logs: { receivers: [otlp], exporters: [otlphttp/${s}] }\n    metrics: { receivers: [otlp], exporters: [otlphttp/${s}] }` },
   ]
+  // Sentry'nin kendi paketleri: yalnızca adres değişir. Anahtar adresin içinde gider, sondaki sayının anlamı yoktur.
+  const dsn = `${url.replace('://', `://${key}@`)}/1`, env = `SENTRY_URL=${url}\nSENTRY_AUTH_TOKEN=${key}\nSENTRY_ORG=${s}\nSENTRY_PROJECT=${service}`
+  const sentry: Omit<Snippet, 'group'>[] = [
+    { id: 's-browser', label: 'Browser', install: 'npm install @sentry/browser', code: `import * as Sentry from '@sentry/browser'\n\nSentry.init({\n  dsn: '${dsn}',\n  release: '${service}@1.4.2',\n  environment: 'production',\n  integrations: [Sentry.browserTracingIntegration()],\n  tracesSampleRate: 0.2,\n})` },
+    { id: 's-native', label: 'React Native · Expo', install: 'npx expo install @sentry/react-native', code: `// Leave release out: the package then sends "bundle.id@1.4.2+42" by itself.\nimport * as Sentry from '@sentry/react-native'\n\nSentry.init({\n  dsn: '${dsn}',\n  environment: 'production',\n  tracesSampleRate: 0.2,\n})\n\nexport default Sentry.wrap(App)` },
+    { id: 's-ios', label: 'iOS · Swift', install: '# Swift package: https://github.com/getsentry/sentry-cocoa', code: `import Sentry\n\nSentrySDK.start { options in\n    options.dsn = "${dsn}"\n    options.environment = "production"\n}` },
+    { id: 's-android', label: 'Android', install: 'plugins { id("io.sentry.android.gradle") version "6.0.0" }', code: `<!-- AndroidManifest.xml, inside <application> -->\n<meta-data android:name="io.sentry.dsn" android:value="${dsn}" />\n<meta-data android:name="io.sentry.environment" android:value="production" />` },
+    { id: 's-flutter', label: 'Flutter', install: 'flutter pub add sentry_flutter', code: `await SentryFlutter.init(\n  (options) {\n    options.dsn = '${dsn}';\n    options.environment = 'production';\n  },\n  appRunner: () => runApp(const MyApp()),\n);` },
+    { id: 's-server', label: 'Node.js', install: 'npm install @sentry/node', code: `const Sentry = require('@sentry/node')\n\nSentry.init({ dsn: '${dsn}', release: '${service}@1.4.2', environment: 'production' })` },
+    { id: 's-env', label: 'Python · .NET · Java · PHP · Go', install: '', code: `# These packages read their settings from the environment\nSENTRY_DSN=${dsn}\nSENTRY_RELEASE=${service}@1.4.2\nSENTRY_ENVIRONMENT=production` },
+    { id: 's-cli', label: 'sentry-cli', install: 'npm install --save-dev @sentry/cli', code: `# In your build. Gradle, Xcode, Metro and bundler plugins read the same variables.\n${env}\n\n# JavaScript source maps\nsentry-cli sourcemaps inject dist\nsentry-cli sourcemaps upload dist\n\n# Android (R8, ProGuard) and iOS (dSYM)\nsentry-cli upload-proguard app/build/outputs/mapping/release/mapping.txt\nsentry-cli debug-files upload path/to/dSYMs` },
+  ]
   const tag = (l: Omit<Snippet, 'group'>[], group: Group) => l.map((x): Snippet => ({ ...x, group, code: x.port && inputs?.[`${x.port}Tls`] ? `${x.code}\n\n# Also open, over TLS: port ${inputs[`${x.port}Tls`]}` : x.code }))
-  return [...tag(libraries, 'libraries'), ...tag(shippers, 'shippers'), ...tag(systems, 'systems'), ...tag(traces, 'traces')]
+  return [...tag(libraries, 'libraries'), ...tag(shippers, 'shippers'), ...tag(systems, 'systems'), ...tag(traces, 'traces'), ...tag(sentry, 'sentry')]
 }
 export const mcpSnippets = (url: string, key: string) => [
   { id: 'claude', label: 'Claude Code', code: `claude mcp add --transport http ${brand.slug} ${url}/mcp --header "Authorization: Bearer ${key}"` },

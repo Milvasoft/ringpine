@@ -107,7 +107,7 @@ public sealed partial class Stacks(SourceMaps maps, CodeLinks links, MetaStore m
                 if (found[k] is { } o)
                     frames[js[k].i] = js[k].f with { File = o.File, Line = o.Line, Column = o.Column, Own = !o.Library, Mapped = true, From = o.From, Context = o.Context, Function = Named(js[k].f.Function, k + 1 < js.Count && js[k + 1].i == js[k].i + 1 ? found[k + 1]?.Name : null) };
             // Yalnızca küçültülmüş görünen koda ipucu verilir; Node'un kendi dosyaları zaten okunur
-            if (!any && js.Any(x => x.f.Own && (x.f.File.StartsWith("http", StringComparison.Ordinal) || x.f.File.StartsWith("app:///", StringComparison.Ordinal) || x.f.Line < 20 && x.f.Column > 300))) hint = version.Length == 0 ? "no_version" : "no_map";
+            if (!any && js.Any(x => x.f.Own && !x.f.File.EndsWith(".ts", StringComparison.Ordinal) && !x.f.File.EndsWith(".tsx", StringComparison.Ordinal) && (x.f.File.StartsWith("http", StringComparison.Ordinal) || x.f.File.StartsWith("app:///", StringComparison.Ordinal) || x.f.Line < 20 && x.f.Column > 300))) hint = version.Length == 0 ? "no_version" : "no_map";
         }
 
         return (frames, hint);

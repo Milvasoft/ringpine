@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 
 const root = 'plugin/skills', bad = [], read = (f) => readFileSync(f, 'utf8').replaceAll('\r', '')
 const files = (d) => readdirSync(d, { withFileTypes: true }).flatMap((x) => (x.isDirectory() ? files(join(d, x.name)) : [join(d, x.name)]))
-const tools = new Set([...read('src/Server/Ai/McpTools.cs').matchAll(/McpServerTool\(Name = "(\w+)"/g)].map((m) => m[1]))
+const tools = new Set([...(read('src/Server/Ai/McpTools.cs') + read('src/Server/Ai/ControlTools.cs')).matchAll(/McpServerTool\(Name = "(\w+)"/g)].map((m) => m[1]))
 const readme = read('README.md'), all = files(root).filter((f) => f.endsWith('.md'))
 for (const s of readdirSync(root)) {
   const m = read(join(root, s, 'SKILL.md')).match(/^---\nname: (.+)\ndescription: (.+)\n(?:.+\n)*?---\n/)
@@ -18,7 +18,7 @@ for (const f of all) {
     const here = to.match(/^https:\/\/github\.com\/Milvasoft\/ringpine\/blob\/master\/(.+)$/)
     if (here ? !existsSync(here[1]) : !to.startsWith('https://') && !existsSync(join(dirname(f), to))) bad.push(`${f}: ${to} does not exist`)
   }
-  for (const [, name] of x.matchAll(/`((?:get|list|search|compare|aggregate|record|set)_[a-z_]+)`/g)) if (!tools.has(name)) bad.push(`${f}: there is no MCP tool ${name}`)
+  for (const [, name] of x.matchAll(/`((?:get|list|search|compare|aggregate|record|set|find|call)_[a-z_]+)`/g)) if (!tools.has(name)) bad.push(`${f}: there is no MCP tool ${name}`)
 }
 // README'deki kurulum komutları skill'de de aynı olmalı
 const sdks = read(join(root, 'ringpine-connect/references/sdks.md'))

@@ -31,7 +31,7 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> l
             if (actor is null && !mcp && _meta.SessionUser(c.Request.Cookies[Cookie]) is { } u) actor = _meta.ActorOf(u);
             if (actor is null)
             {
-                await Fail(c, 401, new { error = mcp ? "Send an API key with 'read' scope as 'Authorization: Bearer <key>'. Create one in the UI under Connect." : "Sign in or send an API key." });
+                await Fail(c, 401, new { error = mcp ? "Send an API key with 'read' or 'control' scope as 'Authorization: Bearer <key>'. Create one in the UI under Connect." : "Sign in or send an API key." });
                 return;
             }
 
@@ -44,6 +44,7 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> l
                 if (_meta.MissesSecondStep(person) && !path.StartsWithSegments("/api/me")) { await Fail(c, 403, new { error = "second_step_missing" }); return; }
             }
 
+            if (actor.Key && c.GetEndpoint()?.Metadata.GetMetadata<PersonOnly>() is not null) { await Fail(c, 403, new { error = "person_only" }); return; }
             var needs = c.GetEndpoint()?.Metadata.GetOrderedMetadata<Need>() ?? [];
             var missing = needs.FirstOrDefault(n => n.Permission is { } p && !actor.Can(p));
             if (needs.Count == 0 || missing is not null) { await Fail(c, 403, new { error = "forbidden", permission = missing?.Permission }); return; }

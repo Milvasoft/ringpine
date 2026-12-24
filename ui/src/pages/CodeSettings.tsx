@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ago, date, num, t, tf, tOr, when } from '../i18n'
 import { qs, setParams, useApi, useLocation, useProjects } from '../lib'
 import { send, useAct, useCan } from '../me'
-import { Bar, Code, Confirm, Drawer, Empty, Err, Field, Head, Icon, InfoTip, ProjectTag, Select, Switch, Tabs, useToast } from '../ui'
+import { Bar, Code, Confirm, Drawer, Empty, Err, Field, Head, Icon, InfoTip, Link, ProjectTag, Select, Switch, Tabs, useToast } from '../ui'
 
 const TABS = ['repos', 'maps', 'hooks'] as const
 const size = (n: number) => (n >= 1 << 30 ? `${num(Math.round((n / (1 << 30)) * 10) / 10)} GB` : n >= 1 << 20 ? `${num(Math.round((n / (1 << 20)) * 10) / 10)} MB` : `${num(Math.ceil(n / 1024))} KB`)
@@ -63,8 +63,21 @@ function Maps() {
   return <>
     {(r.error ?? act.err) && <Err e={(r.error ?? act.err)!} retry={r.reload} />}
     <div className="card"><Bar on={r.loading} />{d && (d.releases.length ? <div className="scroll"><table><thead><tr><th>{t('service')}</th><th>{t('version')}</th><th className="num">{t('srcFiles')}</th><th className="num">{t('srcStored')}</th><th>{t('srcUploaded')}</th><th>{t('srcUsed')}</th><th><span className="vh">{t('remove')}</span></th></tr></thead><tbody>{d.releases.map((x) => <tr key={x.project + '|' + x.service + '|' + x.version}><td>{x.service} <ProjectTag id={x.project} /></td><td className="mono">{x.version}</td><td className="num">{num(Number(x.files))}</td><td className="num">{size(Number(x.stored))}</td><td className="soft nowrap" title={when(x.created)}>{ago(x.created)}</td><td className="soft nowrap">{x.used ? ago(x.used) : t('never')}</td><td className="num"><button className="btn ghost icon" data-tour-act="never" aria-label={`${t('remove')}: ${x.service} ${x.version}`} title={t('remove')} onClick={() => setDel(x)}><Icon n="trash" /></button></td></tr>)}</tbody></table></div> : <Empty title={t('srcNoMaps')} text={t('srcNoMapsText')} />)}</div>
+    <Symbols />
     <div className="card"><header><h2>{t('srcUploadTitle')}</h2></header><div className="body stack"><p className="soft">{t('srcUploadText')}</p><Code text={command} tour="sourcemaps-copy-command" />{d && <p className="faint">{tf('srcKept', { n: d.days, max: size(d.max) })}</p>}</div></div>
     {del && <Confirm text={tf('srcDeleteMaps', { name: `${del.service} ${del.version}` })} yes={t('remove')} onYes={() => act.run(async () => { await send('DELETE', '/sourcemaps' + qs({ project: del.project, service: del.service, version: del.version })); r.reload() })} onClose={() => setDel(null)} />}
+  </>
+}
+
+interface SymbolFile { project: string; id: string; name: string; kind: string; arch: string; size: number; created: string }
+const SYMBOL: Record<string, string> = { macho: 'dSYM', elf: 'ELF', proguard: 'R8 / ProGuard' }
+/** iOS, Android ve yerel kodun sembolleri. sentry-cli yükler; burada görünür ve silinir. */
+function Symbols() {
+  const r = useApi<{ days: number; files: SymbolFile[] }>('/symbols'), act = useAct(), [del, setDel] = useState<SymbolFile | null>(null), d = r.data
+  return <>
+    {(r.error ?? act.err) && <Err e={(r.error ?? act.err)!} retry={r.reload} />}
+    <div className="card"><header><h2 className="row" style={{ gap: 6 }}><InfoTip text={tf('symTip', { n: d?.days ?? 365 })} />{t('symTitle')}</h2></header><Bar on={r.loading} />{d && (d.files.length ? <div className="scroll"><table><thead><tr><th>{t('name')}</th><th>{t('kind')}</th><th>{t('symId')}</th><th className="num">{t('size')}</th><th>{t('srcUploaded')}</th><th><span className="vh">{t('remove')}</span></th></tr></thead><tbody>{d.files.map((x) => <tr key={x.project + '|' + x.id}><td className="any">{x.name} <ProjectTag id={x.project} /></td><td><span className="tag">{SYMBOL[x.kind] ?? x.kind}</span> <span className="soft">{x.arch}</span></td><td className="mono soft any">{x.id}</td><td className="num">{size(x.size)}</td><td className="soft nowrap" title={when(x.created)}>{ago(x.created)}</td><td className="num"><button className="btn ghost icon" data-tour-act="never" aria-label={`${t('remove')}: ${x.name} ${x.id}`} title={t('remove')} onClick={() => setDel(x)}><Icon n="trash" /></button></td></tr>)}</tbody></table></div> : <Empty title={t('symNone')} text={t('symNoneText')}><Link className="btn" to="/connect?group=sentry">{t('srcHowUpload')}</Link></Empty>)}</div>
+    {del && <Confirm text={tf('symDelete', { name: del.name })} yes={t('remove')} onYes={() => act.run(async () => { await send('DELETE', `/symbols/${encodeURIComponent(del.id)}` + qs({ project: del.project })); r.reload() })} onClose={() => setDel(null)} />}
   </>
 }
 

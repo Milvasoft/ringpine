@@ -156,7 +156,7 @@ public sealed class Passkeys(MetaStore meta)
             return Results.NoContent();
         }).WithMetadata(Small);
 
-        var me = app.MapGroup("/api/me/passkeys").Need(null);
+        var me = app.MapGroup("/api/me/passkeys").Need(null).WithMetadata(new PersonOnly());
         me.MapGet("", (HttpContext c, MetaStore m) => Results.Json((c.Me().Passkeys ?? []).Select(p => new { p.Id, p.Name, p.Created, p.Used, p.BackedUp, p.Rp })));
         me.MapPost("/options", async (HttpContext c, Passkeys k, MetaStore m, StartRequest r) =>
         {

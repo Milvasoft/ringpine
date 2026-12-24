@@ -11,7 +11,7 @@ It is open source and runs on your own server. No AI is needed to produce this p
 - **Knows what is new.** Lines are grouped into patterns as they arrive, so "errors first seen since the last deploy" is a stored fact, not a search.
 - **Does not lose lines.** A request is confirmed after its lines are on disk. If the database is down, lines wait in a disk queue. If the queue is full, senders get 503 and try again.
 - **Masks** e-mail addresses, card numbers, tokens and passwords before they are stored, and again before anything goes to an AI.
-- **Works with your agent.** A built-in MCP server with ten tools.
+- **Works with your agent.** A built-in MCP server searches logs, finds what broke and, with a control key, sets up monitors, alerts, dashboards and everything else on the server.
 - **Tells you.** A new error, too many lines, silence or trouble in the log server itself reaches the bell, e-mail, Slack, Teams, Google Chat, Telegram, PagerDuty, Discord, Mattermost, ntfy, Crewhall, Notifike (SMS, WhatsApp, push) or a webhook with your own text.
 - **Tracks an error to its end.** Give it to someone, mute it, mark it resolved. If it comes back in a later version, it opens again and you are told.
 - **Fits a team.** Projects with their own members, limits per key, roles, single sign-on (OpenID Connect, SAML, LDAP), two-step sign-in and a record of who changed what.
@@ -20,9 +20,10 @@ It is open source and runs on your own server. No AI is needed to produce this p
 - **Checks from outside.** Websites, APIs, ports, databases, certificates and scheduled jobs, with a status page for your users. A backup of Uptime Kuma can be imported.
 - **Keeps what you choose.** Retention by project, service or level, backups, cold storage on S3, and a replicated database when one server is not enough.
 - **Collects** from .NET (Serilog, ILogger, NLog), Node, browser, Python, Java, Go, PHP, Ruby, Rust, OpenTelemetry and plain HTTP. Tools that already send to Elasticsearch, Loki, Splunk (HEC), Fluentd, Graylog (GELF), Seq or a syslog server only need a new address.
+- **Replaces Sentry for errors.** Apps with a Sentry SDK (React Native, iOS, Android, Flutter, browser, server) only need a new DSN: crashes with readable stack traces, the steps before them, devices, crash-free sessions by version. [How](docs/operations.md#apps-with-a-sentry-sdk)
 - **Speaks** English, Turkish, Chinese and French.
 
-Status: 0.4, not yet used in production.
+Status: before 1.0. [Changes](CHANGELOG.md) say what to look at when you upgrade.
 
 ## Start
 
@@ -88,7 +89,9 @@ Create a read key under **Connect → AI agents**, then:
 claude mcp add --transport http ringpine http://localhost:8080/mcp --header "Authorization: Bearer YOUR_READ_KEY"
 ```
 
-Two [skills](plugin/skills) teach the agent the rest: how to connect an application, and in which order to look for the cause of an error. In Claude Code:
+With a **control key** instead of a read key, the agent can also do what you can do in the interface: create monitors, alerts and dashboards, change settings, manage users. It acts in your name, never has more rights than you, and every change is in the activity log.
+
+Three [skills](plugin/skills) teach the agent the rest: how to connect an application, in which order to look for the cause of an error, and how to manage the server. In Claude Code:
 
 ```bash
 claude plugin marketplace add Milvasoft/ringpine --sparse .claude-plugin plugin
@@ -155,6 +158,7 @@ The server reads more settings as `RINGPINE_*` variables; the list is in [Settin
 | `RINGPINE_HOST_DAYS` | 180 | How long their ten-minute averages are kept |
 | `RINGPINE_STATUS_PAGES` | on | `false` removes [status pages](docs/operations.md#status-pages); otherwise an administrator can switch them on |
 | `RINGPINE_SOURCEMAP_DAYS`, `RINGPINE_SOURCEMAP_MAX_MB` | 90, 5120 | How long [source maps](docs/operations.md#readable-javascript-errors) that nobody needs are kept, and how much space all of them may take |
+| `RINGPINE_SYMBOL_DAYS` | 365 | How long [symbols](docs/operations.md#apps-with-a-sentry-sdk) of iOS, Android and native code are kept after the upload |
 | `RINGPINE_GELF_PORT`, `RINGPINE_GELF_PROJECT` | off | Accept GELF over UDP and TCP on this port, into this project |
 | `RINGPINE_SYSLOG_PORT`, `RINGPINE_FORWARD_PORT` | off | Accept syslog, or Fluentd's forward protocol. [More settings](docs/operations.md#other-inputs) |
 | `RINGPINE_CLICKHOUSE_URL` | `http://localhost:8123` | One database, or a [cluster](docs/operations.md#database-cluster) |

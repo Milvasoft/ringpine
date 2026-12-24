@@ -14,6 +14,7 @@ Create a key under **Connect** and send it as `Authorization: Bearer <key>` or `
 |---|---|
 | Send | send logs, metrics and traces, record deploys |
 | Read | read and export; optionally one project or service only |
+| Control | everything its owner can do, in the owner's name. For [AI agents](../README.md#connect-an-ai-agent) and scripts. Only a signed-in person can create one; it cannot change passwords or sign-in methods, and it stops when the account is closed |
 | Settings | read and write the [settings file](operations.md#settings-as-code), nothing else. Created under **Settings → Settings file** |
 
 Keep keys out of web pages and repositories. A key can have an end date.

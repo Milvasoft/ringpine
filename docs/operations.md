@@ -288,9 +288,39 @@ node tools/upload-sourcemaps.mjs dist --service web --version 1.4.2 --delete
 
 - Maps are read when someone opens an error, so lines that arrived before the upload become readable too. The stored line does not change.
 - One map can have 64 MB, one version 3000 files. A version that nobody needed for 90 days is deleted (`RINGPINE_SOURCEMAP_DAYS`). All maps together may take 5 GB (`RINGPINE_SOURCEMAP_MAX_MB`).
-- They are in the database, so every server and every backup has them. Uploaded versions are listed under **Settings → Code and deploys → Source maps**.
+- They are in the database, so every server and every backup has them. Uploaded versions are listed under **Settings → Code and deploys → Source maps and symbols**.
 - Maps usually contain your source code. Everyone who may read the logs of the service sees the lines around an error.
 - Any key that can send logs can upload maps, also one that is used in a browser.
+
+## Apps with a Sentry SDK
+
+Ringpine accepts what the Sentry SDKs send, so an app that uses one only needs a new address (DSN). Create a sending key, then put it in front of the host:
+
+```
+https://YOUR_SENDING_KEY@logs.example.com/1
+```
+
+**Connect → Sentry SDK** shows it ready to paste for React Native, iOS, Android, Flutter, the browser and servers. The number at the end has no meaning.
+
+- **Service and version** come from the release: `com.example.shop@2.4.0+42` is version `2.4.0+42` of the service `com.example.shop`. A key made for one service decides the service itself.
+- **Stored:** errors and crashes with breadcrumbs, device and user, messages, logs, transactions and spans (as traces), sessions, user feedback. **Not stored:** session replays, profiles, attachments such as screenshots, cron check-ins and metrics.
+- **Apps** shows crash-free sessions and users for each version. The user id of a session is stored only as a hash.
+- An app that is already installed keeps its old address until it is updated. Change the DSN in a new version of the app, and leave the old service running until enough people have updated.
+
+### Readable crashes
+
+`sentry-cli` and the Sentry plugins for Gradle, Xcode, Metro and bundlers can upload to Ringpine:
+
+```bash
+export SENTRY_URL=https://logs.example.com SENTRY_AUTH_TOKEN=YOUR_SENDING_KEY SENTRY_ORG=ringpine SENTRY_PROJECT=com.example.shop
+sentry-cli sourcemaps upload dist                      # JavaScript; run "sourcemaps inject dist" first
+sentry-cli upload-proguard mapping.txt                 # Android, R8 or ProGuard
+sentry-cli debug-files upload path/to/dSYMs            # iOS, and native libraries of Android
+```
+
+`SENTRY_ORG` can be anything; `SENTRY_PROJECT` is the service. Symbols are matched by their id, not by version, so a crash that arrived before the upload becomes readable too. They are deleted 365 days after the upload (`RINGPINE_SYMBOL_DAYS`) and listed under **Settings → Code and deploys → Source maps and symbols**.
+
+Frames inside the libraries of the phone's system keep the name the SDK sent, or only an address, because nobody uploads symbols for them.
 
 ## Links to code
 

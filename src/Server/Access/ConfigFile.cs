@@ -227,7 +227,7 @@ public static partial class ConfigFile
             var (made, secret) = await m.CreateKey(new("", AccessEndpoints.Required(AccessEndpoints.Text(r.Name, 80), "name_required"), "config", "", "", default, c.Actor().Name, r.Days is { } d ? DateTime.UtcNow.AddDays(d) : null), ct);
             await log.Add(c, "key.create", made.Name, "config");
             return Results.Json(new { made.Id, made.Name, made.Expires, secret }, statusCode: 201);
-        });
+        }).WithMetadata(new PersonOnly());
     }
 
     internal static async Task<JsonObject> Export(ConfigContext c, ConfigKind[] kinds, CancellationToken ct)

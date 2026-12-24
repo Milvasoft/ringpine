@@ -418,7 +418,7 @@ public class AdminTests
         var d = JsonDocument.Parse(text.ToString()).RootElement;
         Assert.StartsWith("3.1", d.GetProperty("openapi").GetString());
         var paths = d.GetProperty("paths");
-        Assert.Equal("Search logs", paths.GetProperty("/api/search").GetProperty("get").GetProperty("summary").GetString());
+        Assert.Equal("Search log lines, newest first", paths.GetProperty("/api/search").GetProperty("get").GetProperty("summary").GetString());
         Assert.Contains("settings.manage", paths.GetProperty("/api/settings/file").GetProperty("post").GetProperty("description").GetString());
         Assert.DoesNotContain(paths.EnumerateObject(), p => p.Name.StartsWith("/scim", StringComparison.Ordinal));
         Assert.True(d.GetProperty("components").GetProperty("securitySchemes").TryGetProperty("key", out _));

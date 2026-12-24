@@ -180,7 +180,7 @@ public static class AccessEndpoints
 
     private static void Me(WebApplication app)
     {
-        var me = app.MapGroup("/api/me").Need(null);
+        var me = app.MapGroup("/api/me").Need(null).WithMetadata(new PersonOnly());
         me.MapPut("", async (HttpContext c, MetaStore m, MeRequest r, CancellationToken ct) =>
         {
             await m.Change(c.Me(), u => u with { Name = r.Name is null ? u.Name : Required(Text(r.Name, 80), "name_required"), Email = r.Email is null ? u.Email : Email(m, r.Email, u.Id), Hide = r.Hide is null ? u.Hide : [.. r.Hide.Where(x => x is "alert" or "system")] }, ct);
@@ -296,7 +296,7 @@ public static class AccessEndpoints
             await m.Save("user", id, u with { Password = MetaStore.HashPassword(Password(m, r.Password)), Stamp = Schema.NewSecret()[..16], MustChange = id != c.Actor().Id }, ct);
             await log.Add(c, "user.password", u.UserName);
             return Results.NoContent();
-        });
+        }).WithMetadata(new PersonOnly());
         api.MapGet("/{id}/sessions", (HttpContext c, MetaStore m, string id) => Results.Json(Shown(m, Target(c, m, id), c.Me().Id == id ? MetaStore.SessionId(c.Request.Cookies[Guard.Cookie]) : "")));
         api.MapDelete("/{id}/sessions/{session}", (HttpContext c, MetaStore m, Activity log, string id, string session, CancellationToken ct) => Close(c, m, log, Target(c, m, id), session, ct));
         api.MapDelete("/{id}/two-step", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) =>
@@ -306,7 +306,7 @@ public static class AccessEndpoints
             await m.Save("user", id, u with { Totp = "", Recovery = null }, ct);
             await log.Add(c, "user.two-step-off", u.UserName);
             return Results.NoContent();
-        });
+        }).WithMetadata(new PersonOnly());
         api.MapDelete("/{id}/passkeys", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) =>
         {
             await m.Refresh(ct);
@@ -314,7 +314,7 @@ public static class AccessEndpoints
             await m.Save("user", id, u with { Passkeys = null }, ct);
             await log.Add(c, "user.passkey-remove", u.UserName);
             return Results.NoContent();
-        });
+        }).WithMetadata(new PersonOnly());
         api.MapDelete("/{id}", async (HttpContext c, MetaStore m, Activity log, string id, CancellationToken ct) =>
         {
             var u = Target(c, m, id);

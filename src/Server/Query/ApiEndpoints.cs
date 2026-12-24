@@ -116,32 +116,35 @@ public static class ApiEndpoints
     }
 
     /// <summary>Anahtarın geçtiği yer. Kimse kendi kapsamından geniş anahtar oluşturamaz, göremez ve silemez.</summary>
-    private static Scope Of(ApiKey k) => k.Scope == "config" || k.Scope == "read" && k.Project is null && k.Service.Length == 0 ? Scope.All : new([new(k.Scope == "read" ? k.Project ?? "*" : k.Project ?? "", k.Service.Length > 0 ? [k.Service] : [])]);
+    private static Scope Of(ApiKey k) => k.Scope is "config" or "control" || k.Scope == "read" && k.Project is null && k.Service.Length == 0 ? Scope.All : new([new(k.Scope == "read" ? k.Project ?? "*" : k.Project ?? "", k.Service.Length > 0 ? [k.Service] : [])]);
 
     private static void Keys(RouteGroupBuilder free)
     {
-        static object View(ApiKey k, long today = 0, (long Lines, long Bytes) month = default, string? secret = null) => new { k.Id, k.Name, k.Scope, k.Hint, k.Created, k.By, k.Expires, project = k.Project is null ? k.Scope == "read" ? null : Project.DefaultName : Project.Shown(k.Project), k.Service, k.PerMinute, k.DailyMb, bytesToday = today, lines = month.Lines, bytes = month.Bytes, secret };
+        static object View(ApiKey k, long today = 0, (long Lines, long Bytes) month = default, string? secret = null) => new { k.Id, k.Name, k.Scope, k.Hint, k.Created, k.By, k.Expires, project = k.Project is null ? k.Scope is "read" or "control" ? null : Project.DefaultName : Project.Shown(k.Project), k.Service, k.PerMinute, k.DailyMb, bytesToday = today, lines = month.Lines, bytes = month.Bytes, secret };
         static (int, int) Quota(KeyRequest r) => r.PerMinute is < 0 or > 100_000_000 || r.DailyMb is < 0 or > 100_000_000 ? throw new ArgumentException("quota_invalid") : (r.PerMinute, r.DailyMb);
         free.MapGet("/keys", async (HttpContext c, MetaStore m, Usage u, CancellationToken ct) =>
         {
             var month = await u.Month(ct);
             var mine = c.Actor().Scope(Perm.Keys);
-            return Results.Json(m.Keys.Where(k => mine.Covers(Of(k))).Select(k => View(k, u.Today(k.Id), month.GetValueOrDefault(k.Id))));
+            return Results.Json(m.Keys.Where(k => mine.Covers(Of(k)) || k.Scope == "control" && k.User == c.Actor().User?.Id).Select(k => View(k, u.Today(k.Id), month.GetValueOrDefault(k.Id))));
         }).Need(Perm.Keys);
         free.MapPost("/keys", async (HttpContext c, MetaStore m, Activity log, KeyRequest r, CancellationToken ct) =>
         {
-            if (string.IsNullOrWhiteSpace(r.Name) || r.Name.Length > 80 || r.Scope is not ("ingest" or "read")) throw new ArgumentException("name and scope (ingest or read) are required");
+            if (string.IsNullOrWhiteSpace(r.Name) || r.Name.Length > 80 || r.Scope is not ("ingest" or "read" or "control")) throw new ArgumentException("name and scope (ingest, read or control) are required");
+            // Anahtar anahtar doğurmaz: yönetim anahtarını yalnızca oturum açmış kişi, kendi adına açar
+            var own = r.Scope == "control";
+            if (own && (c.Actor().Key || c.Actor().User is null)) throw new ArgumentException("users_only");
             if (r.Days is < 1 or > 3650) throw new ArgumentException("days must be between 1 and 3650");
             var (perMinute, dailyMb) = r.Scope == "ingest" ? Quota(r) : (0, 0);
-            var project = r.Scope == "read" && string.IsNullOrEmpty(r.Project) ? null : c.ProjectFor(Perm.Keys, r.Project);
+            var project = own || r.Scope == "read" && string.IsNullOrEmpty(r.Project) ? null : c.ProjectFor(Perm.Keys, r.Project);
             if (project is not null && m.Projects.All(p => p.Id != project)) throw new ArgumentException("project_unknown");
-            var k = new ApiKey("", r.Name.Trim(), r.Scope, "", "", default, c.Actor().Name, r.Days is { } d ? DateTime.UtcNow.AddDays(d) : null, project, AccessEndpoints.Text(r.Service, 200), perMinute, dailyMb);
-            if (!c.Actor().Scope(Perm.Keys).Covers(Of(k))) throw new ArgumentException("out_of_scope");
+            var k = new ApiKey("", r.Name.Trim(), r.Scope, "", "", default, c.Actor().Name, r.Days is { } d ? DateTime.UtcNow.AddDays(d) : null, project, own ? "" : AccessEndpoints.Text(r.Service, 200), perMinute, dailyMb, own ? c.Actor().User!.Id : "");
+            if (!own && !c.Actor().Scope(Perm.Keys).Covers(Of(k))) throw new ArgumentException("out_of_scope");
             var (made, secret) = await m.CreateKey(k, ct);
             await log.Add(c, "key.create", made.Name, string.Join(" ", new[] { made.Scope, made.Project ?? "", made.Service }.Where(x => x.Length > 0)));
             return Results.Json(View(made, secret: secret), statusCode: 201);
         }).Need(Perm.Keys);
-        ApiKey Mine(HttpContext c, MetaStore m, string id) => m.Keys.FirstOrDefault(x => x.Id == id && c.Actor().Scope(Perm.Keys).Covers(Of(x))) ?? throw new KeyNotFoundException();
+        ApiKey Mine(HttpContext c, MetaStore m, string id) => m.Keys.FirstOrDefault(x => x.Id == id && (c.Actor().Scope(Perm.Keys).Covers(Of(x)) || x.Scope == "control" && x.User == c.Actor().User?.Id)) ?? throw new KeyNotFoundException();
         // Ad ve sınırlar sonradan değişebilir; yer ve kapsam değişmez, çünkü anahtar zaten dağıtılmıştır
         free.MapPut("/keys/{id}", async (HttpContext c, MetaStore m, Activity log, string id, KeyRequest r, CancellationToken ct) =>
         {

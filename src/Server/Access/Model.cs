@@ -14,6 +14,8 @@ public static class Perm
 public sealed record Need(string? Permission);
 /// <summary>Ayar dosyası anahtarını da kabul eden uç.</summary>
 public sealed record ConfigKeyAllowed;
+/// <summary>Kişinin kendi hesabını ve başkalarının girişini ilgilendiren uç: anahtarla yapılamaz, oturum ister.</summary>
+public sealed record PersonOnly;
 
 /// <param name="Password">"tuz.özet"; yalnızca SSO ile giren kullanıcıda boştur.</param>
 /// <param name="Stamp">Oturum damgası: değişince kullanıcının bütün oturumları geçersiz olur.</param>
@@ -50,6 +52,8 @@ public sealed record Grant(IReadOnlySet<string> Permissions, Limit[]? Limits);
 /// <summary>İsteği yapan: oturum açmış kullanıcı ya da API anahtarı.</summary>
 public sealed record Actor(string Id, string Name, IReadOnlySet<string> Permissions, User? User, Grant[] Grants)
 {
+    /// <summary>Kişinin kendisi değil, onun adına çalışan yönetim anahtarı.</summary>
+    public bool Key { get; init; }
     public bool Can(string p) => Permissions.Contains(p);
     /// <summary>Yetkinin geçerli olduğu projeler ve servisler: onu veren rollerin toplamı.</summary>
     public Scope Scope(string p)

@@ -19,6 +19,7 @@ Ringpine groups errors into patterns and compares them between versions. That wo
 | The project has | Use |
 |---|---|
 | A logger that an SDK supports | The SDK: [references/sdks.md](references/sdks.md) |
+| A Sentry SDK (mobile, browser or server) | Keep it and change only its DSN: `https://SENDING_KEY@logs.example.com/1`. The [guide](https://github.com/Milvasoft/ringpine/blob/master/docs/operations.md) lists what is stored and how sentry-cli uploads source maps, dSYM and ProGuard files. Needs a server from 0.8.0 on |
 | OpenTelemetry already exporting logs | Point its exporter at Ringpine: [references/opentelemetry.md](references/opentelemetry.md) |
 | A shipper (Fluent Bit, Filebeat, Vector, Promtail, Logstash) or a Seq, Loki, Elasticsearch, Splunk or GELF client | Keep it and change only address and key: [references/existing-shippers.md](references/existing-shippers.md) |
 

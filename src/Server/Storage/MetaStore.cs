@@ -8,7 +8,7 @@ using LogServer.Alerts;
 namespace LogServer.Storage;
 
 /// <param name="Project">Gönderen anahtarda null ya da boş: hazır proje. Okuyan anahtarda null: bütün projeler.</param>
-public sealed record ApiKey(string Id, string Name, string Scope, string Hash, string Hint, DateTime Created, string By = "", DateTime? Expires = null, string? Project = null, string Service = "", int PerMinute = 0, int DailyMb = 0);
+public sealed record ApiKey(string Id, string Name, string Scope, string Hash, string Hint, DateTime Created, string By = "", DateTime? Expires = null, string? Project = null, string Service = "", int PerMinute = 0, int DailyMb = 0, string User = "");
 
 /// <summary>Log gönderen anahtarın bağlı olduğu yer ve sınırları.</summary>
 /// <param name="Service">Boş değilse gelen her satır bu servise yazılır; tarayıcıya konan anahtar başka servis adına log yazamaz.</param>
@@ -206,6 +206,8 @@ public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<
             return new("key:" + k.Id, k.Name, can, null, [new(can, limits)]);
         }
 
+        // Yönetim anahtarı sahibinin o anki yetkisiyle çalışır: rolü değişince anahtar da değişir, hesabı kapanınca anahtar da biter
+        if (Find(secret) is { Scope: "control" } own) return Users.FirstOrDefault(u => u.Id == own.User) is { Active: true } u ? ActorOf(u) with { Name = $"{ActorOf(u).Name} ({own.Name})", Key = true } : null;
         return Ingest(secret) is { } i ? new("key:" + i.Id, i.Name, Perm.IngestKey, null, [new(Perm.IngestKey, [new(i.Project, i.Service.Length > 0 ? [i.Service] : [])])]) : null;
     }
 
