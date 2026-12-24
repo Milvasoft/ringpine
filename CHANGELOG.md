@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## 0.8.1 (not released yet)
+## 0.8.1
 
 - Lines read by the agent keep the service name that the application writes itself. Since 0.6.1 the name of the container's Compose service replaced it.
 
