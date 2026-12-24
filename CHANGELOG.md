@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.8.2
 
 - Apps: a session that crashed stays crashed when the app reports the same session as closed after a restart, as Android apps do. The crash-free rate was too high.
 
