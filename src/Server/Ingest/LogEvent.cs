@@ -55,7 +55,7 @@ public sealed class LogEvent
 
     /// <summary>Uygulamanın kimliği de, cümlenin içinde geçen bir değer de olabilen adlar. Noktalı standart adlar hep kimliktir.</summary>
     internal static bool Ambiguous(string key) => key is "service" or "Service" or "Application" or "ServiceName" or "service_name" or "app" or "AppName" or "app_name" or "ApplicationName"
-        or "env" or "Env" or "Environment" or "EnvironmentName" or "host" or "Host" or "MachineName" or "hostname" or "version" or "Version" or "ApplicationVersion";
+        or "env" or "Env" or "environment" or "Environment" or "EnvironmentName" or "host" or "Host" or "MachineName" or "hostname" or "version" or "Version" or "ApplicationVersion";
 
     /// <summary>OTLP satırındaki alan: kaynağın bildirdiği kimliği ezmez, alan olarak kalır.</summary>
     public void SetOnRecord(string key, string value)
@@ -74,7 +74,7 @@ public sealed class LogEvent
             case "service.name" or "service" or "Service" or "Application" or "ServiceName" or "service_name" or "app": Service = value; return;
             // Seq kullanan .NET uygulamalarında yaygın ad; asıl servis adı varsa onu ezmez, alan olarak kalır
             case "AppName" or "app_name" or "ApplicationName" when Service == "unknown": Service = value; return;
-            case "deployment.environment" or "deployment.environment.name" or "deployment_environment" or "env" or "Env" or "Environment" or "EnvironmentName": Env = value; return;
+            case "deployment.environment" or "deployment.environment.name" or "deployment_environment" or "env" or "Env" or "environment" or "Environment" or "EnvironmentName": Env = value; return;
             case "host.name" or "host" or "Host" or "MachineName" or "hostname": Host = value; return;
             case "service.version" or "version" or "Version" or "ApplicationVersion": Version = value; return;
             case "vcs.ref.head.revision" or "vcs.revision" or "commit" or "Commit" or "git.commit.sha": Commit = value; return;

@@ -6,6 +6,7 @@ The client libraries have their own versions; see [sdks](sdks).
 
 - A name inside a message, such as `[{ServiceName}] Started` or `http://{Host}/`, is no longer taken for the application or the machine that wrote the line. On OpenTelemetry logs the resource decides.
 - Fields without a value leave their place in the message empty instead of showing `{PathBase}`.
+- `environment` in lower case is understood as the environment.
 
 ## 0.6.0
 
