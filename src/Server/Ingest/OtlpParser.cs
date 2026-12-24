@@ -160,12 +160,29 @@ public static class OtlpParser
         var ns = time != 0 ? time : observed;
         e.Timestamp = ns == 0 ? DateTime.UtcNow : DateTime.UnixEpoch.AddTicks((long)(ns / 100));
         e.Level = severity switch { 0 => LogEvent.NormalizeLevel(severityText), <= 4 => "trace", <= 8 => "debug", <= 12 => "info", <= 16 => "warn", <= 20 => "error", _ => "fatal" };
+        if (scope == "ringpine-agent") OwnName(e);
         if (scope.Length > 0) e.Attributes.Add(new("logger", scope));
         if (eventName.Length > 0) e.Attributes.Add(new("event.name", eventName));
         if (e.Message.Length == 0) e.Message = e.Template.Length > 0 ? ClefParser.Render(e.Template, e, null) : eventName.Length > 0 ? eventName : e.Exception;
         // .NET OTel dışa aktarıcısı biçimlenmemiş şablonu gövdeye yazabilir
         else if (e.Template.Length == 0 && e.Message.Contains('{') && LooksLikeTemplate(e)) { e.Template = e.Message; e.Message = ClefParser.Render(e.Template, e, null); }
     }
+
+    // Ajanın bildirdiği servis, konteynerin ya da dosyanın adından bir tahmindir; uygulama satırına kendi adını yazdıysa o geçerlidir
+    private static void OwnName(LogEvent e)
+    {
+        foreach (var name in OwnNames)
+        {
+            var i = e.Attributes.FindIndex(a => a.Key == name && a.Value.Length <= 200);
+            // Cümlenin içindeki değer uygulamanın adı değildir
+            if (i < 0 || ClefParser.Hole(e.Template, name) || ClefParser.Hole(e.Message, name)) continue;
+            e.Service = e.Attributes[i].Value;
+            e.Attributes.RemoveAt(i);
+            return;
+        }
+    }
+
+    private static readonly string[] OwnNames = ["service", "Service", "service_name", "ServiceName", "Application", "ApplicationName", "AppName", "app_name", "app"];
 
     private static bool LooksLikeTemplate(LogEvent e)
     {

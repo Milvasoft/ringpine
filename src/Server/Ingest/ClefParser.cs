@@ -147,7 +147,7 @@ public static class ClefParser
         return sb.ToString();
     }
 
-    private static bool Hole(string template, string name)
+    internal static bool Hole(string template, string name)
     {
         for (var i = template.IndexOf(name, StringComparison.Ordinal); i > 0; i = template.IndexOf(name, i + 1, StringComparison.Ordinal))
             if (template[i - 1] is '{' or '@' or '$' && i + name.Length < template.Length && template[i + name.Length] is '}' or ':' or ',') return true;

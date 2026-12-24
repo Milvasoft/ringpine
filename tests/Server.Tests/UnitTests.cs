@@ -289,6 +289,18 @@ public class ParserTests
         Assert.Contains(e.Attributes, a => a is { Key: "ServiceName", Value: "Dispatcher" });
     }
 
+    [Theory]
+    [InlineData("ringpine-agent", "service", "shop-api", "", "shop-api")]
+    [InlineData("ringpine-agent", "Application", "shop-api", "", "shop-api")]
+    [InlineData("ringpine-agent", "ServiceName", "Dispatcher", "[{ServiceName}] Started", "backend")]
+    [InlineData("ringpine-agent", "service", "", "", "backend")]
+    [InlineData("other", "service", "shop-api", "", "backend")]
+    public void Agent_lines_keep_the_name_the_application_writes(string scope, string key, string value, string template, string expected)
+    {
+        var e = OtlpParser.ParseJson(new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes($$$"""{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"backend"}},{"key":"container.name","value":{"stringValue":"shop-backend"}}]},"scopeLogs":[{"scope":{"name":"{{{scope}}}"},"logRecords":[{"body":{"stringValue":"Started"},"attributes":[{"key":"{{{key}}}","value":{"stringValue":"{{{value}}}"}},{"key":"message_template.text","value":{"stringValue":"{{{template}}}"}}]}]}]}]}""")))[0];
+        Assert.Equal(expected, e.Service);
+    }
+
     [Fact]
     public void Clef_renders_template_and_formats()
     {

@@ -2,6 +2,10 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## 0.8.1 (not released yet)
+
+- Lines read by the agent keep the service name that the application writes itself. Since 0.6.1 the name of the container's Compose service replaced it.
+
 ## 0.8.0
 
 - Apps that use a Sentry SDK can send to Ringpine; only the DSN changes. Errors, crashes, breadcrumbs, devices, logs, traces and sessions are stored. `sentry-cli` uploads source maps, dSYM files, native libraries and ProGuard mappings, and stack traces of iOS and Android show function, file and line.
