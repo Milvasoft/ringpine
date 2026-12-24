@@ -122,12 +122,37 @@ public static class OtlpTraces
 
     private static DateTime Time(ulong ns) => ns == 0 ? DateTime.UtcNow : DateTime.UnixEpoch.AddTicks((long)(ns / 100));
 
+    private static string? Verb(string name) => (name.StartsWith("HTTP ", StringComparison.Ordinal) ? name[5..] : name) is "GET" or "POST" or "PUT" or "PATCH" or "DELETE" or "HEAD" or "OPTIONS" ? name.Replace("HTTP ", "") : null;
+
+    /// <summary>Kütüphaneler giden isteğe ve yolu tanınmayan gelen isteğe yalnızca "GET" adını verir. Gidende hedef sunucu, gelende sadeleştirilmiş yol eklenir.</summary>
+    private static string Named(Span s, string verb)
+    {
+        string At(params string[] keys) => keys.Select(k => s.E.Attributes.Find(a => a.Key == k).Value).FirstOrDefault(v => !string.IsNullOrEmpty(v)) ?? "";
+        if (s.Kind != "server")
+        {
+            var host = At("server.address", "net.peer.name", "http.host", "peer.service");
+            if (host.Length == 0 && Uri.TryCreate(At("url.full", "http.url"), UriKind.Absolute, out var url)) host = url.Host;
+            return host.Length > 0 ? $"{verb} {host}" : verb;
+        }
+
+        if (At("http.route") is { Length: > 0 } route) return $"{verb} {route}";
+        // Botların denediği binlerce olmayan adres ayrı ayrı işlem olmasın
+        if (At("http.response.status_code", "http.status_code") is "404" or "405") return $"{verb} (no route)";
+        var path = At("url.path", "http.target").Split('?')[0];
+        if (path.Length == 0) return verb;
+        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return $"{verb} /{string.Join('/', parts.Take(6).Select(Part))}{(parts.Length > 6 ? "/…" : "")}";
+    }
+
+    private static string Part(string x) => x.Length > 24 || x.Any(char.IsDigit) && !(x.Length <= 4 && x[0] is 'v' or 'V') || x.Contains('%') || x.Contains('@') ? "{id}" : x;
+
     private static Span End(Span s, ulong start, ulong end, List<object> events)
     {
         if (s.E.TraceId.Length == 0 || s.E.SpanId.Length == 0) throw new BadPayloadException("a span needs a trace id and a span id");
         if (s.ParentId.All(c => c == '0')) s.ParentId = "";
         s.E.Timestamp = Time(start);
         s.DurationMs = end > start ? (end - start) / 1e6 : 0;
+        if (Verb(s.E.Message) is { } verb) s.E.Message = Named(s, verb);
         if (events.Count > 0) s.Events = JsonSerializer.Serialize(events, Json.Relaxed);
         return s;
     }

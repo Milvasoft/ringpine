@@ -5,6 +5,7 @@ The client libraries have their own versions; see [sdks](sdks).
 ## 0.6.2
 
 - Logs: a second click on a value in the filter list removes it from the search instead of adding it again. Active values are marked.
+- Traces: requests that a library names only `GET` or `POST` show where they go (`POST api.example.com`) or which path was asked for (`GET /orders/{id}`). Requests to addresses that do not exist are grouped as `GET (no route)`.
 
 ## 0.6.1
 

@@ -263,6 +263,24 @@ public class ParserTests
         Assert.Equal((service, host, message), (e.Service, e.Host, e.Message));
     }
 
+    [Theory]
+    [InlineData("POST", 3, "server.address=api.example.com;url.full=https://api.example.com/a/1", "POST api.example.com")]
+    [InlineData("GET", 3, "http.url=https://old.example.com/a", "GET old.example.com")]
+    [InlineData("HTTP GET", 3, "net.peer.name=db.local", "GET db.local")]
+    [InlineData("GET", 2, "url.path=/api/v1/orders/8f14e45f-ceea/lines;http.response.status_code=200", "GET /api/v1/orders/{id}/lines")]
+    [InlineData("GET", 2, "url.path=/wp-login.php;http.response.status_code=404", "GET (no route)")]
+    [InlineData("GET", 2, "http.target=/cart?token=x", "GET /cart")]
+    [InlineData("GET", 2, "http.route=/a/{x};url.path=/a/1", "GET /a/{x}")]
+    [InlineData("GET", 2, "", "GET")]
+    [InlineData("GET /cart", 2, "url.path=/cart/1", "GET /cart")]
+    [InlineData("checkout", 3, "server.address=x", "checkout")]
+    public void A_span_named_only_after_its_method_says_what_it_calls(string name, int kind, string attrs, string expected)
+    {
+        var list = string.Join(',', attrs.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(a => a.Split('=', 2)).Select(a => $$$"""{"key":"{{{a[0]}}}","value":{"stringValue":"{{{a[1]}}}"}}"""));
+        var spans = OtlpTraces.ParseJson(Encoding.UTF8.GetBytes($$"""{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"b7ad6b7169203331","name":"{{name}}","kind":{{kind}},"attributes":[{{list}}]}]}]}]}"""));
+        Assert.Equal(expected, spans[0].E.Message);
+    }
+
     [Fact]
     public void Otlp_record_attributes_do_not_replace_the_resource()
     {
