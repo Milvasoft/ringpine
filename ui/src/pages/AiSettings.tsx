@@ -43,7 +43,7 @@ export function AiSettings() {
       <div className="col">
         <div className="card"><header><h2>{t('aiWhatLeaves')}</h2></header><div className="body stack">
           {host && <p><b>{whereTo(host)}</b></p>}
-          <ul className="plainlist"><li>{t('aiLeaves1')}</li><li>{t('aiLeaves2')}</li><li>{t('aiLeaves3')}</li><li>{t('aiLeaves4')}</li></ul>
+          <ul className="plainlist"><li>{t('aiLeaves5')}</li><li>{t('aiLeaves2')}</li><li>{t('aiLeaves3')}</li><li>{t('aiLeaves4')}</li></ul>
           {host && !inside(host) && <p className="soft">{t('aiLocalHint')}</p>}</div></div>
         <div className="card"><header><div className="row"><InfoTip text={t('aiLimitsTip')} /><h2>{t('aiLimits')}</h2></div></header><div className="body stack">
           <div className="pair even"><NumField label={t('aiUserLimit')} tour="ai-user-limit" value={v.userLimit} onChange={(userLimit) => set({ userLimit })} /><NumField label={t('aiTotalLimit')} tour="ai-total-limit" value={v.totalLimit} onChange={(totalLimit) => set({ totalLimit })} /></div>

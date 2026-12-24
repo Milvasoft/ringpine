@@ -137,14 +137,33 @@ The log server makes the connection. In a container, `localhost` is the containe
 
 What is sent, after masking:
 
-- **Explain with AI**: the incident packet.
+- **Diagnose**: the evidence described [below](#diagnose), and what each further step finds.
 - **Ask AI**: the question and what each step finds, including log lines and traces. The model has only tools that read, and sees only what the person asking may see.
 - **Describe the search**: the sentence, and the names of services, environments and fields. The search is checked and shown first; it runs only when the person presses the button.
 - **Explain new errors in alerts** (off by default): the incident packet of the service in the alert. The alert waits at most five seconds and is sent without the explanation if AI is slow or fails.
 
 With a model that runs on your own server nothing leaves your network. The interface judges this by the address only: a gateway in your network that passes requests on, or a cloud model used through Ollama, does send them out. Masking finds known patterns only, so do not rely on it for everything that may be in a log line.
 
-Limits are counted per day in UTC: requests per person (50), requests for everyone (500) and explained alerts (20). One question can take up to eight steps, so it can make several model calls; Settings > AI shows calls and tokens per day.
+Limits are counted per day in UTC: requests per person (50), requests for everyone (500) and explained alerts (20). One question or diagnosis can take up to eight steps, so it can make several model calls; Settings > AI shows calls and tokens per day.
+
+### Diagnose
+
+**Diagnose** is on every error, log line (from `warn` up), trace and on the Incident page. Fixed rules first collect what is known around the time the problem began, and compare it with the three hours before:
+
+- the logs, the error in full and the request it happened in
+- calls between services that got slower, fail more often or stopped
+- CPU, memory, disk and restarts of the servers and containers the service runs on
+- failed uptime checks and jobs, and alerts
+- deploys with their commits, and metrics of the application that changed
+- the source code at the failing lines, at the commit that was running, and what the last commits changed there
+
+The model then looks further with tools that only read, and hands in a cause, how sure it is, the evidence, what to do and, where code is the problem, a fix. The server compares each fix with the file in the repository: the model gets it back if it does not match, and the page says so if it still does not. Links to log lines, traces and commits appear only if they were in the evidence. The page also lists the sources that had no data, such as servers without the agent.
+
+A diagnosis is a suggestion. Nothing is written to the repository; copy the patch, use `git apply --ignore-whitespace` and run your tests. Diagnoses are kept for 180 days. The person who made one and people who may see everything can open it.
+
+To include the code, link the repository under **Settings → Code and deploys → Repositories**, enter a read-only token and switch on **Let AI read this code**. For the exact version, the log lines need `commit`, or a deploy hook has to report it; without it the branch is read and the page says so. Excerpts go to the AI provider, and people who may use AI for that service see them. Files such as `.env`, private keys and `appsettings.Production.json` are never read. GitHub, GitLab, Bitbucket and Azure DevOps are supported.
+
+An AI agent gets the same evidence over MCP with `get_full_evidence`. With a control key it can also read the code.
 
 Chats belong to the person who asked. They are deleted 90 days after the last question, or when the person deletes them. An answer can quote log lines, so a chat can keep such a quote after the line itself has been deleted.
 

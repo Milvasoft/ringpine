@@ -34,6 +34,7 @@ public static class Explain
         AiService.Map(app);
         AiChat.Map(app);
         AiQuery.Map(app);
+        Diagnose.Map(app);
         app.MapPost("/api/ai/explain", Run).Need(Perm.Ai);
     }
 

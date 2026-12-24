@@ -9,6 +9,7 @@ When errors start, Ringpine compares the time before and after and shows which e
 It is open source and runs on your own server. No AI is needed to produce this page.
 
 - **Knows what is new.** Lines are grouped into patterns as they arrive, so "errors first seen since the last deploy" is a stored fact, not a search.
+- **Finds the cause and writes the fix.** One button combines logs, requests, server load, deploys and your source code into a cause, the evidence for it and a patch. [More](#from-an-error-to-its-fix)
 - **Does not lose lines.** A request is confirmed after its lines are on disk. If the database is down, lines wait in a disk queue. If the queue is full, senders get 503 and try again.
 - **Masks** e-mail addresses, card numbers, tokens and passwords before they are stored, and again before anything goes to an AI.
 - **Works with your agent.** A built-in MCP server searches logs, finds what broke and, with a control key, sets up monitors, alerts, dashboards and everything else on the server.
@@ -24,6 +25,30 @@ It is open source and runs on your own server. No AI is needed to produce this p
 - **Speaks** English, Turkish, Chinese and French.
 
 Status: before 1.0. [Changes](CHANGELOG.md) say what to look at when you upgrade.
+
+## From an error to its fix
+
+Press **Diagnose** on an error, a log line, a request or an incident. Ringpine puts everything it knows about that moment side by side and compares it with the hours before:
+
+| | |
+|---|---|
+| **Logs** | the error in full, what is new and what stopped |
+| **Requests** | the failing request step by step, and which call between services got slower or fails more often |
+| **Servers** | CPU, memory, disk and restarts of the machines and containers involved |
+| **Uptime checks and alerts** | what failed from outside at the same time |
+| **Deploys** | the release before it, its commits and what they changed |
+| **Metrics** | those of the application that left their usual range |
+| **Source code** | the failing lines, at the commit that was running |
+
+AI then follows the leads with tools that only read, and answers with the cause, how sure it is, the evidence in order of time, what to do now, what keeps it from coming back, and **a code fix as a patch**.
+
+![A diagnosis on sample data: the cause in one sentence, what to do now, a code fix as a diff, and the evidence from deploy, server, call, log and code with links](docs/images/diagnose.png)
+
+- **Checked, not just written.** The server compares every suggested fix with the file in your repository and sends the model back when it does not match. Links appear only for log lines, requests and commits that were really in the evidence.
+- **Honest about gaps.** It names what it could not see, such as a server without the agent.
+- **Your choice.** It runs only when you press it, with Anthropic, any OpenAI-compatible service or a model on your own server. Reading code is off until you allow it for a repository on GitHub, GitLab, Bitbucket or Azure DevOps. Nothing is ever written there, and files that usually hold secrets are not read.
+
+A diagnosis is a suggestion: read it and run your tests. [How it works and what is sent](docs/operations.md#diagnose). Your own agent gets the same evidence over MCP with `get_full_evidence`.
 
 ## Start
 
@@ -100,7 +125,7 @@ claude plugin install ringpine@ringpine
 
 Other agents: `npx skills add Milvasoft/ringpine`.
 
-Ask "what broke since the last deploy?". Grouping and comparison are ordinary code; no AI runs on your server. The optional **Explain with AI** button sends the masked packet to the AI provider you set up, only when you press it. That can be Anthropic, any OpenAI-compatible service, or a model on your own server; see [AI](docs/operations.md#ai).
+Ask "what broke since the last deploy?". Grouping and comparison are ordinary code; no AI runs on your server. The optional [**Diagnose**](#from-an-error-to-its-fix) button sends the masked evidence to the AI provider you set up, only when you press it. That can be Anthropic, any OpenAI-compatible service, or a model on your own server; see [AI](docs/operations.md#ai).
 
 ## Users and single sign-on
 

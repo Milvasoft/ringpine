@@ -6,6 +6,7 @@ import { Bar, Drawer, Err, Icon, Link, Lv, ProjectTag, Tabs, useToast } from '..
 import { cell, LogHead } from './LogView'
 import { HostLine } from './HostLine'
 import { ShareButton } from './Share'
+import { DiagnoseButton } from './Diagnose'
 import { StackView } from './StackView'
 import { device, deviceText, HIDDEN, Steps } from './Steps'
 
@@ -108,7 +109,7 @@ function Details({ log, onFilter }: Props) {
   const main: [string, string, string][] = ([['service', t('service'), log.service], ['env', t('env'), log.env], ['host', t('host'), log.host], ['version', t('version'), log.version], ['commit', t('commit'), log.commit], ['trace_id', 'TraceId', log.trace_id], ['span_id', 'SpanId', log.span_id], ['exception_type', t('exceptionType'), log.exception_type]] as [string, string, string][]).filter((x) => x[2])
   const attrs = Object.entries(log.attrs).filter(([k]) => !HIDDEN.has(k))
   return <>
-    <div className="stack" style={{ gap: 9 }}><div className="row"><span lang="en" className={`badge ${log.level}`}>{log.level}</span><span className="faint">{ago(log.ts)}</span><ProjectTag id={log.project} /><span className="grow" /><ShareButton small tour="log-share" body={{ kind: 'log', id: log.id }} /></div><h2 className="logtitle">{log.message}</h2></div>
+    <div className="stack" style={{ gap: 9 }}><div className="row"><span lang="en" className={`badge ${log.level}`}>{log.level}</span><span className="faint">{ago(log.ts)}</span><ProjectTag id={log.project} /><span className="grow" />{/^(warn|error|fatal)$/.test(log.level) && <DiagnoseButton small primary={false} tour="log-diagnose" subject={{ log: log.id }} />}<ShareButton small tour="log-share" body={{ kind: 'log', id: log.id }} /></div><h2 className="logtitle">{log.message}</h2></div>
     {log.host && <HostLine hosts={[log.host]} project={log.project} at={log.ts} />}
     <dl className="props">
       <div><dt>{t('time')}</dt><dd className="mono">{date(log.ts)} {clock(log.ts)}</dd><Actions k="time" name={t('time')} v={log.ts} /></div>

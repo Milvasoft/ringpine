@@ -246,6 +246,13 @@ public static class Schema
             ) ENGINE = ReplacingMergeTree(updated) ORDER BY (user, id)
             TTL toDateTime(updated) + INTERVAL 90 DAY DELETE
             """;
+        // Yapılan teşhisler; hata sayfası sonuncusunu gösterir
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.diagnoses (
+              id String, created DateTime64(3, 'UTC'), user String, user_name String, project LowCardinality(String), service LowCardinality(String), pattern String, title String, summary String, confidence LowCardinality(String), body String CODEC(ZSTD(3))
+            ) ENGINE = MergeTree ORDER BY (pattern, created)
+            TTL toDateTime(created) + INTERVAL 180 DAY DELETE
+            """;
     }
 
     /// <summary>Her sunucuda bulunması gereken tablolar ve görünümler.</summary>

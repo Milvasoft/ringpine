@@ -114,7 +114,7 @@ public sealed partial class Stacks(SourceMaps maps, CodeLinks links, MetaStore m
     }
 
     /// <summary>Logun commit'i; yazmıyorsa o sürümün bildirilen deploy kaydındaki.</summary>
-    private async Task<string> Commit(JsonElement log, CancellationToken ct)
+    public async Task<string> Commit(JsonElement log, CancellationToken ct)
     {
         if (Str(log, "commit") is { Length: > 0 } c) return c;
         if (Str(log, "version") is not { Length: > 0 } v) return "";

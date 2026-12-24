@@ -121,6 +121,64 @@ public class SourcesTests
     public void Sources_bad_repositories_are_refused(string kind, string template, string code) =>
         Assert.Equal(code, Assert.Throws<ArgumentException>(() => CodeLinks.Read(new(null, "", kind, "", "", template, null), "")).Message);
 
+    [Theory]
+    [InlineData("github", "https://github.com/a/shop", "https://api.github.com/repos/a/shop")]
+    [InlineData("github", "https://git.example.com/a/shop", "https://git.example.com/api/v3/repos/a/shop")]
+    [InlineData("gitlab", "https://gitlab.com/a/b/shop", "https://gitlab.com/api/v4/projects/a%2Fb%2Fshop")]
+    [InlineData("bitbucket", "https://bitbucket.org/a/shop", "https://api.bitbucket.org/2.0/repositories/a/shop")]
+    [InlineData("azure", "https://dev.azure.com/org/my%20app/_git/shop", "https://dev.azure.com/org/my%20app/_apis/git/repositories/shop")]
+    [InlineData("azure", "https://dev.azure.com/org/_git/shop", "https://dev.azure.com/org/shop/_apis/git/repositories/shop")]
+    public void Code_address_of_the_reading_interface(string kind, string url, string api) => Assert.Equal(api, CodeReader.Api(R(kind, url)));
+
+    [Fact]
+    public void Code_only_an_address_of_a_repository_is_read() => Assert.Equal("code_repo_address", Assert.Throws<CodeException>(() => CodeReader.Api(R("github", "https://github.com/a"))).Message);
+
+    [Theory]
+    [InlineData(".env", true)]
+    [InlineData("api/.env.production", true)]
+    [InlineData("api/.env.example", false)]
+    [InlineData("src/appsettings.Production.json", true)]
+    [InlineData("src/appsettings.Development.json", false)]
+    [InlineData("deploy/server.pem", true)]
+    [InlineData(".ssh/config", true)]
+    [InlineData("src/Keys/KeyService.cs", false)]
+    [InlineData("src/Environment.cs", false)]
+    public void Code_files_with_secrets_stay_closed(string path, bool hidden) => Assert.Equal(hidden, CodeReader.Hidden(path));
+
+    [Fact]
+    public void Code_file_of_a_stack_line_is_found_without_guessing()
+    {
+        string[] paths = ["src/Shop/Cart.cs", "tests/Shop/Cart.cs", "src/Api/Start.cs", "a/Same.cs", "b/Same.cs"];
+        string? Of(string file) => CodeReader.Match(R("github"), file, paths).Path;
+        Assert.Equal("src/Shop/Cart.cs", Of("/build/agent/src/Shop/Cart.cs"));
+        Assert.Equal("src/Shop/Cart.cs", Of(@"C:\build\src\Shop\Cart.cs"));
+        Assert.Equal("src/Api/Start.cs", Of("Start.cs"));
+        Assert.Null(Of("Same.cs"));
+        Assert.Equal(2, CodeReader.Match(R("github"), "Same.cs", paths).Near.Count);
+        Assert.Null(Of("Other.cs"));
+    }
+
+    [Fact]
+    public void Code_a_saved_token_stays_with_its_repository()
+    {
+        var old = R("github", "https://git.example.com/a/shop") with { Token = "kept", Ai = true };
+        CodeLinks.RepoRequest Ask(string url, string? token) => new(null, "", "github", url, "", "", null, token);
+        Assert.Equal("kept", CodeLinks.Read(Ask("https://git.example.com/a/shop", null), "", old).Token);
+        Assert.Equal("", CodeLinks.Read(Ask("https://git.example.com/a/shop", ""), "", old).Token);
+        Assert.Equal("repo_token_again", Assert.Throws<ArgumentException>(() => CodeLinks.Read(Ask("https://evil.example.com/a/shop", null), "", old)).Message);
+        Assert.False(CodeLinks.Read(Ask("https://git.example.com/a/shop", null), "").Ai);
+    }
+
+    [Fact]
+    public void Code_difference_is_written_as_git_reads_it()
+    {
+        Assert.Equal("", LineDiff.Unified("a\n", "a\n", "f"));
+        Assert.Equal("--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n a\n-b\n+x\n c\n", LineDiff.Unified("a\nb\nc\n", "a\nx\nc\n", "f"));
+        Assert.Contains("\\ No newline at end of file", LineDiff.Unified("a", "b", "f"));
+        var far = string.Concat(Enumerable.Range(1, 40).Select(i => i + "\n"));
+        Assert.Equal(2, LineDiff.Unified(far, far.Replace("\n5\n", "\nx\n").Replace("\n30\n", "\ny\n"), "f").Split("\n@@ ").Length - 1);
+    }
+
     private static Hook H(string kind, string env = "", string workflow = "") => new("1", "shop", kind, "", ["api"], env, "", workflow, true, "", true, DateTime.UtcNow, "");
     private static DeployHooks.Result Event(Hook h, string kind, string json) { using var d = JsonDocument.Parse(json); return DeployHooks.Read(h, kind, d.RootElement); }
     private const string Sha = "0123456789abcdef0123456789abcdef01234567";

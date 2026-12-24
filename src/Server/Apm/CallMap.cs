@@ -179,6 +179,16 @@ public sealed class CallMap(ClickHouse ch, MetaStore meta, Bootstrap boot, ILogg
     /// <summary>Yalnız kişinin görebildiği servislerden çıkan ve onlara giren çağrılar.</summary>
     public static async Task<object> Read(ClickHouse ch, MetaStore meta, Scope scope, string? env, DateTime from, DateTime to, int limit, CancellationToken ct)
     {
+        var graph = Graph(ch, scope, env, from, to, limit, ct);
+        var state = await Progress(meta, ct);
+        var (nodes, links, more) = await graph;
+        var start = state is null ? to : from > state.Back ? from : state.Back;
+        var until = state is null || state.Done > to ? to : state.Done;
+        return new { from, to, until, since = start, seconds = Math.Max(60, (until - start).TotalSeconds), nodes, edges = links, more };
+    }
+
+    public static async Task<(List<MapNode> Nodes, List<MapEdge> Edges, int More)> Graph(ClickHouse ch, Scope scope, string? env, DateTime from, DateTime to, int limit, CancellationToken ct)
+    {
         var a = new Dictionary<string, object> { ["from"] = from, ["to"] = to };
         const string In = "minute >= toStartOfMinute({from:DateTime64(9, 'UTC')}) AND minute < {to:DateTime64(9, 'UTC')}";
         var w = $"{In} AND (minute, made) IN (SELECT minute, max(made) FROM {ch.Db}.call_minutes WHERE {In} GROUP BY minute) AND {scope.Sql(a)}";
@@ -187,11 +197,7 @@ public sealed class CallMap(ClickHouse ch, MetaStore meta, Bootstrap boot, ILogg
         var edges = ch.Query($"SELECT project, service, dir, kind, peer, peer_project, system, {Sum} FROM {ch.Db}.call_minutes WHERE {w} GROUP BY project, service, dir, kind, peer, peer_project, system ORDER BY n DESC LIMIT 5000", a, ct);
         // Birden çok servisin kullandığı deponun kendi yüzdeliği, çağıranlarınkinden hesaplanamaz
         var shared = ch.Query($"SELECT kind, peer, system, {Sum} FROM {ch.Db}.call_minutes WHERE {w} AND dir != 'self' AND kind != 'service' GROUP BY kind, peer, system ORDER BY n DESC LIMIT 2000", a, ct);
-        var state = await Progress(meta, ct);
-        var (nodes, links, more) = Build(await edges, await shared, scope, limit);
-        var start = state is null ? to : from > state.Back ? from : state.Back;
-        var until = state is null || state.Done > to ? to : state.Done;
-        return new { from, to, until, since = start, seconds = Math.Max(60, (until - start).TotalSeconds), nodes, edges = links, more };
+        return Build(await edges, await shared, scope, limit);
     }
 
     private static string Id(string kind, string project, string name, string system) => kind == "service" ? $"service|{project}|{name}" : $"{kind}|{system}|{name}";

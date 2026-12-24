@@ -23,7 +23,7 @@ public sealed class ApiBook(EndpointDataSource routes, IServiceScopeFactory scop
 
     private const int Most = 8 << 20;
     /// <summary>Akan, dosya alan ya da tarayıcı isteyen uçlar buradan çağrılmaz.</summary>
-    private static readonly HashSet<string> Not = ["GET /api/tail", "GET /api/export", "GET /api/activity/export", "POST /api/sourcemaps", "POST /api/ai/ask", "POST /api/ai/explain"];
+    private static readonly HashSet<string> Not = ["GET /api/tail", "GET /api/export", "GET /api/activity/export", "POST /api/sourcemaps", "POST /api/ai/ask", "POST /api/ai/explain", "POST /api/ai/diagnose"];
     private static readonly HashSet<string> Loses = ["POST /api/logs/purge", "POST /api/backups/{name}/restore", "PUT /api/settings/retention", "POST /api/settings/file"];
     private readonly EndpointDataSource _routes = routes;
     private readonly IServiceScopeFactory _scopes = scopes;

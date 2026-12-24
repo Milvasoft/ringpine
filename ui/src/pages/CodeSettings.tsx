@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ago, date, num, t, tf, tOr, when } from '../i18n'
-import { qs, setParams, useApi, useLocation, useProjects } from '../lib'
+import { ago, date, num, t, tErr, tf, tOr, when, type Key } from '../i18n'
+import { api, qs, setParams, useApi, useLocation, useProjects } from '../lib'
 import { send, useAct, useCan } from '../me'
 import { Bar, Code, Confirm, Drawer, Empty, Err, Field, Head, Icon, InfoTip, Link, ProjectTag, Select, Switch, Tabs, useToast } from '../ui'
 
@@ -22,22 +22,23 @@ function ProjectField({ value, onChange, disabled }: { value: string; onChange: 
 }
 
 interface Rule { from: string; to: string }
-interface Repo { project: string; service: string; kind: string; url: string; branch: string; template: string; paths: Rule[] }
+interface Repo { project: string; service: string; kind: string; url: string; branch: string; template: string; paths: Rule[]; hasToken: boolean; ai: boolean; /** Yalnızca yazılınca gider */ token?: string }
 const REPO = { github: 'GitHub', gitlab: 'GitLab', bitbucket: 'Bitbucket', azure: 'Azure DevOps' } as const
 const SAMPLE: Record<string, string> = { github: 'https://github.com/company/shop', gitlab: 'https://gitlab.com/company/shop', bitbucket: 'https://bitbucket.org/company/shop', azure: 'https://dev.azure.com/company/shop/_git/shop' }
 function Repos({ add, onAdded }: { add: boolean; onAdded: () => void }) {
   const r = useApi<Repo[]>('/settings/repos'), [edit, setEdit] = useState<Repo | null>(null)
   return <>
     {r.error && <Err e={r.error} retry={r.reload} />}
-    <div className="card"><Bar on={r.loading} />{r.data && (r.data.length ? <div className="scroll"><table><thead><tr><th>{t('service')}</th><th>{t('srcRepo')}</th><th>{t('srcBranch')}</th><th className="num">{t('srcPaths')}</th></tr></thead><tbody>{r.data.map((x) => <tr key={x.project + '|' + x.service} className="open" onClick={() => setEdit(x)}><td><button className="link plain" onClick={(e) => { e.stopPropagation(); setEdit(x) }}>{x.service || t('allServices')}</button> <ProjectTag id={x.project} /></td><td className="any"><span className="tag">{REPO[x.kind as keyof typeof REPO] ?? t('srcCustom')}</span> <span className="soft">{x.url || x.template}</span></td><td className="mono soft">{x.branch || '–'}</td><td className="num">{num(x.paths.length)}</td></tr>)}</tbody></table></div> : <Empty title={t('srcNoRepos')} text={t('srcNoReposText')} />)}</div>
+    <div className="card"><Bar on={r.loading} />{r.data && (r.data.length ? <div className="scroll"><table><thead><tr><th>{t('service')}</th><th>{t('srcRepo')}</th><th>{t('srcBranch')}</th><th>{t('srcAiCol')}</th><th className="num">{t('srcPaths')}</th></tr></thead><tbody>{r.data.map((x) => <tr key={x.project + '|' + x.service} className="open" onClick={() => setEdit(x)}><td><button className="link plain" onClick={(e) => { e.stopPropagation(); setEdit(x) }}>{x.service || t('allServices')}</button> <ProjectTag id={x.project} /></td><td className="any"><span className="tag">{REPO[x.kind as keyof typeof REPO] ?? t('srcCustom')}</span> <span className="soft">{x.url || x.template}</span></td><td className="mono soft">{x.branch || '–'}</td><td className="soft">{x.ai ? t('srcAiReads') : '–'}</td><td className="num">{num(x.paths.length)}</td></tr>)}</tbody></table></div> : <Empty title={t('srcNoRepos')} text={t('srcNoReposText')} />)}</div>
     {(add || edit) && <RepoForm x={edit} onSaved={r.reload} onClose={() => { setEdit(null); onAdded() }} />}
   </>
 }
 function RepoForm({ x, onSaved, onClose }: { x: Repo | null; onSaved: () => void; onClose: () => void }) {
-  const first: Repo = x ?? { project: 'default', service: '', kind: 'github', url: '', branch: '', template: '', paths: [] }
-  const [v, setV] = useState(first), [done, setDone] = useState(false), [del, setDel] = useState(false), act = useAct(), toast = useToast(), services = useApi<{ service: string }[]>('/services?from=7d')
-  const dirty = !done && JSON.stringify(v) !== JSON.stringify(first), own = v.kind === 'custom', set = (c: Partial<Repo>) => setV({ ...v, ...c }), path = (i: number, c: Partial<Rule>) => set({ paths: v.paths.map((p, k) => (k === i ? { ...p, ...c } : p)) })
+  const first: Repo = x ?? { project: 'default', service: '', kind: 'github', url: '', branch: '', template: '', paths: [], hasToken: false, ai: false }
+  const [v, setV] = useState(first), [done, setDone] = useState(false), [del, setDel] = useState(false), act = useAct(), toast = useToast(), services = useApi<{ service: string }[]>('/services?from=7d'), [tried, setTried] = useState<{ ok: boolean; name?: string; branch?: string; files?: number; error?: string } | null>(null), trial = useAct()
+  const dirty = !done && JSON.stringify(v) !== JSON.stringify(first), own = v.kind === 'custom', set = (c: Partial<Repo>) => { setTried(null); setV({ ...v, ...c }) }, path = (i: number, c: Partial<Rule>) => set({ paths: v.paths.map((p, k) => (k === i ? { ...p, ...c } : p)) })
   const save = async (close: () => void) => { if (await act.run(() => send('PUT', '/settings/repos', v))) { setDone(true); toast(t('saved')); onSaved(); close() } }
+  const test = () => { setTried(null); return trial.run(async () => setTried(await api('/settings/repos/test', { method: 'POST', body: v }))) }
   let shut = () => {}
   return <Drawer title={x ? x.service || t('allServices') : t('srcNewRepo')} dirty={dirty} onClose={onClose} actions={x && <button className="btn ghost icon" data-tour-act="never" aria-label={t('remove')} onClick={() => setDel(true)}><Icon n="trash" /></button>}
     footer={(close) => { shut = close; return <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="repo-save" disabled={act.busy || !(own ? v.template.trim() : v.url.trim()) || (!!x && !dirty)} onClick={() => save(close)}>{t('save')}</button></> }}>
@@ -48,6 +49,13 @@ function RepoForm({ x, onSaved, onClose }: { x: Repo | null; onSaved: () => void
       {own ? <Field label={t('srcTemplate')} tip={t('srcTemplateTip')}>{(id) => <input id={id} className="input mono" data-tour="repo-template" spellCheck={false} autoComplete="off" placeholder="https://git.example.com/shop/blob/{commit}/{path}#L{line}" value={v.template} onChange={(e) => set({ template: e.target.value })} />}</Field>
         : <Field label={t('srcRepo')}>{(id) => <input id={id} className="input" type="url" data-tour="repo-url" spellCheck={false} autoComplete="off" placeholder={SAMPLE[v.kind]} value={v.url} onChange={(e) => set({ url: e.target.value })} />}</Field>}
       <Field label={t('srcBranch')} tip={t('srcBranchTip')}>{(id) => <input id={id} className="input mono" data-tour="repo-branch" spellCheck={false} autoComplete="off" placeholder="main" value={v.branch} onChange={(e) => set({ branch: e.target.value })} />}</Field>
+      {!own && <>
+        <Field label={t('srcToken')} tip={t('srcTokenTip')}>{(id) => <div className="row"><input id={id} className="input mono grow" type="password" data-tour="repo-token" spellCheck={false} autoComplete="new-password" placeholder={v.hasToken && v.token === undefined ? t('srcTokenKept') : ''} value={v.token ?? ''} onChange={(e) => set({ token: e.target.value || undefined })} />{v.hasToken && v.token === undefined && <button className="btn" data-tour-act="never" onClick={() => set({ token: '', hasToken: false })}>{t('remove')}</button>}</div>}</Field>
+        <p className="faint small">{t(`srcTokenNeeds.${v.kind}` as Key)}</p>
+        <Switch label={t('srcAi')} tip={t('srcAiTip')} tour="repo-ai" on={v.ai} onChange={(ai) => set({ ai })} />
+        <div className="stack" style={{ gap: 8 }}><button className="btn" style={{ justifySelf: 'start' }} data-tour="repo-test" disabled={trial.busy || !v.url.trim()} onClick={test}>{t(trial.busy ? 'srcTrying' : 'srcTry')}</button>
+          <div role="status">{tried && (tried.ok ? <p className="note">{tf('srcTryOk', { name: tried.name!, branch: tried.branch!, n: num(tried.files!) })}</p> : <p className="note bad">{tErr({ message: tried.error! })}</p>)}</div>{trial.err && <Err e={trial.err} />}</div>
+      </>}
       <div className="stack" style={{ gap: 8 }}><span className="row" style={{ gap: 6 }}><InfoTip text={t('srcPathsTip')} /><b style={{ fontWeight: 550 }}>{t('srcPaths')}</b></span>
         {v.paths.map((p, i) => <div className="row" key={i}><input className="input mono grow" aria-label={`${t('srcPathFrom')} ${i + 1}`} placeholder="/app/" spellCheck={false} value={p.from} onChange={(e) => path(i, { from: e.target.value })} /><Icon n="right" s={14} /><input className="input mono grow" aria-label={`${t('srcPathTo')} ${i + 1}`} placeholder="src/Shop/" spellCheck={false} value={p.to} onChange={(e) => path(i, { to: e.target.value })} /><button className="btn ghost icon" aria-label={`${t('remove')}: ${p.from || i + 1}`} onClick={() => set({ paths: v.paths.filter((_, k) => k !== i) })}><Icon n="close" s={14} /></button></div>)}
         {v.paths.length < 20 && <button className="btn small" style={{ justifySelf: 'start' }} data-tour="repo-path-add" onClick={() => set({ paths: [...v.paths, { from: '', to: '' }] })}><Icon n="plus" s={14} />{t('srcPathAdd')}</button>}</div>

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
+using LogServer.Access;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
@@ -13,10 +14,14 @@ namespace LogServer.Ai;
 /// </summary>
 public sealed class AiTools(IServiceProvider request)
 {
-    private const int MaxOutput = 24_000;
+    private const int MaxOutput = 24_000, MaxEvidence = 50_000;
     private static readonly Dictionary<string, MethodInfo> Methods = typeof(McpTools).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
         .Where(m => m.GetCustomAttribute<McpServerToolAttribute>() is { ReadOnly: true }).ToDictionary(m => m.GetCustomAttribute<McpServerToolAttribute>()!.Name!);
     public static readonly IReadOnlyList<ToolSpec> Specs = [.. Methods.Select(m => new ToolSpec(m.Key, m.Value.GetCustomAttribute<DescriptionAttribute>()?.Description ?? "", Schema(m.Value)))];
+    /// <param name="code">Kodu okunabilen bir depo var mı; yoksa o araçlar modele hiç gösterilmez.</param>
+    public static IReadOnlyList<ToolSpec> For(bool code) => code ? Specs : [.. Specs.Where(s => !McpTools.Coding.Contains(s.Name))];
+    /// <summary>Kişinin AI ile kodunu okuyabileceği en az bir depo var mı?</summary>
+    public static async Task<bool> Codes(HttpContext c, CancellationToken ct) => c.Actor().Scope(Perm.Ai) is var s && (await c.RequestServices.GetRequiredService<LogServer.Sources.CodeLinks>().All(ct)).Any(r => r.Ai && (s.Allows(r.Project, r.Service) || r.Service.Length == 0 && s.Limits!.Any(l => l.Project == "*" || l.Project == r.Project)));
     private readonly McpTools _tools = ActivatorUtilities.CreateInstance<McpTools>(request);
 
     private static IEnumerable<ParameterInfo> Inputs(MethodInfo m) => m.GetParameters().Where(p => p.ParameterType != typeof(CancellationToken));
@@ -75,7 +80,9 @@ public sealed class AiTools(IServiceProvider request)
         try
         {
             var text = await (Task<string>)Methods[c.Name].Invoke(_tools, values)!;
-            return new(c.Id, Explain.Wrap("log_data", text.Length > MaxOutput ? text[..MaxOutput] + "\n(cut: the result was longer)" : text));
+            // Kod, birleşik kanıtın sonundadır; kısa kesilirse en gerekli parça gider
+            var max = c.Name == "get_full_evidence" ? MaxEvidence : MaxOutput;
+            return new(c.Id, Explain.Wrap("log_data", text.Length > max ? text[..max] + "\n(cut: the result was longer)" : text));
         }
         catch (McpException e) { return new(c.Id, e.Message, true); }
     }

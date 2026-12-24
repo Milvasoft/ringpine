@@ -4,6 +4,7 @@ import { useApi, type Log } from '../lib'
 import { Bar, Empty, Err, Head, Icon, Lv, ProjectTag } from '../ui'
 import { LogRows, WithLog } from './LogDrawer'
 import { dur } from '../units'
+import { DiagnoseButton } from './Diagnose'
 
 interface Span { ts: string; span_id: string; parent_id: string; name: string; kind: string; project: string; service: string; env: string; host: string; version: string; duration_ms: number; status: string; status_message: string; attrs: Record<string, string>; events: string }
 /** Mikrosaniyeyi de koruyan zaman; Date yalnızca milisaniye tutar. */
@@ -68,7 +69,7 @@ export function TracePage({ id }: { id: string }) {
   const total = spans.length ? Math.max(...spans.map((s) => at(s.ts) + s.duration_ms)) - Math.min(...spans.map((s) => at(s.ts))) : 0
   return (
     <div className="page">
-      <Head title={spans[0]?.name ?? t('trace')} extra={<><span className="soft mono any">{id}</span>{first && <span className="faint">{when(first)}</span>}{first && <ProjectTag id={spans[0]?.project ?? logs[0]?.project ?? ''} />}</>} />
+      <Head title={spans[0]?.name ?? t('trace')} extra={<><span className="soft mono any">{id}</span>{first && <span className="faint">{when(first)}</span>}{first && <ProjectTag id={spans[0]?.project ?? logs[0]?.project ?? ''} />}</>}>{first && <DiagnoseButton tour="trace-diagnose" subject={{ trace: id }} />}</Head>
       {(r.error ?? sp.error) && <Err e={(r.error ?? sp.error)!} retry={() => { r.reload(); sp.reload() }} />}<Bar on={r.loading || sp.loading} />
       <WithLog log={sel} onPick={setSel}><div className="col">
         {spans.length > 0 && <div className="card"><header><h2 className="grow">{t('steps')}</h2><span className="soft">{tf('stepsSummary', { n: num(spans.length), s: num(new Set(spans.map((x) => x.service)).size), d: dur(total) })}</span></header><Waterfall spans={spans} logs={logs} sel={sel} onPick={setSel} /></div>}

@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Trend, spanLabel } from '../chart'
-import { clock, day, lasting, num, t, tErr, tf, useLang, when, type Key } from '../i18n'
-import { ApiError, copy, qs, setParams, useApi, useLocation, type Deploy, type Log, type Pattern, type Resolution } from '../lib'
-import { Answer, stream, useAi, whereTo } from '../ai'
-import { useCan } from '../me'
+import { clock, day, lasting, num, t, tf, when, type Key } from '../i18n'
+import { copy, qs, setParams, useApi, useLocation, type Deploy, type Log, type Pattern, type Resolution } from '../lib'
 import { RangePicker } from '../range'
 import { Bar, Code, Err, Head, Icon, InfoTip, Link, Lv, ProjectTag, Tabs, useToast } from '../ui'
 import { WithLog, codeOf } from './LogDrawer'
 import { AskButton } from './Ask'
+import { DiagnoseButton } from './Diagnose'
 import { HostStates, type HostState } from './HostLine'
 import { ShareButton } from './Share'
 import { CodeLink } from './StackView'
@@ -25,7 +24,7 @@ export function Incident() {
   const [tab, setTab] = useState('evidence'), side = !!d && (d.deploys.length > 0 || (chain.data?.length ?? 0) > 1)
   return (
     <div className="page">
-      <Head title={t('incident')} tip={t('incidentText')}><button className="btn" data-tour="incident-copy" disabled={!r.data} onClick={() => copy(r.data!.text).then(() => toast(t('copied')))}><Icon n="copy" />{t('copyForAi')}</button><ShareButton tour="incident-share" disabled={!r.data} body={{ kind: 'incident', from: d?.from, to: d?.to, service: q.service, env: q.env, version: q.version }} /><AskButton tour="incident-ask" place={{ page: 'incident', from: q.from ?? d?.from, to: q.to ?? d?.to, service: q.service, env: q.env }} /><ExplainButton q={q} disabled={!r.data} /></Head>
+      <Head title={t('incident')} tip={t('incidentText')}><button className="btn" data-tour="incident-copy" disabled={!r.data} onClick={() => copy(r.data!.text).then(() => toast(t('copied')))}><Icon n="copy" />{t('copyForAi')}</button><ShareButton tour="incident-share" disabled={!r.data} body={{ kind: 'incident', from: d?.from, to: d?.to, service: q.service, env: q.env, version: q.version }} /><AskButton tour="incident-ask" place={{ page: 'incident', from: q.from ?? d?.from, to: q.to ?? d?.to, service: q.service, env: q.env }} /><DiagnoseButton tour="incident-diagnose" disabled={!r.data} subject={{ from: d?.from, to: d?.to, service: q.service, env: q.env }} /></Head>
       <div className="row wrap"><button className="btn" data-tour="incident-since-deploy" aria-pressed={!q.from && !q.version} onClick={() => setParams({ from: null, to: null, version: null })}>{t('sinceDeploy')}</button><RangePicker fallback="" tour="incident-range" /><ServiceFilter />{d && <span className="faint">{spanLabel(d.from, d.to)}</span>}<span className="grow" />
         {d && <Tabs value={tab} onChange={setTab} items={[{ id: 'evidence', label: t('evidence'), tour: 'incident-tab-evidence' }, { id: 'text', label: t('packetText'), note: `${num(d.tokens)} ${t('tokens')}`, tour: 'incident-tab-text' }]} />}</div>
       {r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} />
@@ -103,28 +102,4 @@ export function DeployLine({ d, hits }: { d: Deploy; hits?: string[] }) {
   const files = d.files.map((f) => ({ f, hit: !!hits?.some((h) => sameFile(h, f)) })).sort((a, b) => Number(b.hit) - Number(a.hit)), shown = all ? files : files.slice(0, hits ? 6 : 3)
   return <div className="stack" style={{ gap: 8 }}><div><div className="row wrap" style={{ gap: '2px 8px' }}><b style={{ fontSize: 15 }}>{d.service}</b>{d.env && <span className="soft">{d.env}</span>}<ProjectTag id={d.project} /><span className="mono soft">{d.previousVersion && `${d.previousVersion} → `}<b style={{ color: 'var(--text)' }}>{d.version}</b></span><span className="grow" /><span className="faint">{when(d.time)}</span></div>{(d.message || d.commit) && <p className="soft">{d.message} {d.commit && <span className="mono faint">{d.commit.slice(0, 12)}</span>}</p>}</div>
     {files.length > 0 && <div><h3 className="faint" style={{ fontSize: 13, fontWeight: 500, marginBottom: 2 }}>{t('changedFiles')}</h3><ul className="files">{shown.map(({ f, hit }) => <li key={f} className={hit ? 'hit' : ''}><span className="grow any">{f}</span>{hit && <span>{t('errorLineHere')}</span>}</li>)}</ul>{files.length > shown.length && <button className="link" style={{ fontSize: 13 }} onClick={() => setAll(true)}>{tf('moreFiles', { n: files.length - shown.length })}</button>}</div>}</div>
-}
-
-/** Açıklama yalnızca düğmeye basılınca istenir; metin geldikçe yazılır. */
-function ExplainButton({ q, disabled }: { q: Record<string, string | null>; disabled: boolean }) {
-  const can = useCan(), cfg = useAi(), lang = useLang()
-  const [s, set] = useState<{ text: string; busy: boolean; error?: string; end?: { input: number; output: number; model: string } } | null>(null)
-  const stop = useRef<AbortController>(null), box = useRef<HTMLDivElement>(null)
-  useEffect(() => { stop.current?.abort(); set(null) }, [JSON.stringify(q)])
-  useEffect(() => () => stop.current?.abort(), [])
-  if (!cfg.data) return null
-  if (!cfg.data.ready) return !can('settings.manage') ? null : <Link className="btn" to="/settings/ai" data-tour="incident-ai-setup"><Icon n="spark" />{t('aiSetUp')}</Link>
-  const run = async () => {
-    const c = (stop.current = new AbortController())
-    set({ text: '', busy: true })
-    try {
-      await stream('/ai/explain', { ...q, language: lang }, c.signal, (m) => set((x) => x && ({ ...x, text: x.text + (m.text ?? ''), error: m.error ?? (m.cut ? 'ai_cut' : x.error), end: m.done ? (m as { input: number; output: number; model: string }) : x.end })))
-      set((x) => x && ({ ...x, busy: false }))
-    } catch (e) { if ((e as Error).name !== 'AbortError') set((x) => ({ text: x?.text ?? '', busy: false, error: e instanceof ApiError ? e.message : 'ai_failed' })) }
-    box.current?.scrollIntoView({ block: 'nearest' })
-  }
-  return <>
-    <button className="btn primary" data-tour="incident-explain" disabled={disabled || s?.busy} onClick={run}><Icon n="spark" />{s?.busy ? t('explaining') : t('explain')}</button>
-    {s && <div className="card" ref={box} style={{ flex: '1 0 100%' }} aria-live="polite"><header><h2>{t('aiAnswer')}</h2></header><Bar on={s.busy} /><div className="body stack">{s.text && <Answer text={s.text} />}{s.error && <div className="note bad" role="alert">{tErr({ message: s.error })}</div>}<p className="faint">{whereTo(cfg.data.host)} {t('aiNote')}{s.end && ` ${s.end.model} · ${num(s.end.input)} + ${num(s.end.output)} ${t('tokens')}`}</p></div></div>}
-  </>
 }

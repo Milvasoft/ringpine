@@ -127,6 +127,9 @@ public class AiTests
         var names = AiTools.Specs.Select(t => t.Name).ToList();
         Assert.Contains("search_logs", names);
         Assert.Contains("get_trace", names);
+        Assert.Contains("get_full_evidence", names);
+        Assert.Contains("read_code", names);
+        Assert.DoesNotContain(AiTools.For(false), t => McpTools.Coding.Contains(t.Name));
         Assert.DoesNotContain("record_resolution", names);
         Assert.DoesNotContain("set_issue_status", names);
         Assert.All(AiTools.Specs, t => Assert.False(t.Schema.GetProperty("properties").TryGetProperty("ct", out _)));

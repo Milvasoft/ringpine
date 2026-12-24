@@ -29,7 +29,7 @@ export async function stream(path: string, body: unknown, signal: AbortSignal, o
   }
 }
 
-const place: Record<string, (id: string) => string> = { log: (id) => `/logs?q=${encodeURIComponent('id = ' + id)}&from=30d`, trace: (id) => `/traces/${encodeURIComponent(id)}`, pattern: (id) => `/patterns/${encodeURIComponent(id)}` }
+export const place: Record<string, (id: string) => string> = { log: (id) => `/logs?q=${encodeURIComponent('id = ' + id)}&from=30d`, trace: (id) => `/traces/${encodeURIComponent(id)}`, pattern: (id) => `/patterns/${encodeURIComponent(id)}` }
 const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[(log|trace|pattern):([A-Za-z0-9_-]{1,64})\]/g
 
 /**

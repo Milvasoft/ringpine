@@ -1,3 +1,4 @@
+import { DiagnoseButton } from './Diagnose'
 import { useEffect, useState } from 'react'
 import { LogHistogram, Trend } from '../chart'
 import { ago, clock, day, num, t, tf, when, type Key } from '../i18n'
@@ -70,7 +71,7 @@ export function PatternPage({ id }: { id: string }) {
   const p = r.data?.patterns[0]
   return (
     <div className="page">
-      <Head title={<span className="mono" style={{ fontSize: 16 }}>{p?.template ?? t('patterns')}</span>}><RangePicker fallback="24h" tour="pattern-range" /><Link className="btn" data-tour="pattern-logs" to={'/logs' + qs({ q: `pattern = ${id}`, from: range.from, to: range.to })}>{t('seeLogs')}</Link>{p && <IssueActions rows={[...new Map(r.data!.patterns.map((x) => [keyOf(x), x])).values()]} onDone={r.reload} />}{can('fixes.write') && <button className="btn primary" data-tour="pattern-add-fix" onClick={() => setForm(true)}>{t('addFix')}</button>}</Head>
+      <Head title={<span className="mono" style={{ fontSize: 16 }}>{p?.template ?? t('patterns')}</span>}><RangePicker fallback="24h" tour="pattern-range" /><Link className="btn" data-tour="pattern-logs" to={'/logs' + qs({ q: `pattern = ${id}`, from: range.from, to: range.to })}>{t('seeLogs')}</Link>{p && <IssueActions rows={[...new Map(r.data!.patterns.map((x) => [keyOf(x), x])).values()]} onDone={r.reload} />}{can('fixes.write') && <button className="btn" data-tour="pattern-add-fix" onClick={() => setForm(true)}>{t('addFix')}</button>}{p && <DiagnoseButton tour="pattern-diagnose" subject={{ pattern: id, service: p.service, project: p.project || 'default' }} />}</Head>
       {p && <p className="row wrap soft" style={{ marginTop: -6 }}><Lv l={p.level} />{r.data!.patterns.map((x) => <span className="tag" key={x.project + x.service + x.env}>{many && <><ProjectName id={x.project} />{' · '}</>}{x.service}{x.env && ` · ${x.env}`}</span>)}<IssueTags p={p} /><span className="mono any">{codeOf(p)}</span></p>}
       {r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} />
       {p && r.data && <WithLog log={sel} onPick={setSel}><div className="col">

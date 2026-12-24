@@ -158,6 +158,9 @@ GET /api/ai/chats/{id} | One chat with the built-in assistant
 DELETE /api/ai/chats/{id} | Delete a chat with the built-in assistant
 POST /api/ai/query | Turn a sentence into a log search
 POST /api/ai/explain | Let the built-in assistant explain an incident | Streams. Uses the AI budget of the server.
+POST /api/ai/diagnose | Find the root cause of an error from all data and the code, with a fix | Streams. Give `pattern`, `trace` or `log`, or a window. Uses the AI budget of the server. Agents get the same data from get_full_evidence.
+GET /api/ai/diagnoses | Diagnoses made so far, newest first | Filter with `pattern`, `service` and `inProject`.
+GET /api/ai/diagnoses/{id} | One diagnosis: cause, evidence, steps and code fixes
 
 GET /api/keys | API keys with their use
 POST /api/keys | Create an API key for sending, reading or control | `scope`: ingest, read or control. The key is in the answer once. A control key does what its owner may do and can be made only in the interface.
@@ -209,7 +212,8 @@ PUT /api/processing/order | Change the order of the processing rules
 DELETE /api/processing/{id} | Delete a processing rule
 POST /api/processing/preview | Show what a processing rule does to recent lines
 GET /api/settings/repos | Code repositories linked to services
-PUT /api/settings/repos | Link a service to its code repository | `kind`: github, gitlab, bitbucket, azure or custom.
+PUT /api/settings/repos | Link a service to its code repository | `kind`: github, gitlab, bitbucket, azure or custom. `token`: read-only access token, never returned; leave it out to keep it, empty removes it. `ai: true` lets AI read the code.
+POST /api/settings/repos/test | Try to read a code repository | Send the fields as for saving it. Saves nothing.
 DELETE /api/settings/repos | Remove a link to a code repository
 GET /api/settings/hooks | Deploy hooks of GitHub, GitLab and Azure DevOps
 POST /api/settings/hooks | Create a deploy hook | `kind`: github, gitlab or azure. The answer has the address and, once, the secret.

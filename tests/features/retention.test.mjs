@@ -55,5 +55,9 @@ export default async function (ok, { port, opened }) {
   await put({ diskPercent: 1 })
   ok('disk warning', await until(async () => (await c.get('/notices')).d.some((x) => x.data.problem === 'disk' && x.status === 'firing')))
   await put({ diskPercent: 99 })
-  ok('disk warning ends', await until(async () => (await c.get('/notices')).d.some((x) => x.data.problem === 'disk' && x.status === 'resolved')))
+  const ended = async () => (await c.get('/notices')).d.some((x) => x.data.problem === 'disk' && x.status === 'resolved')
+  // Yedek klasörü testi çalıştıran makinenin diskindedir; o disk gerçekten doluysa (sınırdan 3 puan aşağısı) uyarı kapanmamalı
+  const used = Math.max(...(await c.get('/settings/retention')).d.disks.map((d) => 100 - (100 * d.free) / d.total))
+  if (used < 96) ok('disk warning ends', await until(ended))
+  else { await sleep(5000); ok('disk warning stays while a disk is full', !(await ended()), used) }
 }

@@ -13,7 +13,9 @@ public sealed record PathRule(string From, string To);
 /// <param name="Kind">github, gitlab, bitbucket, azure ya da custom</param>
 /// <param name="Branch">Commit bilinmiyorsa kullanılır.</param>
 /// <param name="Template">Yalnızca custom: {path} {line} {commit} içeren adres.</param>
-public sealed record Repo(string Project, string Service, string Kind, string Url, string Branch, string Template, PathRule[] Paths)
+/// <param name="Token">Salt okuma anahtarı (korunmuş). Dışarıya hiç verilmez; herkese açık depoda boş olabilir.</param>
+/// <param name="Ai">AI kodu okuyabilir. Kod seçilen sağlayıcıya gittiği için başta kapalıdır.</param>
+public sealed record Repo(string Project, string Service, string Kind, string Url, string Branch, string Template, PathRule[] Paths, string Token = "", bool Ai = false)
 {
     public string Key => $"{Project}|{Service}";
 }
@@ -65,8 +67,8 @@ public sealed partial class CodeLinks(MetaStore meta)
     /// <summary>Bir commit'in sayfası; kendi şablonunda bilinmez.</summary>
     public static string Commit(Repo? r, string commit) => r is null || !Ref().IsMatch(commit) || commit.Contains("..", StringComparison.Ordinal) ? "" : r.Kind switch { "github" or "azure" => $"{r.Url}/commit/{commit}", "gitlab" => $"{r.Url}/-/commit/{commit}", "bitbucket" => $"{r.Url}/commits/{commit}", _ => "" };
 
-    public sealed record RepoRequest(string? Project, string? Service, string? Kind, string? Url, string? Branch, string? Template, PathRule[]? Paths);
-    internal static Repo Read(RepoRequest r, string project)
+    public sealed record RepoRequest(string? Project, string? Service, string? Kind, string? Url, string? Branch, string? Template, PathRule[]? Paths, string? Token = null, bool? Ai = null);
+    internal static Repo Read(RepoRequest r, string project, Repo? old = null, Func<string, string>? protect = null)
     {
         if (r.Kind is not ("github" or "gitlab" or "bitbucket" or "azure" or "custom")) throw new ArgumentException("repo_kind");
         string url = "", template = "";
@@ -86,17 +88,34 @@ public sealed partial class CodeLinks(MetaStore meta)
         if (branch.Length > 0 && (!Ref().IsMatch(branch) || branch.Contains("..", StringComparison.Ordinal))) throw new ArgumentException("repo_branch");
         var paths = (r.Paths ?? []).Select(p => new PathRule(AccessEndpoints.Text(p.From, 300), AccessEndpoints.Text(p.To, 300))).Where(p => p.From.Length > 0).ToArray();
         if (paths.Length > 20) throw new ArgumentException("repo_paths");
-        return new(project, AccessEndpoints.Text(r.Service, 200), r.Kind, url, branch, template, paths);
+        // Kayıtlı anahtar yalnızca verildiği depoya gider; adres değiştiyse yeniden yazılır. Boş yazılan anahtar silinir
+        var token = "";
+        if (CodeReader.Supports(r.Kind))
+        {
+            if (r.Token is null && old is { Token.Length: > 0 } && (old.Kind != r.Kind || old.Url != url)) throw new ArgumentException("repo_token_again");
+            token = r.Token is null ? old?.Token ?? "" : r.Token.Trim();
+            if (token.Length > 4000 || token.Any(char.IsControl)) throw new ArgumentException("repo_token");
+            if (r.Token is not null && protect is not null) token = protect(token);
+        }
+
+        return new(project, AccessEndpoints.Text(r.Service, 200), r.Kind, url, branch, template, paths, token, CodeReader.Supports(r.Kind) && (r.Ai ?? old?.Ai ?? false));
     }
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/settings/repos", async (CodeLinks x, CancellationToken ct) => Results.Json((await x.All(ct)).OrderBy(r => r.Project).ThenBy(r => r.Service).Select(r => new { project = Project.Shown(r.Project), r.Service, r.Kind, r.Url, r.Branch, r.Template, r.Paths }))).Need(Perm.Settings);
-        app.MapPut("/api/settings/repos", async (HttpContext c, MetaStore m, Activity log, RepoRequest r, CancellationToken ct) =>
+        app.MapGet("/api/settings/repos", async (CodeLinks x, CancellationToken ct) => Results.Json((await x.All(ct)).OrderBy(r => r.Project).ThenBy(r => r.Service).Select(r => new { project = Project.Shown(r.Project), r.Service, r.Kind, r.Url, r.Branch, r.Template, r.Paths, hasToken = r.Token.Length > 0, r.Ai }))).Need(Perm.Settings);
+        app.MapPost("/api/settings/repos/test", async (MetaStore m, CodeReader reader, Protector p, RepoRequest r, CancellationToken ct) =>
         {
-            var x = Read(r, Known(m, r.Project));
+            var x = await Next(m, p, r, ct);
+            if (!CodeReader.Supports(x.Kind)) throw new ArgumentException("repo_kind");
+            try { var (name, branch, files) = await reader.Test(x, ct); return Results.Json(new { ok = true, name, branch, files }); }
+            catch (CodeException e) { return Results.Json(new { ok = false, error = e.Message }); }
+        }).Need(Perm.Settings);
+        app.MapPut("/api/settings/repos", async (HttpContext c, MetaStore m, Activity log, Protector p, RepoRequest r, CancellationToken ct) =>
+        {
+            var x = await Next(m, p, r, ct);
             await m.Put("repo", x.Key, JsonSerializer.Serialize(x), ct);
-            await log.Add(c, "repo.update", x.Service.Length > 0 ? x.Service : Project.Shown(x.Project), x.Kind == "custom" ? x.Template : x.Url);
+            await log.Add(c, "repo.update", x.Service.Length > 0 ? x.Service : Project.Shown(x.Project), (x.Kind == "custom" ? x.Template : x.Url) + (r.Token is null ? "" : x.Token.Length > 0 ? ", token" : ", token removed") + (x.Ai ? ", AI may read the code" : ""));
             return Results.NoContent();
         }).Need(Perm.Settings);
         app.MapDelete("/api/settings/repos", async (HttpContext c, MetaStore m, Activity log, string? inProject, string? service, CancellationToken ct) =>
@@ -107,6 +126,13 @@ public sealed partial class CodeLinks(MetaStore meta)
             await log.Add(c, "repo.delete", string.IsNullOrEmpty(service) ? Project.Shown(Project.Stored(inProject ?? "")) : service);
             return Results.NoContent();
         }).Need(Perm.Settings);
+    }
+
+    /// <summary>Formdan gelen kaydın son hali; yazılmayan anahtar kayıtlı olandan alınır.</summary>
+    private static async Task<Repo> Next(MetaStore m, Protector p, RepoRequest r, CancellationToken ct)
+    {
+        var project = Known(m, r.Project);
+        return Read(r, project, (await m.Get("repo", $"{project}|{AccessEndpoints.Text(r.Service, 200)}", ct))?.Deserialize<Repo>(), p.Protect);
     }
 
     internal static string Known(MetaStore m, string? project) => Project.Stored(project ?? "") is var p && m.Projects.Any(x => x.Id == p) ? p : throw new ArgumentException("project_unknown");

@@ -119,7 +119,7 @@ function useModal(close: () => void) {
 }
 
 /** Sağdan kayan panel; kapanışı da canlandırılır. Kaydedilmemiş yazı varsa önce sorar. */
-export function Drawer({ title, onClose, dirty = false, actions, footer, children }: { title: ReactNode; onClose: () => void; dirty?: boolean; actions?: ReactNode; footer?: (close: () => void) => ReactNode; children: ReactNode }) {
+export function Drawer({ title, onClose, dirty = false, wide = false, actions, footer, children }: { title: ReactNode; onClose: () => void; dirty?: boolean; wide?: boolean; actions?: ReactNode; footer?: (close: () => void) => ReactNode; children: ReactNode }) {
   const [out, setOut] = useState(false)
   const [ask, setAsk] = useState(false)
   const id = useId()
@@ -135,7 +135,7 @@ export function Drawer({ title, onClose, dirty = false, actions, footer, childre
   return (
     <>
       <div className={'veil' + (out ? ' out' : '')} onClick={tryClose} />
-      <div className={'drawer' + (out ? ' out' : '')} onKeyDown={enter} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} ref={ref} onAnimationEnd={(e) => { if (out && e.target === e.currentTarget) onClose() }}>
+      <div className={'drawer' + (wide ? ' wide' : '') + (out ? ' out' : '')} onKeyDown={enter} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} ref={ref} onAnimationEnd={(e) => { if (out && e.target === e.currentTarget) onClose() }}>
         <header><h2 id={id} className="grow">{title}</h2>{actions}<button className="btn ghost icon" aria-label={t('close')} onClick={tryClose}><Icon n="close" /></button></header>
         <div className="body">{children}</div>
         {footer && <footer>{footer(leave)}</footer>}
