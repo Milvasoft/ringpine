@@ -224,6 +224,17 @@ public class QueryTests
 
 public class ParserTests
 {
+    [Theory]
+    [InlineData("{\"@m\":\"a\",\"AppName\":\"shop-api\",\"Environment\":\"test\"}", "shop-api", "test")]
+    [InlineData("{\"@m\":\"a\",\"Application\":\"shop\",\"AppName\":\"other\"}", "shop", "")]
+    [InlineData("{\"@m\":\"a\",\"AppName\":\"other\",\"Application\":\"shop\"}", "shop", "")]
+    [InlineData("{\"@m\":\"a\",\"service_name\":\"shop\",\"deployment_environment\":\"prod\"}", "shop", "prod")]
+    public void Names_that_seq_clients_use_become_the_service(string line, string service, string env)
+    {
+        var e = Assert.Single(ClefParser.Parse(new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(line))));
+        Assert.Equal((service, env), (e.Service, e.Env));
+    }
+
     [Fact]
     public void Otlp_json_metrics()
     {

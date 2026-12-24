@@ -141,7 +141,7 @@ public static class ClefParser
     private static string? Find(LogEvent e, ReadOnlySpan<char> name)
     {
         foreach (var a in e.Attributes) if (name.SequenceEqual(a.Key)) return a.Value;
-        return name switch { "Service" or "Application" or "service" or "app" => e.Service, "Version" or "version" => e.Version, "Host" or "host" or "MachineName" => e.Host, "Environment" or "env" or "Env" => e.Env, "TraceId" => e.TraceId, _ => null };
+        return name switch { "Service" or "Application" or "service" or "app" or "AppName" or "ApplicationName" => e.Service, "Version" or "version" => e.Version, "Host" or "host" or "MachineName" => e.Host, "Environment" or "env" or "Env" => e.Env, "TraceId" => e.TraceId, _ => null };
     }
 
     private static string FirstLine(string s) { var i = s.IndexOf('\n'); return i < 0 ? s : s[..i].TrimEnd('\r'); }

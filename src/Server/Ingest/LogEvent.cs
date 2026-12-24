@@ -56,8 +56,10 @@ public sealed class LogEvent
         if (value.Length == 0) return;
         switch (key)
         {
-            case "service.name" or "service" or "Service" or "Application" or "ServiceName" or "app": Service = value; return;
-            case "deployment.environment" or "deployment.environment.name" or "env" or "Env" or "Environment" or "EnvironmentName": Env = value; return;
+            case "service.name" or "service" or "Service" or "Application" or "ServiceName" or "service_name" or "app": Service = value; return;
+            // Seq kullanan .NET uygulamalarında yaygın ad; asıl servis adı varsa onu ezmez, alan olarak kalır
+            case "AppName" or "app_name" or "ApplicationName" when Service == "unknown": Service = value; return;
+            case "deployment.environment" or "deployment.environment.name" or "deployment_environment" or "env" or "Env" or "Environment" or "EnvironmentName": Env = value; return;
             case "host.name" or "host" or "Host" or "MachineName" or "hostname": Host = value; return;
             case "service.version" or "version" or "Version" or "ApplicationVersion": Version = value; return;
             case "vcs.ref.head.revision" or "vcs.revision" or "commit" or "Commit" or "git.commit.sha": Commit = value; return;
