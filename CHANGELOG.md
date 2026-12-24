@@ -2,6 +2,11 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## 0.6.1
+
+- A name inside a message, such as `[{ServiceName}] Started` or `http://{Host}/`, is no longer taken for the application or the machine that wrote the line. On OpenTelemetry logs the resource decides.
+- Fields without a value leave their place in the message empty instead of showing `{PathBase}`.
+
 ## 0.6.0
 
 - Uptime has a new list: a strip of results, availability and response time for each check over 24 hours to 90 days, checks that are down first, groups by tag or service, search and filters. A check shows its outages with their reason and can be copied.

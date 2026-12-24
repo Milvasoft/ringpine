@@ -250,6 +250,26 @@ public class ParserTests
 
     private static List<LogEvent> P(string s) => ClefParser.Parse(new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(s)));
 
+    [Theory]
+    [InlineData("""{"@mt":"[{ServiceName}] Started","ServiceName":"Dispatcher","AppName":"jobs-api"}""", "jobs-api", "", "[Dispatcher] Started")]
+    [InlineData("""{"@mt":"[{ServiceName}] Started","AppName":"jobs-api","ServiceName":"Dispatcher"}""", "jobs-api", "", "[Dispatcher] Started")]
+    [InlineData("""{"@mt":"{AppName} is ready","AppName":"jobs-api"}""", "jobs-api", "", "jobs-api is ready")]
+    [InlineData("""{"@mt":"Started","ServiceName":"jobs-api","AppName":"x"}""", "jobs-api", "", "Started")]
+    [InlineData("""{"@mt":"GET {Scheme}://{Host}{PathBase}{Path}{QueryString}","Scheme":"http","Host":"shop.example","PathBase":"","Path":"/a","QueryString":"","MachineName":"m1","Application":"shop"}""", "shop", "m1", "GET http://shop.example/a")]
+    public void A_name_inside_the_sentence_is_not_the_application(string line, string service, string host, string message)
+    {
+        var e = P(line)[0];
+        Assert.Equal((service, host, message), (e.Service, e.Host, e.Message));
+    }
+
+    [Fact]
+    public void Otlp_record_attributes_do_not_replace_the_resource()
+    {
+        var e = OtlpParser.ParseJson(new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes("""{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"shop"}}]},"scopeLogs":[{"logRecords":[{"body":{"stringValue":"a"},"attributes":[{"key":"ServiceName","value":{"stringValue":"Dispatcher"}},{"key":"Version","value":{"stringValue":"2"}},{"key":"Host","value":{"stringValue":"h"}}]}]}]}]}""")))[0];
+        Assert.Equal(("shop", "2", "h"), (e.Service, e.Version, e.Host));
+        Assert.Contains(e.Attributes, a => a is { Key: "ServiceName", Value: "Dispatcher" });
+    }
+
     [Fact]
     public void Clef_renders_template_and_formats()
     {

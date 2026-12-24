@@ -50,10 +50,25 @@ public sealed class LogEvent
         };
     }
 
+    /// <summary>Boş gelen alanlar saklanmaz; mesaj şablonunda yerleri boş kalsın diye adları tutulur.</summary>
+    internal List<string>? Blank;
+
+    /// <summary>Uygulamanın kimliği de, cümlenin içinde geçen bir değer de olabilen adlar. Noktalı standart adlar hep kimliktir.</summary>
+    internal static bool Ambiguous(string key) => key is "service" or "Service" or "Application" or "ServiceName" or "service_name" or "app" or "AppName" or "app_name" or "ApplicationName"
+        or "env" or "Env" or "Environment" or "EnvironmentName" or "host" or "Host" or "MachineName" or "hostname" or "version" or "Version" or "ApplicationVersion";
+
+    /// <summary>OTLP satırındaki alan: kaynağın bildirdiği kimliği ezmez, alan olarak kalır.</summary>
+    public void SetOnRecord(string key, string value)
+    {
+        if (value.Length > 0 && Ambiguous(key) && (key[0] is 's' or 'S' or 'a' or 'A' && !key.EndsWith("Version", StringComparison.Ordinal) ? Service != "unknown" : key[0] is 'e' or 'E' ? Env.Length > 0 : key[0] is 'h' or 'H' or 'M' ? Host.Length > 0 : Version.Length > 0))
+            Attributes.Add(new(key, value));
+        else Set(key, value);
+    }
+
     /// <summary>Bilinen alan adlarını ilgili kolona, kalanları özniteliklere yazar.</summary>
     public void Set(string key, string value)
     {
-        if (value.Length == 0) return;
+        if (value.Length == 0) { (Blank ??= []).Add(key); return; }
         switch (key)
         {
             case "service.name" or "service" or "Service" or "Application" or "ServiceName" or "service_name" or "app": Service = value; return;

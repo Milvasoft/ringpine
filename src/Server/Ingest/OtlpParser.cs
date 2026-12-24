@@ -135,7 +135,7 @@ public static class OtlpParser
                 case 2: severity = (int)p.Number(); break;
                 case 3: severityText = p.String(); break;
                 case 5: e.Message = AnyValue(p.Bytes()); break;
-                case 6: var kv = KeyValue(p.Bytes()); e.Set(kv.Key, kv.Value); break;
+                case 6: var kv = KeyValue(p.Bytes()); e.SetOnRecord(kv.Key, kv.Value); break;
                 case 9: e.TraceId = Convert.ToHexStringLower(p.Bytes()); break;
                 case 10: e.SpanId = Convert.ToHexStringLower(p.Bytes()); break;
                 case 11: observed = p.Number(); break;
@@ -242,7 +242,7 @@ public static class OtlpParser
                         var e = new LogEvent();
                         foreach (var a in resource) AddResource(e, a.Key, a.Value);
                         if (r.TryGetProperty("body", out var b)) e.Message = Any(b);
-                        foreach (var a in Items(r, "attributes")) { var kv = Pair(a); e.Set(kv.Key, kv.Value); }
+                        foreach (var a in Items(r, "attributes")) { var kv = Pair(a); e.SetOnRecord(kv.Key, kv.Value); }
                         e.TraceId = Str(r, "traceId").ToLowerInvariant() is { Length: > 0 } t ? t : e.TraceId;
                         e.SpanId = Str(r, "spanId").ToLowerInvariant() is { Length: > 0 } s ? s : e.SpanId;
                         Finish(e, Num(r, "timeUnixNano"), Num(r, "observedTimeUnixNano"), (int)Num(r, "severityNumber"), Str(r, "severityText"), scope, Str(r, "eventName"));

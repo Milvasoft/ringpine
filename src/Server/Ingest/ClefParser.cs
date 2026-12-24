@@ -57,6 +57,8 @@ public static class ClefParser
             }
         }
 
+        // Kimlik yalnızca cümlenin içinde geçiyorsa yine de "unknown"dan iyidir. İstek adresi olan {Host} makine adı sayılmaz.
+        if (e.Service == "unknown") foreach (var a in e.Attributes) if (a.Key is "ServiceName" or "Service" or "service" or "Application" or "service_name" or "app" or "AppName" or "app_name" or "ApplicationName") { e.Service = a.Value; break; }
         if (!hasMessage) e.Message = e.Template.Length > 0 ? Render(e.Template, e, renderings) : e.Exception.Length > 0 ? FirstLine(e.Exception) : "";
         return e;
     }
@@ -104,7 +106,14 @@ public static class ClefParser
     /// <summary>İç içe nesneleri noktalı anahtarlara açar; dizileri JSON metni olarak saklar.</summary>
     private static void Flatten(LogEvent e, string key, ref Utf8JsonReader r)
     {
-        if (r.TokenType != JsonTokenType.StartObject) { e.Set(key, Text(ref r)); return; }
+        if (r.TokenType != JsonTokenType.StartObject) 
+        {
+            var value = Text(ref r);
+            // "[{ServiceName}] Started" cümlesindeki ad anlatılan şeydir, satırı yazan uygulama değil
+            if (value.Length > 0 && LogEvent.Ambiguous(key) && Hole(e.Template, key)) e.Attributes.Add(new(key, value)); else e.Set(key, value);
+            return;
+        }
+
         while (r.Read() && r.TokenType == JsonTokenType.PropertyName)
         {
             var k = r.GetString()!;
@@ -138,9 +147,17 @@ public static class ClefParser
         return sb.ToString();
     }
 
+    private static bool Hole(string template, string name)
+    {
+        for (var i = template.IndexOf(name, StringComparison.Ordinal); i > 0; i = template.IndexOf(name, i + 1, StringComparison.Ordinal))
+            if (template[i - 1] is '{' or '@' or '$' && i + name.Length < template.Length && template[i + name.Length] is '}' or ':' or ',') return true;
+        return false;
+    }
+
     private static string? Find(LogEvent e, ReadOnlySpan<char> name)
     {
         foreach (var a in e.Attributes) if (name.SequenceEqual(a.Key)) return a.Value;
+        if (e.Blank is not null) foreach (var b in e.Blank) if (name.SequenceEqual(b)) return "";
         return name switch { "Service" or "Application" or "service" or "app" or "AppName" or "ApplicationName" => e.Service, "Version" or "version" => e.Version, "Host" or "host" or "MachineName" => e.Host, "Environment" or "env" or "Env" => e.Env, "TraceId" => e.TraceId, _ => null };
     }
 
