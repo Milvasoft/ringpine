@@ -300,7 +300,7 @@ Ringpine accepts what the Sentry SDKs send, so an app that uses one only needs a
 https://YOUR_SENDING_KEY@logs.example.com/1
 ```
 
-**Connect → Sentry SDK** shows it ready to paste for React Native, iOS, Android, Flutter, the browser and servers. The number at the end has no meaning.
+**Connect → Sentry SDK** shows it ready to paste for React Native, iOS, Android, Flutter, the browser and servers. The number at the end has no meaning. Keys created in the panel fit; a fixed key of your own (`RINGPINE_INGEST_KEY`) may hold only letters, digits and underscores here, because the JavaScript SDKs, React Native included, ignore an address with any other character in the key.
 
 - **Service and version** come from the release: `com.example.shop@2.4.0+42` is version `2.4.0+42` of the service `com.example.shop`. A key made for one service decides the service itself.
 - **Stored:** errors and crashes with breadcrumbs, device and user, messages, logs, transactions and spans (as traces), sessions, user feedback. **Not stored:** session replays, profiles, attachments such as screenshots, cron check-ins and metrics.
