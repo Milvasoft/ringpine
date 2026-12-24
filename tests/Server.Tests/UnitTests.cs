@@ -372,6 +372,32 @@ public class QueueTests : IDisposable
     public void Dispose() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
 
     [Fact]
+    public async Task Few_rows_wait_while_nobody_reads()
+    {
+        var readers = new Readers();
+        var s = S();
+        s.FlushQuietMs = 60_000;
+        await using var q = new DiskQueue(s, NullLogger<DiskQueue>.Instance, readers);
+        await q.AppendAsync("a"u8.ToArray(), 1, default, default);
+        await Task.Delay(400);
+        Assert.False(q.Sealed.TryPeek(out _));
+        readers.Seen(); // biri bakınca bekleyen satırlar hemen gider
+        Assert.Equal(1, (await q.Sealed.ReadAsync(new CancellationTokenSource(5000).Token)).Rows);
+        await q.AppendAsync("b"u8.ToArray(), 1, default, default);
+        Assert.Equal(1, (await q.Sealed.ReadAsync(new CancellationTokenSource(5000).Token)).Rows);
+    }
+
+    [Fact]
+    public async Task Many_rows_do_not_wait()
+    {
+        var s = S();
+        s.FlushQuietMs = 60_000;
+        await using var q = new DiskQueue(s, NullLogger<DiskQueue>.Instance, new Readers());
+        await q.AppendAsync(new byte[2 << 20], 1, default, default);
+        Assert.Equal(1, (await q.Sealed.ReadAsync(new CancellationTokenSource(5000).Token)).Rows);
+    }
+
+    [Fact]
     public async Task Acknowledged_rows_survive_restart_and_torn_tail_is_ignored()
     {
         var q = new DiskQueue(S(), NullLogger<DiskQueue>.Instance);

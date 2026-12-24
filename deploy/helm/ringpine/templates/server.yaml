@@ -113,6 +113,14 @@ spec:
             {{- include "rp.env" (dict "root" . "name" "RINGPINE_ADMIN_PASSWORD" "key" "admin-password" "optional" true) | nindent 12 }}
             {{- include "rp.env" (dict "root" . "name" "RINGPINE_INGEST_KEY" "key" "ingest-key" "optional" true) | nindent 12 }}
             {{- include "rp.env" (dict "root" . "name" "RINGPINE_AI_KEY" "key" "ai-key" "optional" true) | nindent 12 }}
+            {{- if .Values.small }}
+            {{- $own := .Values.server.env | default dict }}
+            {{- range $k, $v := dict "DOTNET_gcServer" "0" "DOTNET_GCConserveMemory" "7" "RINGPINE_SHIPPERS" "1" "RINGPINE_SEGMENT_MB" "6" "RINGPINE_MAX_BODY_MB" "8" "RINGPINE_MAX_INFLIGHT_MB" "64" }}
+            {{- if not (hasKey $own $k) }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.service.gelfPort }}
             - { name: RINGPINE_GELF_PORT, value: {{ int .Values.service.gelfPort | quote }} }
             {{- end }}

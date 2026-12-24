@@ -8,6 +8,15 @@ namespace LogServer.Ingest;
 /// <summary>Kuyruk veya disk dolu: istemci beklemeli ve yeniden denemeli (503).</summary>
 public sealed class QueueFullException(string message) : Exception(message);
 
+/// <summary>Loglara şu sıralar bakan var mı? Kimse bakmıyorken satırlar daha büyük partilerle yazılır; veritabanı boşuna çalışmaz.</summary>
+public sealed class Readers
+{
+    private const int Stays = 60_000;
+    private long _until = long.MinValue;
+    public void Seen() => Interlocked.Exchange(ref _until, Environment.TickCount64 + Stays);
+    public bool Here => Environment.TickCount64 < Interlocked.Read(ref _until);
+}
+
 /// <summary>
 /// Kalıcı giriş kuyruğu. <see cref="AppendAsync"/> yalnızca veri diske indikten (fsync) sonra tamamlanır; onay sözü buna dayanır.
 /// Aynı anda gelen istekler tek fsync'i paylaşır. Kapanan her dosya veritabanına tek parti olarak gider ve başarıyla yazılınca silinir.
@@ -28,6 +37,7 @@ public sealed class DiskQueue : IAsyncDisposable
     private readonly string _dir;
     private readonly Settings _s;
     private readonly ILogger _log;
+    private readonly Readers? _readers;
     private readonly Channel<Item> _in = Channel.CreateBounded<Item>(new BoundedChannelOptions(4096) { SingleReader = true });
     private readonly Channel<Segment> _sealed = Channel.CreateUnbounded<Segment>();
     private readonly Task _writer;
@@ -46,10 +56,11 @@ public sealed class DiskQueue : IAsyncDisposable
     public string RejectedDir => Path.Combine(_dir, "rejected");
 
     private readonly string _format;
-    public DiskQueue(Settings settings, ILogger<DiskQueue> log) : this(settings, log, "queue", RowWriter.Format) { }
+    public DiskQueue(Settings settings, ILogger<DiskQueue> log, Readers? readers = null) : this(settings, log, "queue", RowWriter.Format, readers) { }
 
-    public DiskQueue(Settings settings, ILogger<DiskQueue> log, string folder, string format)
+    public DiskQueue(Settings settings, ILogger<DiskQueue> log, string folder, string format, Readers? readers = null)
     {
+        _readers = readers;
         _format = format;
         _s = settings;
         _log = log;
@@ -120,6 +131,12 @@ public sealed class DiskQueue : IAsyncDisposable
         finally { Interlocked.Add(ref _pendingBytes, -data.Length); }
     }
 
+    /// <summary>Bundan küçük dosya az trafik sayılır; bekletilince parti büyür, veritabanı daha az birleştirme yapar.</summary>
+    private const int Little = 1 << 20;
+
+    /// <summary>Açık dosyanın en çok ne kadar bekleyeceği. Biri bakmaya başlayınca kısalır.</summary>
+    private int Hold(long length) => _s.FlushQuietMs > _s.FlushMs && length < Little && _readers?.Here != true ? _s.FlushQuietMs : _s.FlushMs;
+
     private async Task WriteLoop()
     {
         SafeFileHandle? file = null;
@@ -144,12 +161,13 @@ public sealed class DiskQueue : IAsyncDisposable
             {
                 if (batch.Count == 0 && !_in.Reader.TryPeek(out _))
                 {
-                    // Açık dosya varsa en çok FlushMs beklenir; yoksa veri gelene kadar uyunur
+                    // Açık dosya varsa süresi dolana kadar beklenir; yoksa veri gelene kadar uyunur
                     var wait = _in.Reader.WaitToReadAsync().AsTask();
-                    if (file is not null)
+                    while (file is not null && !wait.IsCompleted)
                     {
-                        var left = Math.Max(1, _s.FlushMs - (int)(Environment.TickCount64 - opened));
-                        if (await Task.WhenAny(wait, Task.Delay(left)) != wait) { Seal(); }
+                        var left = Hold(length) - (Environment.TickCount64 - opened);
+                        if (left <= 0) Seal();
+                        else await Task.WhenAny(wait, Task.Delay((int)Math.Min(left, Math.Max(1, _s.FlushMs)))); // arada bakan biri çıkmış olabilir
                     }
 
                     if (!await wait) break;
@@ -200,7 +218,7 @@ public sealed class DiskQueue : IAsyncDisposable
                 }
 
                 batch.Clear();
-                if (file is not null && (length >= _s.SegmentBytes || Environment.TickCount64 - opened >= _s.FlushMs)) Seal();
+                if (file is not null && (length >= _s.SegmentBytes || Environment.TickCount64 - opened >= Hold(length))) Seal();
             }
 
             Seal();

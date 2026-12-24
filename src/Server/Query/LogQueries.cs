@@ -54,10 +54,12 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
             if (left <= 0) return new(rows, Next(rows, limit), true, end);
             var start = end - size > from ? end - size : from;
             args["from"] = start; args["to"] = end;
+            var (before, asked) = (rows.Count, Environment.TickCount64);
             try { rows.AddRange(await _ch.Query($"SELECT {RowColumns} FROM {Db}.logs WHERE {InRange} AND ({where}) ORDER BY ts DESC, id DESC LIMIT {limit - rows.Count}", args, ct, left)); }
             catch (ClickHouseException e) when (e.TimedOut) { return new(rows, Next(rows, limit), true, end); }
             end = start;
-            size *= 4;
+            // Hemen boş dönen dilimden sonra daha büyük adım atılır; ağır aramada adım küçük kalır ki süre dolduğunda bulunanlar gösterilebilsin
+            size *= rows.Count == before && Environment.TickCount64 - asked < 150 ? 16 : 4;
         }
 
         return new(rows, Next(rows, limit), false, end);

@@ -1,0 +1,18 @@
+# A small machine: about 400 MB of memory instead of 2 GB, for up to a few thousand lines a second.
+#   docker compose -f docker-compose.yml -f deploy/compose.small.yml up -d
+# Leave the second file out to go back; the data stays the same.
+services:
+  server:
+    mem_limit: 384m
+    environment:
+      DOTNET_gcServer: 0
+      DOTNET_GCConserveMemory: 7
+      RINGPINE_SHIPPERS: 1
+      RINGPINE_SEGMENT_MB: 6
+      RINGPINE_MAX_BODY_MB: 8
+      RINGPINE_MAX_INFLIGHT_MB: 64
+  database:
+    mem_limit: 1g
+    volumes:
+      - ./deploy/clickhouse-small.xml:/etc/clickhouse-server/config.d/small.xml:ro
+      - ./deploy/clickhouse-small-users.xml:/etc/clickhouse-server/users.d/small.xml:ro

@@ -12,6 +12,7 @@ export default async function (ok, { port, opened }) {
   const admin = s.client(); await admin.login()
   const count = async (c, q = '', extra = '') => { const r = await c.get(`/search?limit=200&query=${encodeURIComponent(q)}${extra}`); return r.d.rows?.length ?? r }
   ok('upgrade: old lines are in the default project', (await count(admin, 'project = default')) === 2)
+  ok('upgrade: new lines get compressed text indexes', (await sql('SHOW CREATE TABLE projects.logs')).includes('text_index_posting_list_codec = \\\'bitpacking'), await sql('SHOW CREATE TABLE projects.logs'))
   ok('upgrade: old patterns survive', (await admin.get('/patterns')).d.find?.((p) => p.pattern_id === '77')?.total === '2', (await admin.get('/patterns')).d)
 
   // ---- proje ve anahtar

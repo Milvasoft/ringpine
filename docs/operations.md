@@ -237,6 +237,18 @@ Syslog and Fluent forward have their own ports and are off until you set one:
 - Forward confirms a chunk after it is on disk when the sender asks for it (`Require_ack_response`, `require_ack_response`). A chunk that arrives twice is stored once. Metrics and traces on this port are refused; send them over OpenTelemetry.
 - In `docker-compose.yml` remove the `#` before the port and set `SYSLOG_PORT` or `FORWARD_PORT`. In the Helm chart set `service.syslogPort` or `service.forwardPort`.
 
+## A small machine
+
+```bash
+docker compose -f docker-compose.yml -f deploy/compose.small.yml up -d
+```
+
+limits the server to 384 MB and the database to 1 GB; at rest both together use about 400 MB. In Kubernetes use `-f deploy/helm/ringpine/examples/small.yaml`. It suits up to a few thousand lines a second. Searches over long times are slower, one request may carry 8 MB, and everything else works the same. Leave the file out to go back; the data stays as it is.
+
+## How soon a line shows up
+
+A line is safe on disk before the sender gets its answer. It is written to the database at most one second later while somebody reads logs, in the interface, over the API or over MCP, or while many lines arrive. When nobody has looked for a minute and few lines come in, lines are collected for up to five seconds: the database then has less to merge. `RINGPINE_FLUSH_QUIET_MS` changes the five seconds; `0` always writes after one second. Setting `RINGPINE_FLUSH_MS` yourself fixes the time for both cases. A server with the role `ingest` always writes after one second, because it cannot see who reads.
+
 ## More than one server
 
 Servers share one database. Each keeps its own disk queue, so give each its own volume and the same `RINGPINE_SECRET_KEY`. Put a load balancer in front; no sticky sessions are needed.
@@ -273,7 +285,7 @@ What to know:
 helm install ringpine oci://ghcr.io/milvasoft/charts/ringpine --namespace logs --create-namespace
 ```
 
-or from a checkout, `helm install ringpine deploy/helm/ringpine`. The [values](../deploy/helm/ringpine/values.yaml) are commented; [examples/cluster.yaml](../deploy/helm/ringpine/examples/cluster.yaml) starts two shards with two replicas each, three keepers and two log servers.
+or from a checkout, `helm install ringpine deploy/helm/ringpine`. The [values](../deploy/helm/ringpine/values.yaml) are commented; [examples/cluster.yaml](../deploy/helm/ringpine/examples/cluster.yaml) starts two shards with two replicas each, three keepers and two log servers; [examples/small.yaml](../deploy/helm/ringpine/examples/small.yaml) is for a [small machine](#a-small-machine).
 
 The chart generates the admin password, the database password and the secret key once and keeps them on upgrades. Argo CD and other tools that only render the chart cannot keep them: create the secret yourself and set `existingSecret`.
 

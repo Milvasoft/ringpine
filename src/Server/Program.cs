@@ -30,7 +30,7 @@ builder.WebHost.ConfigureKestrel(k =>
     if (s.Ingests && grpcPort > 0) k.ListenAnyIP(grpcPort, o => o.Protocols = HttpProtocols.Http2);
 });
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Encoder = Json.Relaxed.Encoder);
-builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaStore>().AddSingleton<IngestStats>().AddSingleton<DiskQueue>().AddSingleton<SpanQueue>().AddSingleton<Pipeline>().AddSingleton<Usage>().AddSingleton<Protector>().AddSingleton<Activity>().AddSingleton<Sso>().AddSingleton<Saml>().AddSingleton<Sender>().AddSingleton<Notices>();
+builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaStore>().AddSingleton<IngestStats>().AddSingleton<Readers>().AddSingleton<DiskQueue>().AddSingleton<SpanQueue>().AddSingleton<Pipeline>().AddSingleton<Usage>().AddSingleton<Protector>().AddSingleton<Activity>().AddSingleton<Sso>().AddSingleton<Saml>().AddSingleton<Sender>().AddSingleton<Notices>();
 // Okuma sorguları isteği yapanın kapsamıyla kurulur; kapsam belirlenmemişse sorgu nesnesi hiç oluşmaz
 builder.Services.AddHttpContextAccessor().AddSingleton<ApiBook>().AddScoped<IncidentPacketBuilder>().AddScoped<Evidence>().AddScoped(p => new LogQueries(p.GetRequiredService<ClickHouse>(), p.GetRequiredService<IHttpContextAccessor>().HttpContext?.Items["scope"] as Scope ?? throw new InvalidOperationException("log queries need a scope")));
 builder.Services.AddSingleton<Bootstrap>().AddHostedService(p => p.GetRequiredService<Bootstrap>());

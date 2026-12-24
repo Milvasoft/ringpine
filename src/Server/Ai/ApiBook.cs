@@ -12,7 +12,7 @@ namespace LogServer.Ai;
 /// Sunucunun kendi uçları: MCP araçları bunları bulur ve ağa çıkmadan çağırır. Yetki, kapsam ve hata cevapları aynı <see cref="Guard"/>'dan geçer.
 /// Yeni uç eklenince araçlara kendiliğinden girer.
 /// </summary>
-public sealed class ApiBook(EndpointDataSource routes, IServiceScopeFactory scopes, MetaStore meta, ILogger<Guard> log)
+public sealed class ApiBook(EndpointDataSource routes, IServiceScopeFactory scopes, MetaStore meta, LogServer.Ingest.Readers readers, ILogger<Guard> log)
 {
     /// <param name="Person">Yalnızca oturum açmış kişi yapabilir.</param>
     /// <param name="Destroys">Geri alınamayan kayıp doğurabilir.</param>
@@ -28,6 +28,7 @@ public sealed class ApiBook(EndpointDataSource routes, IServiceScopeFactory scop
     private readonly EndpointDataSource _routes = routes;
     private readonly IServiceScopeFactory _scopes = scopes;
     private readonly MetaStore _meta = meta;
+    private readonly LogServer.Ingest.Readers _readers = readers;
     private readonly ILogger<Guard> _log = log;
     private List<Call>? _all;
 
@@ -164,7 +165,7 @@ public sealed class ApiBook(EndpointDataSource routes, IServiceScopeFactory scop
         c.Response.Body = answer;
         c.SetEndpoint(e);
         scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>().HttpContext = c;
-        try { await new Guard(e.RequestDelegate!, _meta, _log).Invoke(c); }
+        try { await new Guard(e.RequestDelegate!, _meta, _readers, _log).Invoke(c); }
         catch (BadHttpRequestException x) { return (x.StatusCode, x.Message); }
         catch (Bounded.Full) { return (413, "The answer is too large. Ask for less: a shorter time, a filter or a limit."); }
         await c.Response.CompleteAsync();

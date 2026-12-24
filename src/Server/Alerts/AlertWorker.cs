@@ -93,7 +93,8 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
 
     private async Task Threshold(Rule r, bool firing, CancellationToken ct)
     {
-        var to = DateTime.UtcNow;
+        // Yazılmayı bekleyen satırlar "az geldi" sayılmasın
+        var to = DateTime.UtcNow.AddMilliseconds(r.Kind.EndsWith("below", StringComparison.Ordinal) ? -_s.FlushQuietMs : 0);
         var from = to.AddMinutes(-r.Minutes);
         if (r.Measure is { } m)
         {

@@ -7,6 +7,9 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
+# true: settings for about 400 MB of memory. Use it with the smaller resources in examples/small.yaml.
+small: false
+
 server:
   replicas: 1             # every server keeps its own disk queue; more servers take more lines
   # Lines wait here while the database is away. The queue uses at most queueMaxMb of it.

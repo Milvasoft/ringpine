@@ -6,7 +6,7 @@ import { N, bucket, cleanup, dbPassword, report, root, s3Key, s3Secret, server, 
 
 const env = { ...process.env, DB_PASSWORD: dbPassword, TEST_S3_SECRET: s3Secret, COMPOSE_PROJECT_NAME: N.replace('features', 'cluster') }
 const compose = (...a) => execFileSync('docker', ['compose', '-f', join(root, 'docker-compose.yml'), '-f', join(root, 'deploy/compose.cluster.yml'), '-f', join(root, 'tests/cluster/ports.yml'), ...a], { encoding: 'utf8', env, cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
-const DB = { a: 18161, a2: 18162, b: 18163, b2: 18164 }, name = { a: 'database', a2: 'database-1b', b: 'database-2a', b2: 'database-2b' }, S3 = 18165
+const DB = { a: 18361, a2: 18362, b: 18363, b2: 18364 }, name = { a: 'database', a2: 'database-1b', b: 'database-2a', b2: 'database-2b' }, S3 = 18365
 const url = (k) => `http://localhost:${DB[k]}`, CLUSTER = `${url('a')},${url('a2')};${url('b')},${url('b2')}`
 const store = { BACKUP_S3_URL: `http://host.docker.internal:${S3}/backups/x`, BACKUP_S3_KEY: s3Key, BACKUP_S3_SECRET: s3Secret }
 const r = report('cluster'), { ok } = r, opened = []
@@ -18,7 +18,7 @@ try {
   compose('up', '-d', 'database', 'database-1b', 'database-2a', 'database-2b', 'keeper-1', 'keeper-2', 'keeper-3', 's3')
   await bucket('backups', S3)
   for (const p of Object.values(DB)) if (!(await until(async () => (await sql("SELECT count() FROM system.zookeeper WHERE path = '/'", p)) !== '', 90e3))) throw new Error('database did not start')
-  const s = await server('logs', 18166, { CLICKHOUSE_URL: CLUSTER, JANITOR_SECONDS: 1, SHIPPERS: 4, FLUSH_MS: 500, ...store }); opened.push(s)
+  const s = await server('logs', 18366, { CLICKHOUSE_URL: CLUSTER, JANITOR_SECONDS: 1, SHIPPERS: 4, FLUSH_MS: 500, ...store }); opened.push(s)
   const c = s.client(); await c.login()
   const hosts = async () => (await c.get('/system')).d.hosts, states = async () => (await hosts()).map((h) => h.state).join('')
 
@@ -117,14 +117,14 @@ try {
   await batch(10)
   ok('new lines arrive after the restore', await until(async () => (await total()) === kept + 60), [await total(), kept])
   await s.stop()
-  const one = await server('solo', 18167, { CLICKHOUSE_URL: url('a'), ...store }); opened.push(one)
+  const one = await server('solo', 18367, { CLICKHOUSE_URL: url('a'), ...store }); opened.push(one)
   const o = one.client(); await o.login()
   const moved = await restore(o, inc.name)
   const o2 = one.client(); await o2.login()
   ok('a cluster backup opens on a single server', moved?.status === 'done' && await until(async () => (await total(o2)) === kept + 50), [moved, await total(o2)])
   const single = await backup(o2)
   await one.stop()
-  const two = await server('second', 18168, { CLICKHOUSE_URL: CLUSTER, ...store }); opened.push(two)
+  const two = await server('second', 18368, { CLICKHOUSE_URL: CLUSTER, ...store }); opened.push(two)
   const w = two.client(); await w.login()
   const grown = await restore(w, single.name)
   const w2 = two.client(); await w2.login()

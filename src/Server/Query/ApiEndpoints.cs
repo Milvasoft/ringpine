@@ -210,7 +210,7 @@ public static class ApiEndpoints
     }
 
     /// <summary>Canlı akış (SSE). Sunucu veritabanını yoklar, böylece giriş ve sorgu ayrı makinelerdeyken de çalışır. Saniyede en çok 200 satır gönderir, fazlasını sayar.</summary>
-    private static async Task Tail(HttpContext c, LogQueries q, string? query)
+    private static async Task Tail(HttpContext c, LogQueries q, Readers readers, Settings s, string? query)
     {
         var ct = c.RequestAborted;
         QueryLang.Compile(query, []);
@@ -221,10 +221,11 @@ public static class ApiEndpoints
         // Numara giriş zamanını taşır; 10 saniyelik örtüşme, paralel yazımda geç inen satırı yakalar
         static ulong At(DateTimeOffset t) => (ulong)(t.ToUnixTimeMilliseconds() - 1_700_000_000_000) << 24;
         var sent = new HashSet<ulong>();
-        var after = At(DateTimeOffset.UtcNow.AddSeconds(-2));
+        var after = At(DateTimeOffset.UtcNow.AddSeconds(-2).AddMilliseconds(-s.FlushQuietMs)); // kimse bakmazken bekletilen satırlar da görünsün
         while (!ct.IsCancellationRequested)
         {
             const int max = 200;
+            readers.Seen();
             var rows = await q.Tail(query, after, max * 5, ct);
             var fresh = rows.Where(r => sent.Add(ulong.Parse(Str(r, "id")))).ToList();
             var skipped = Math.Max(0, fresh.Count - max);

@@ -25,6 +25,8 @@ public sealed class Settings
     public long MinFreeDiskBytes = 1L << 30;
     public int SegmentBytes = 24 << 20;
     public int FlushMs = 1000;
+    /// <summary>Az satır gelirken ve kimse bakmıyorken satırların veritabanına en geç ne kadar sonra gittiği. 0: hep <see cref="FlushMs"/>.</summary>
+    public int FlushQuietMs;
     public int Shippers = 2;
     public int MaxBodyBytes = 32 << 20;
     public long MaxInFlightBytes = 512L << 20;
@@ -104,6 +106,8 @@ public sealed class Settings
         x.MinFreeDiskBytes = L("MIN_FREE_DISK_MB", x.MinFreeDiskBytes >> 20) << 20;
         x.SegmentBytes = (int)L("SEGMENT_MB", x.SegmentBytes >> 20) << 20;
         x.FlushMs = (int)L("FLUSH_MS", x.FlushMs);
+        // Yalnızca giriş yapan sunucu, başka bir sunucudan loglara bakıldığını bilemez. Süreyi kendi seçen de onu bekler
+        x.FlushQuietMs = (int)Math.Clamp(L("FLUSH_QUIET_MS", x.Role == "all" && S("FLUSH_MS", "").Length == 0 ? 5000 : 0), 0, 60_000);
         x.Shippers = (int)Math.Clamp(L("SHIPPERS", x.Shippers), 1, 16);
         x.MaxBodyBytes = (int)L("MAX_BODY_MB", x.MaxBodyBytes >> 20) << 20;
         x.MaxInFlightBytes = L("MAX_INFLIGHT_MB", x.MaxInFlightBytes >> 20) << 20;

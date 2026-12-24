@@ -6,11 +6,12 @@ using Microsoft.AspNetCore.Http.Features;
 namespace LogServer;
 
 /// <summary>Yetki ve ortak hata cevapları. Giriş uçları kendi anahtar denetimini yapar. Yetkisi yazılmamış uç kapalıdır.</summary>
-public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> log)
+public sealed class Guard(RequestDelegate next, MetaStore meta, LogServer.Ingest.Readers readers, ILogger<Guard> log)
 {
     public const string Cookie = "session";
     private readonly RequestDelegate _next = next;
     private readonly MetaStore _meta = meta;
+    private readonly LogServer.Ingest.Readers _readers = readers;
     private readonly ILogger<Guard> _log = log;
 
     public async Task Invoke(HttpContext c)
@@ -53,6 +54,7 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, ILogger<Guard> l
             var reads = actor.Scope(Perm.Logs);
             if (project.Length > 0) { c.Items["project"] = project = Project.Stored(project); reads = reads.Within(project); }
             c.Items["scope"] = reads;
+            _readers.Seen();
         }
 
         try { await _next(c); }

@@ -372,10 +372,25 @@ public static class Schema
             h.Complete();
         }));
 
+        await Pack(ch, s, ct);
         await Shared(ch, s, s.Database, ct);
 
         var saved = (await ch.Query($"SELECT value AS v FROM {s.Database}.meta FINAL WHERE kind = 'setting' AND key = 'retention' AND deleted = 0", null, ct)).FirstOrDefault();
         await ApplyRetention(ch, s, saved.ValueKind == System.Text.Json.JsonValueKind.Object ? System.Text.Json.JsonSerializer.Deserialize<Retention>(saved.GetProperty("v").GetString()!)! : Retention.Default(s), ct);
+    }
+
+    /// <summary>
+    /// Metin dizinleri sıkıştırılır; diskin yarısı onlardır. Tablo ayarı olduğu için eski kurulumda da anında geçer: yazılmış satırların dizini
+    /// olduğu gibi okunur, yeniler ve birleştirilenler küçülür. Ayarı tanımayan veritabanında dizinler eskisi gibi kalır.
+    /// </summary>
+    private static async Task Pack(ClickHouse ch, Settings s, CancellationToken ct)
+    {
+        const string Name = "text_index_posting_list_codec";
+        foreach (var h in ch.Hosts.Where(h => !ch.Cluster || h.State > 0)) // kopyalanan tabloda da her sunucunun ayarı kendinedir
+        {
+            var known = await ch.Read(h, $"SELECT position(create_table_query, '{Name}') AS n FROM system.tables WHERE database = {{db:String}} AND name = 'logs' AND EXISTS (SELECT 1 FROM system.merge_tree_settings WHERE name = '{Name}')", new Dictionary<string, object> { ["db"] = s.Database }, 20, ct);
+            if (known.Count > 0 && LogServer.Query.LogQueries.Num(known[0], "n") == 0) await ch.Run(h, $"ALTER TABLE {s.Database}.logs MODIFY SETTING {Name} = 'bitpacking'", ct);
+        }
     }
 
     /// <summary>Soğuk depo, veritabanında "tiered" adlı bir saklama düzeni tanımlıysa vardır.</summary>

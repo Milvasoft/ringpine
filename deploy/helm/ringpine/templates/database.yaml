@@ -10,6 +10,10 @@ metadata:
   labels: {{- include "rp.labels" . | nindent 4 }}
 data:
   logs.xml: | {{- .Files.Get "files/clickhouse.xml" | nindent 4 }}
+  {{- if .Values.small }}
+  small.xml: | {{- .Files.Get "files/clickhouse-small.xml" | nindent 4 }}
+  small-users.xml: | {{- .Files.Get "files/clickhouse-small-users.xml" | nindent 4 }}
+  {{- end }}
   {{- if .Values.cold.s3.url }}
   cold.xml: |
     <clickhouse>
@@ -93,7 +97,7 @@ spec:
       labels: {{- include "rp.labels" $ | nindent 8 }}
         app.kubernetes.io/component: database
         shard: "{{ $s }}"
-      annotations: { checksum/config: {{ toJson (list $db.shards $db.replicas $.Values.keeper.replicas $.Values.cold.s3 $.Chart.AppVersion) | sha256sum }} }
+      annotations: { checksum/config: {{ toJson (list $db.shards $db.replicas $.Values.keeper.replicas $.Values.cold.s3 $.Values.small $.Chart.AppVersion) | sha256sum }} }
     spec:
       automountServiceAccountToken: false
       {{- with $.Values.imagePullSecrets }}
@@ -134,6 +138,10 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /var/lib/clickhouse }
             - { name: config, mountPath: /etc/clickhouse-server/config.d/logs.xml, subPath: logs.xml }
+            {{- if $.Values.small }}
+            - { name: config, mountPath: /etc/clickhouse-server/config.d/small.xml, subPath: small.xml }
+            - { name: config, mountPath: /etc/clickhouse-server/users.d/small.xml, subPath: small-users.xml }
+            {{- end }}
             {{- if $.Values.cold.s3.url }}
             - { name: config, mountPath: /etc/clickhouse-server/config.d/cold.xml, subPath: cold.xml }
             {{- end }}

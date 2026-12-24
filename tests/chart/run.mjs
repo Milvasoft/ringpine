@@ -38,16 +38,17 @@ try {
     execFileSync('docker', ['exec', '-i', `${K}-control-plane`, 'ctr', '-n=k8s.io', 'images', 'import', '--local', '--platform', 'linux/' + (process.arch === 'arm64' ? 'arm64' : 'amd64'), '-'], { input: execFileSync('docker', ['save', i], { maxBuffer: 2 ** 31 - 1 }), stdio: ['pipe', 'ignore', 'pipe'], maxBuffer: 1 << 26 })
 
   helm('install', 'ringpine', '/chart', '-n', 'one', '--create-namespace', '--wait', '--timeout', '5m', ...small)
-  let c = await open('one', 18171)
+  let c = await open('one', 18371)
   ok('one server and one database', c.signedIn && (await c.send(50)) && await until(async () => (await c.count()) === 50))
   const before = [secret('one', 'secret-key'), secret('one', 'db-password')].join()
-  helm('upgrade', 'ringpine', '/chart', '-n', 'one', '--wait', '--timeout', '5m', ...small, '--set', 'server.env.RINGPINE_FLUSH_MS=300')
-  c = await open('one', 18171)
+  helm('upgrade', 'ringpine', '/chart', '-n', 'one', '--wait', '--timeout', '5m', '-f', '/chart/examples/small.yaml', ...small, '--set', 'server.env.RINGPINE_FLUSH_MS=300')
+  c = await open('one', 18371)
   ok('an upgrade keeps passwords and lines', [secret('one', 'secret-key'), secret('one', 'db-password')].join() === before && c.signedIn && await until(async () => (await c.count()) === 50))
+  ok('the small installation takes its settings', kube('-n', 'one', 'exec', 'ringpine-0', '--', 'printenv', 'RINGPINE_SHIPPERS').trim() === '1' && kube('-n', 'one', 'exec', 'ringpine-database-0-0', '--', 'sh', '-c', `clickhouse-client -u "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" -q "SELECT getSetting('max_threads'), (SELECT value FROM system.server_settings WHERE name = 'max_server_memory_usage')"`).trim() === '2\t700000000')
   helm('uninstall', 'ringpine', '-n', 'one', '--wait')
 
   helm('install', 'ringpine', '/chart', '-n', 'many', '--create-namespace', '--wait', '--timeout', '8m', ...small, '-f', '/chart/examples/cluster.yaml')
-  c = await open('many', 18172)
+  c = await open('many', 18372)
   let sent = 0
   for (let i = 0; i < 12; i++) { if (await c.send(20)) sent += 20; await sleep(400) }
   ok('two shards with two replicas', c.signedIn && await until(async () => (await c.count()) === sent) && (await c.get('/system')).hosts.map((h) => h.state).join('') === '2222', await c.get('/system').then((s) => s.hosts))

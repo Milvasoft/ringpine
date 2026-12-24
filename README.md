@@ -52,7 +52,7 @@ A diagnosis is a suggestion: read it and run your tests. [How it works and what 
 
 ## Start
 
-You need Docker and about 2 GB of free memory.
+You need Docker and about 2 GB of free memory. With less, use the settings for [a small machine](docs/operations.md#a-small-machine).
 
 ```bash
 docker compose up -d
@@ -175,6 +175,7 @@ The server reads more settings as `RINGPINE_*` variables; the list is in [Settin
 | `RINGPINE_ROLE` | `all` | `ingest` or `query` splits the work over several servers that share one database |
 | `RINGPINE_QUEUE_MAX_MB` | 10240 | Size of the disk queue |
 | `RINGPINE_SHIPPERS` | 2 | Parallel writers to the database |
+| `RINGPINE_FLUSH_QUIET_MS` | 5000 | How long lines are [collected](docs/operations.md#how-soon-a-line-shows-up) while nobody reads logs |
 | `RINGPINE_MASK_PERSONAL` | on | Masking of e-mail addresses, phone, card, IBAN and Turkish ID numbers. Passwords and tokens are always masked |
 | `RINGPINE_ALERT_SECONDS` | 30 | How often alert rules are checked |
 | `RINGPINE_PATTERN_RETENTION_DAYS` | 400 | How long "first seen" is remembered |

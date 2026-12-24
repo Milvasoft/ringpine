@@ -2,6 +2,13 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- A little less disk, 1 to 6 percent depending on the lines: the text indexes are compressed. Existing installations switch by themselves; lines already written shrink when the database merges them.
+- A search that finds nothing takes fewer steps.
+- While nobody reads logs and few lines arrive, lines are written every five seconds instead of every second, so the database works less. `RINGPINE_FLUSH_QUIET_MS` changes it.
+- New settings for a small machine, about 400 MB of memory: `deploy/compose.small.yml`, and `examples/small.yaml` in the Helm chart.
+
 ## 0.9.0
 
 - **Diagnose** on an error, a log line, a trace and the Incident page: AI combines logs, the failing request, calls between services, CPU, memory and disk of the servers, uptime checks, alerts, deploys, metrics and the source code. It answers with the cause, the evidence in order of time, what to do now and later, and a code fix as a patch. It replaces "Explain with AI" in the interface; `POST /api/ai/explain` stays.

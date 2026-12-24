@@ -1,13 +1,13 @@
 # Denemede sunucu kapsayıcı dışında çalışır; veritabanlarına bu kapılardan ulaşır
 services:
-  database: { ports: ["127.0.0.1:18161:8123"], extra_hosts: ["host.docker.internal:host-gateway"] }
-  database-1b: { ports: ["127.0.0.1:18162:8123"], extra_hosts: ["host.docker.internal:host-gateway"] }
-  database-2a: { ports: ["127.0.0.1:18163:8123"], extra_hosts: ["host.docker.internal:host-gateway"] }
-  database-2b: { ports: ["127.0.0.1:18164:8123"], extra_hosts: ["host.docker.internal:host-gateway"] }
+  database: { ports: ["127.0.0.1:18361:8123"], extra_hosts: ["host.docker.internal:host-gateway"] }
+  database-1b: { ports: ["127.0.0.1:18362:8123"], extra_hosts: ["host.docker.internal:host-gateway"] }
+  database-2a: { ports: ["127.0.0.1:18363:8123"], extra_hosts: ["host.docker.internal:host-gateway"] }
+  database-2b: { ports: ["127.0.0.1:18364:8123"], extra_hosts: ["host.docker.internal:host-gateway"] }
   s3:
     image: chrislusf/seaweedfs:4.54
     command: server -dir=/data -s3 -volume.max=50 -master.volumeSizeLimitMB=128
     environment: { AWS_ACCESS_KEY_ID: testkey, AWS_SECRET_ACCESS_KEY: "${TEST_S3_SECRET}" }
-    ports: ["18165:8333"]
+    ports: ["18365:8333"]
     volumes: [s3:/data]
 volumes: { s3: {} }

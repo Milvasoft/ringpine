@@ -56,10 +56,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The chart carries a copy, because Helm cannot read files outside its own folder.
-      - run: cmp deploy/clickhouse.xml deploy/helm/ringpine/files/clickhouse.xml
+      - run: for f in clickhouse clickhouse-small clickhouse-small-users; do cmp deploy/$f.xml deploy/helm/ringpine/files/$f.xml || exit 1; done
       - run: helm lint deploy/helm/ringpine
       - run: helm template ringpine deploy/helm/ringpine > /dev/null
       - run: helm template ringpine deploy/helm/ringpine -f deploy/helm/ringpine/examples/cluster.yaml > /dev/null
+      - run: helm template ringpine deploy/helm/ringpine -f deploy/helm/ringpine/examples/small.yaml > /dev/null
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: |
