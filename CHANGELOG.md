@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.9.0
 
 - **Diagnose** on an error, a log line, a trace and the Incident page: AI combines logs, the failing request, calls between services, CPU, memory and disk of the servers, uptime checks, alerts, deploys, metrics and the source code. It answers with the cause, the evidence in order of time, what to do now and later, and a code fix as a patch. It replaces "Explain with AI" in the interface; `POST /api/ai/explain` stays.
 - Ringpine can read the code of a linked repository on GitHub, GitLab, Bitbucket and Azure DevOps with a read-only token. Reading by AI is off until you switch it on for a repository. Nothing is ever written to it, and files that usually hold secrets are not read.
