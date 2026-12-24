@@ -88,6 +88,15 @@ Create a read key under **Connect → AI agents**, then:
 claude mcp add --transport http ringpine http://localhost:8080/mcp --header "Authorization: Bearer YOUR_READ_KEY"
 ```
 
+Two [skills](plugin/skills) teach the agent the rest: how to connect an application, and in which order to look for the cause of an error. In Claude Code:
+
+```bash
+claude plugin marketplace add Milvasoft/ringpine --sparse .claude-plugin plugin
+claude plugin install ringpine@ringpine
+```
+
+Other agents: `npx skills add Milvasoft/ringpine`.
+
 Ask "what broke since the last deploy?". Grouping and comparison are ordinary code; no AI runs on your server. The optional **Explain with AI** button sends the masked packet to the AI provider you set up, only when you press it. That can be Anthropic, any OpenAI-compatible service, or a model on your own server; see [AI](docs/operations.md#ai).
 
 ## Users and single sign-on

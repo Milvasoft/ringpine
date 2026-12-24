@@ -1,0 +1,9 @@
+{
+  "name": "ringpine",
+  "version": "1.0.0",
+  "description": "Connect applications to a Ringpine log server and find out what broke",
+  "author": { "name": "Milvasoft" },
+  "homepage": "https://github.com/Milvasoft/ringpine",
+  "repository": "https://github.com/Milvasoft/ringpine",
+  "license": "Apache-2.0"
+}

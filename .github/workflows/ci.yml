@@ -26,6 +26,7 @@ jobs:
       - run: npm run build
         working-directory: ui
       - run: node tools/check-map.mjs
+      - run: node tools/check-skills.mjs
       - run: dotnet test tests/Server.Tests -c Release
 
   # Each suite starts its own databases in Docker and drives a real server.

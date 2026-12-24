@@ -1,0 +1,12 @@
+{
+  "name": "ringpine",
+  "description": "Skills for the Ringpine log server",
+  "owner": { "name": "Milvasoft" },
+  "plugins": [
+    {
+      "name": "ringpine",
+      "source": "./plugin",
+      "description": "Connect applications to a Ringpine log server and find out what broke"
+    }
+  ]
+}
