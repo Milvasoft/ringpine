@@ -121,12 +121,22 @@ export function conditions(q: string): string[] {
   }
   return [...out, q.slice(from).trim()].filter(Boolean)
 }
-const sameFilter = (a: string, b: string) => a.replace(/\s*(!?=)\s*/, ' $1 ') === b
+const spaced = (f: string) => f.replace(/\s*(!?=)\s*/, ' $1 '), sameFilter = (a: string, b: string) => spaced(a) === spaced(b)
 export const hasFilter = (q: string, f: string) => conditions(q).some((x) => sameFilter(x, f))
-/** Sorguda zaten olan koşul ikinci kez eklenmez. */
-export const addFilter = (q: string, f: string) => { const l = conditions(q); return !l.length ? f : l.some((x) => sameFilter(x, f)) ? q.trim() : l.length === 1 && /\bor\b/i.test(q) ? `(${q.trim()}) and ${f}` : `${q.trim()} and ${f}` }
+/** "a = b" ile "a != b", "has(a)" ile "not has(a)" birbirinin tersidir. */
+const opposite = (f: string) => { const m = /^([^\s!="()]+) (!?=) /.exec(f); return m ? `${m[1]} ${m[2] === '=' ? '!=' : '='} ${f.slice(m[0].length)}` : f.startsWith('not has(') ? f.slice(4) : f.startsWith('has(') ? `not ${f}` : '' }
+/** Sorguda zaten olan koşul ikinci kez eklenmez; tersi varsa onun yerine geçer. */
+export const addFilter = (q0: string, f: string) => { const no = opposite(f), q = no && hasFilter(q0, no) ? removeFilter(q0, no) : q0, l = conditions(q); return !l.length ? f : l.some((x) => sameFilter(x, f)) ? q.trim() : l.length === 1 && /\bor\b/i.test(q) ? `(${q.trim()}) and ${f}` : `${q.trim()} and ${f}` }
 /** Varsa çıkarır, yoksa ekler. */
-export const toggleFilter = (q: string, f: string) => (hasFilter(q, f) ? conditions(q).filter((x) => !sameFilter(x, f)).join(' and ') : addFilter(q, f))
+export const toggleFilter = (q: string, f: string) => (hasFilter(q, f) ? removeFilter(q, f) : addFilter(q, f))
+export const removeFilter = (q: string, f: string) => conditions(q).filter((x) => !sameFilter(x, f)).join(' and ')
+/** Sorgudaki hariç tutmalar: alan, değer ve koşulun kendisi. Değeri boş olan, alanı olmayan satırları dışarıda bırakır. */
+export function exclusions(q: string): { k: string; v: string; f: string }[] {
+  return conditions(q).flatMap((f) => {
+    const m = /^([\p{L}_@][\p{L}\p{N}_.\-]*)\s*!=\s*(?:"((?:\\.|[^"\\])*)"|([^\s"()]+))$/u.exec(f), h = /^has\(([^()]+)\)$/.exec(f)
+    return m ? [{ k: m[1], v: m[2]?.replace(/\\(.)/g, '$1') ?? m[3], f }] : h ? [{ k: h[1], v: '', f }] : []
+  })
+}
 /** Tarayıcı panoyu yalnızca https ve localhost'ta açar; iç ağda http ile kurulan sunucuda eski yola düşülür. */
 export async function copy(text: string) {
   if (navigator.clipboard) try { return await navigator.clipboard.writeText(text) } catch { /* izin yok: eski yol */ }

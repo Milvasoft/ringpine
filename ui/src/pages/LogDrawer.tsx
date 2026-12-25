@@ -2,7 +2,7 @@ import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ago, t, clock, date, day, num, when } from '../i18n'
 import { copy, go, qs, quote, useApi, useLocation, useMedia, useStored, type Log } from '../lib'
 import { useArrivals } from '../motion'
-import { Bar, Drawer, Err, Icon, Link, Lv, ProjectTag, Tabs, useToast } from '../ui'
+import { Bar, Drawer, Err, Icon, Link, Lv, Menu, ProjectTag, Tabs, useToast } from '../ui'
 import { cell, LogHead } from './LogView'
 import { HostLine } from './HostLine'
 import { ShareButton } from './Share'
@@ -37,7 +37,7 @@ const record = (l: Log): Json => ({
   properties: Object.fromEntries(Object.entries(l.attrs).map(([k, v]) => [k, typed(v)])),
 })
 
-interface Props { log: Log; onFilter?: (f: string) => void; onPick?: (l: Log) => void }
+interface Props { log: Log; onFilter?: (f: string) => void; /** Kart Loglar sayfasındaysa: satırın kendisi listeden çıkarılabilir. */ hides?: boolean; onPick?: (l: Log) => void }
 /** Geniş ekranda listenin yanında duran kart. Liste açık kalır; başka satıra tıklayınca kart ona geçer. */
 function LogCard({ onClose, ...p }: Props & { onClose: () => void }) {
   const [out, setOut] = useState(false)
@@ -49,7 +49,7 @@ export function WithLog({ log, onPick, onFilter, className = '', min = 1180, chi
   const wide = useMedia(`(min-width: ${min}px)`), { params } = useLocation(), box = useRef<HTMLDivElement>(null), [width, setWidth] = useStored('log-card-width', 0)
   // Loglar dışındaki sayfalarda süzgeç, Loglar sayfasını o süzgeçle açar
   const search = (f: string) => { const age = Date.now() - Date.parse(log!.ts); go('/logs' + qs({ q: f, from: params.get('from') ?? (age < 864e5 ? '24h' : age < 6048e5 ? '7d' : '30d'), to: params.get('to') })) }
-  const p = log && { log, onPick, onFilter: onFilter ?? search, onClose: () => { const b = box.current; if (b?.querySelector('.cardside')?.contains(document.activeElement)) b.querySelector<HTMLElement>('.log.on, .line.on, tr.on')?.focus(); onPick(null) } }
+  const p = log && { log, onPick, onFilter: onFilter ?? search, hides: !!onFilter, onClose: () => { const b = box.current; if (b?.querySelector('.cardside')?.contains(document.activeElement)) b.querySelector<HTMLElement>('.log.on, .line.on, tr.on')?.focus(); onPick(null) } }
   return <div ref={box} className={`split ${className}${log && wide ? ' picked' : ''}`} style={width ? { '--card': `${width}px` } as CSSProperties : undefined} onKeyDown={(e) => { if (e.key === 'Escape' && wide && !(e.target as HTMLElement).closest('[role=dialog]')) box.current?.querySelector<HTMLElement>('.cardside [data-tour="log-close"]')?.click() }}>
     {children}
     {p && (wide ? <div className="cardside"><Grip box={box} width={width} onChange={setWidth} /><LogCard {...p} /></div> : <Drawer onClose={p.onClose} title={t('details')}><Body {...p} /></Drawer>)}
@@ -89,27 +89,29 @@ export function LogRows({ rows, live = false, sel, onPick, cols = [], view = '' 
   })}</div>
 }
 
-function Body({ log, onFilter, onPick, close }: Props & { close?: ReactNode }) {
+function Body({ log, onFilter, hides, onPick, close }: Props & { close?: ReactNode }) {
   const [tab, setTab] = useState('details')
   return <>
     <div className="row logtabs"><div className="grow"><Tabs value={tab} onChange={setTab} items={[{ id: 'details', label: t('detail'), tour: 'log-tab-details' }, { id: 'json', label: 'JSON', tour: 'log-tab-json' }, { id: 'trace', label: 'Trace', tour: 'log-tab-trace' }, { id: 'context', label: t('context'), tour: 'log-tab-context' }]} /></div>{close}</div>
     <div className="logbody" key={log.id + tab}>
-      {tab === 'details' ? <Details log={log} onFilter={onFilter} /> : tab === 'json' ? <JsonBox value={record(log)} tour="log-copy-json" /> : tab === 'trace' ? <Chain log={log} onPick={onPick} /> : <Context log={log} onPick={onPick} />}
+      {tab === 'details' ? <Details log={log} onFilter={onFilter} hides={hides} /> : tab === 'json' ? <JsonBox value={record(log)} tour="log-copy-json" /> : tab === 'trace' ? <Chain log={log} onPick={onPick} /> : <Context log={log} onPick={onPick} />}
     </div>
   </>
 }
+/** Hariç tutulan kalıpların metni: süzgeçte yalnızca numara durur. */
+export const nameOf = new Map<string, string>()
 function Actions({ k, name, v, onFilter }: { k: string; name: string; v: string; onFilter?: (f: string) => void }) {
   const toast = useToast()
   return <span className="row nowrap acts">
-    {onFilter && <><button className="btn ghost small icon" aria-label={`${t('onlyThis')}: ${name}`} title={t('onlyThis')} onClick={() => onFilter(`${k} = ${quote(v)}`)}><Icon n="plus" s={13} /></button><button className="btn ghost small icon" aria-label={`${t('notThis')}: ${name}`} title={t('notThis')} onClick={() => onFilter(`${k} != ${quote(v)}`)}><Icon n="minus" s={13} /></button></>}
+    {onFilter && <><button className="btn ghost small icon" aria-label={`${t('onlyThis')}: ${name}`} title={t('onlyThis')} onClick={() => onFilter(`${k} = ${quote(v)}`)}><Icon n="plus" s={13} /></button><button className="btn ghost small icon not" aria-label={`${t('notThis')}: ${name}`} title={t('notThis')} onClick={() => onFilter(`${k} != ${quote(v)}`)}><Icon n="exclude" s={13} /><span>{t('notThis')}</span></button></>}
     <button className="btn ghost small icon" aria-label={`${t('copy')}: ${name}`} title={t('copy')} onClick={() => copy(v).then(() => toast(t('copied')))}><Icon n="copy" s={13} /></button>
   </span>
 }
-function Details({ log, onFilter }: Props) {
+function Details({ log, onFilter, hides }: Props) {
   const main: [string, string, string][] = ([['service', t('service'), log.service], ['env', t('env'), log.env], ['host', t('host'), log.host], ['version', t('version'), log.version], ['commit', t('commit'), log.commit], ['trace_id', 'TraceId', log.trace_id], ['span_id', 'SpanId', log.span_id], ['exception_type', t('exceptionType'), log.exception_type]] as [string, string, string][]).filter((x) => x[2])
   const attrs = Object.entries(log.attrs).filter(([k]) => !HIDDEN.has(k))
   return <>
-    <div className="stack" style={{ gap: 9 }}><div className="row"><span lang="en" className={`badge ${log.level}`}>{log.level}</span><span className="faint">{ago(log.ts)}</span><ProjectTag id={log.project} /><span className="grow" />{/^(warn|error|fatal)$/.test(log.level) && <DiagnoseButton small primary={false} tour="log-diagnose" subject={{ log: log.id }} />}<ShareButton small tour="log-share" body={{ kind: 'log', id: log.id }} /></div><h2 className="logtitle">{log.message}</h2></div>
+    <div className="stack" style={{ gap: 9 }}><div className="row wrap cardtop"><span lang="en" className={`badge ${log.level}`}>{log.level}</span><span className="faint">{ago(log.ts)}</span><ProjectTag id={log.project} /><span className="row nowrap">{hides && onFilter && <Menu className="btn small" label={t('notThis')} icon="exclude" tour="log-exclude" items={[{ label: t('notLikeThis'), note: log.template || log.message, tour: 'log-exclude-pattern', run: () => { nameOf.set(log.pattern_id, log.template || log.message); onFilter(`pattern != ${log.pattern_id}`) } }, log.service ? { label: t('service'), note: log.service, tour: 'log-exclude-service', run: () => onFilter(`service != ${quote(log.service)}`) } : null, { label: t('level'), note: log.level, tour: 'log-exclude-level', run: () => onFilter(`level != ${log.level}`) }].filter((x) => x !== null)} />}{/^(warn|error|fatal)$/.test(log.level) && <DiagnoseButton small primary={false} tour="log-diagnose" subject={{ log: log.id }} />}<ShareButton small tour="log-share" body={{ kind: 'log', id: log.id }} /></span></div><h2 className="logtitle">{log.message}</h2></div>
     {log.host && <HostLine hosts={[log.host]} project={log.project} at={log.ts} />}
     <dl className="props">
       <div><dt>{t('time')}</dt><dd className="mono">{date(log.ts)} {clock(log.ts)}</dd><Actions k="time" name={t('time')} v={log.ts} /></div>

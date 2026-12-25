@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LogHistogram } from '../chart'
 import { num, t, tErr, when, type Key } from '../i18n'
-import { addFilter, api, hasFilter, qs, quote, scope, setParams, toggleFilter, useApi, useLocation, useRange, useScope, useStored, type ApiError, type Deploy, type Histogram, type Log } from '../lib'
+import { addFilter, api, exclusions, hasFilter, qs, quote, removeFilter, scope, setParams, toggleFilter, useApi, useLocation, useRange, useScope, useStored, type ApiError, type Deploy, type Histogram, type Log } from '../lib'
 import { RangePicker } from '../range'
 import { useCan } from '../me'
 import { Bar, Empty, Err, Icon, Link, Menu, useDismiss } from '../ui'
 import { CompareButton } from './Compare'
-import { LogRows, WithLog } from './LogDrawer'
+import { LogRows, nameOf, WithLog } from './LogDrawer'
 import { JumpButton, useLogView, ViewButton } from './LogView'
 import { Saved } from './Saved'
 import { useAi } from '../ai'
@@ -64,9 +64,10 @@ export function Logs() {
         {can('logs.export') && !live && <Menu className="btn icon" label={t('download')} icon="download" tour="logs-download" hide disabled={!!error || !rows.length} items={[{ label: 'CSV', note: t('csvNote'), href: file('csv'), tour: 'logs-download-csv' }, { label: 'NDJSON', note: t('ndjsonNote'), href: file('ndjson'), tour: 'logs-download-ndjson' }]}><p className="faint savednone">{t('downloadLimit')}</p></Menu>}
         <button className="btn only-s" aria-expanded={showFacets} onClick={() => setShowFacets(!showFacets)}><Icon n="filter" />{t('filters')}</button>
       </div>
+      <Excluded q={q} range={range} />
       {error && error.position === undefined && <Err e={error} retry={() => setTick(tick + 1)} />}
       <WithLog className="explorer" log={sel} onPick={setSel} onFilter={filter}>
-        <aside className={'facets' + (showFacets ? ' open' : '')} aria-label={t('filters')}><Facets range={range} q={q} onPick={(f) => setParams({ q: toggleFilter(q, f) || null })} /></aside>
+        <aside className={'facets' + (showFacets ? ' open' : '')} aria-label={t('filters')}><Facets range={range} q={q} onPick={(f) => setParams({ q: toggleFilter(q, f) || null })} onHide={filter} /></aside>
         <div className="stack grow">
           {!live && !hist.error && <div className="card body" style={{ minHeight: 206 }}>{hist.data && <LogHistogram h={hist.data} marks={deploys.data?.map((d) => ({ at: Date.parse(d.time), label: `${d.service} ${d.version}` }))} onRange={(a, b) => setParams({ from: new Date(a).toISOString(), to: new Date(b).toISOString() })} />}</div>}
           {live && skipped > 0 && <div className="note warn" role="status">{num(skipped)} {t('skipped')}</div>}
@@ -135,16 +136,27 @@ function Painted({ q }: { q: string }) {
   return <>{out}{q.slice(at)}</>
 }
 
-function Facets({ range, q, onPick }: { range: { from: string; to: string }; q: string; onPick: (f: string) => void }) {
+/** Hariç tutulanlar, tek tek geri alınabilen etiketler olarak. */
+function Excluded({ q, range }: { q: string; range: { from: string; to: string } }) {
+  const list = exclusions(q)
+  return list.length ? <div className="row wrap excluded" role="group" aria-label={t('excluded')}><span className="faint">{t('excluded')}</span>{list.map((x) => { const name = SIDE.includes(x.k) || x.k === 'pattern' ? t((x.k === 'pattern' ? 'openPattern' : x.k) as Key) : x.k; return <span key={x.f} className="tag chip"><span className="faint">{name}</span><span className="cut">{x.k === 'pattern' ? <PatternName id={x.v} range={range} /> : x.v || t('empty')}</span><button type="button" aria-label={`${t('clearFilter')}: ${name} ${x.v}`} title={t('clearFilter')} onClick={() => setParams({ q: removeFilter(q, x.f) || null })}><Icon n="close" s={13} /></button></span> })}</div> : null
+}
+function PatternName({ id, range }: { id: string; range: { from: string; to: string } }) {
+  const known = nameOf.get(id), r = useApi<{ patterns: { template: string }[] }>(known || !/^\d+$/.test(id) ? null : `/patterns/${id}` + qs(range)), text = known ?? r.data?.patterns[0]?.template ?? id
+  return <span title={text}>{text}</span>
+}
+
+const SIDE = ['level', 'service', 'env', 'version', 'host']
+function Facets({ range, q, onPick, onHide }: { range: { from: string; to: string }; q: string; onPick: (f: string) => void; onHide: (f: string) => void }) {
   const [open, setOpen] = useStored<string[]>('facets', ['level', 'service'])
   const fields = useApi<{ k: string }[]>('/fields' + qs(range))
-  const all = ['level', 'service', 'env', 'version', 'host', ...(fields.data ?? []).map((f) => f.k).slice(0, 12)]
-  return <>{all.map((f) => { const o = open.includes(f); return <div className="facet" key={f}><button aria-expanded={o} onClick={() => setOpen(o ? open.filter((x) => x !== f) : [...open, f])}><span className="chev"><Icon n="right" s={14} /></span><span className="cut">{['level', 'service', 'env', 'version', 'host'].includes(f) ? t(f as Key) : f}</span></button>{o && <FacetValues f={f} range={range} q={q} onPick={onPick} />}</div> })}</>
+  const all = [...SIDE, ...(fields.data ?? []).map((f) => f.k).slice(0, 12)]
+  return <>{all.map((f) => { const o = open.includes(f); return <div className="facet" key={f}><button aria-expanded={o} onClick={() => setOpen(o ? open.filter((x) => x !== f) : [...open, f])}><span className="chev"><Icon n="right" s={14} /></span><span className="cut">{SIDE.includes(f) ? t(f as Key) : f}</span></button>{o && <FacetValues f={f} range={range} q={q} onPick={onPick} onHide={onHide} />}</div> })}</>
 }
-function FacetValues({ f, range, q, onPick }: { f: string; range: { from: string; to: string }; q: string; onPick: (f: string) => void }) {
+function FacetValues({ f, range, q, onPick, onHide }: { f: string; range: { from: string; to: string }; q: string; onPick: (f: string) => void; onHide: (f: string) => void }) {
   const r = useApi<{ v: string; n: string }[]>('/group' + qs({ field: f, query: q, ...range, limit: 10 }))
   if (r.error) return <p className="faint" style={{ padding: '0 8px 10px' }}>{r.error.position !== undefined ? '' : tErr(r.error)}</p>
   if (r.data && !r.data.length) return <p className="faint" style={{ padding: '0 8px 10px' }}>{t('none')}</p>
   const sum = Math.max(1, (r.data ?? []).reduce((s, x) => s + Number(x.n), 0))
-  return <ul>{r.data?.map((x) => { const cond = x.v ? `${f} = ${quote(x.v)}` : `not has(${f})`, on = hasFilter(q, cond); return <li key={x.v}><button className="fv" aria-pressed={on} style={{ '--p': Number(x.n) / sum } as React.CSSProperties} title={t(on ? 'clearFilter' : 'onlyThis')} onClick={() => onPick(cond)}>{f === 'level' && <i className={`dot ${x.v}`} />}<span className="grow cut">{x.v || t('empty')}</span><span>{num(x.n)}</span>{on && <Icon n="close" s={13} />}</button></li> })}</ul>
+  return <ul>{r.data?.map((x) => { const cond = x.v ? `${f} = ${quote(x.v)}` : `not has(${f})`, on = hasFilter(q, cond); return <li key={x.v}><button className="fv" aria-pressed={on} style={{ '--p': Number(x.n) / sum } as React.CSSProperties} title={t(on ? 'clearFilter' : 'onlyThis')} onClick={() => onPick(cond)}>{f === 'level' && <i className={`dot ${x.v}`} />}<span className="grow cut">{x.v || t('empty')}</span><span>{num(x.n)}</span>{on && <Icon n="close" s={13} />}</button>{!on && <button className="btn ghost small icon hide" aria-label={`${t('notThis')}: ${x.v || t('empty')}`} title={t('notThis')} onClick={() => onHide(x.v ? `${f} != ${quote(x.v)}` : `has(${f})`)}><Icon n="exclude" s={14} /></button>}</li> })}</ul>
 }

@@ -2,6 +2,10 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- Logs: **Exclude** in the filter list, on each field of a line and on the line itself (lines like this one, its service, its level). What is excluded shows above the list; one click brings it back.
+
 ## 0.11.0
 
 - **PromQL**: the Prometheus query API under `/api/v1`, so Grafana can use Ringpine as a Prometheus data source. It covers all metrics, also those from OpenTelemetry. [How](docs/operations.md#prometheus-and-promql)

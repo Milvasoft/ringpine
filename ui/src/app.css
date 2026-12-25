@@ -217,3 +217,9 @@ td.any, .settings td:first-child { min-width: 190px; } .link.plain { color: var(
 .proof { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; } .proof li { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 12px; line-height: 1.5; overflow-wrap: anywhere; } .proof.plain li { grid-template-columns: minmax(0, 1fr); } .proof.plain li > .faint { display: none; } .proof b { font-weight: 600; }
 .patch { border-radius: 10px; background: var(--well); overflow: hidden; } .patch > .row { padding: 8px 12px; background: var(--fill2); font-size: 13px; } .patch pre { margin: 0; padding: 8px 0; min-width: max-content; font: 12.5px/1.6 var(--mono); } .patch pre span { display: block; padding: 0 12px; } .patch .add { background: var(--accent-fill); } .patch .del { background: var(--error-soft); } .patch .at { color: var(--faint); }
 @media (max-width: 640px) { .proof li { grid-template-columns: 1fr; gap: 2px; } }
+/* Hariç tutma: soldaki değerlerde ve alanlarda düğme, üstte geri alınabilen etiketler */
+.facet li { position: relative; display: flex; align-items: center; } .facet li .fv { flex: 1; min-width: 0; } .facet li .hide { width: 28px; height: 28px; flex: none; color: var(--soft); }
+.acts .not span { display: none; }
+.cardtop { gap: 8px; } .cardtop > .faint { white-space: nowrap; } .cardtop > .row { margin-left: auto; flex: none; }
+.excluded { gap: 6px; font-size: 13px; } .excluded .chip { gap: 6px; max-width: min(100%, 420px); min-width: 0; }
+@media (hover: hover) { .facet li .hide { position: absolute; right: 2px; top: 2px; width: 24px; height: 24px; border-radius: 5px; background: var(--raised); opacity: 0; } .facet li:hover .hide, .facet li .hide:focus-visible { opacity: 1; } .acts .btn.small.icon.not { width: auto; padding: 0 6px; gap: 4px; } .acts .not span { display: inline; } }
