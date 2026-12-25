@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.12.1
 
 - Git accounts: suggestions tell a front end, an API and a worker apart. General words in a project's name (`ShopApp`) and environment or number in a service's name (`shop-worker-test-01`) no longer mislead them.
 - PromQL: `sum`, `count`, `avg`, `min`, `max` and `present_over_time` over long ranges are added up in the database instead of reading every sample. Questions about 30 days answer faster and no longer reach the 10 million sample limit.
