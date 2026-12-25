@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.12.2
 
 - Deploys: a pipeline that only builds (CI next to a CD) or publishes packages is no longer suggested as a deploy.
 - Code: the repository of a service that was linked through a Git account can be changed. The form had locked it.
