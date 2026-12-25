@@ -18,6 +18,8 @@ export default async function (ok, { port, opened }) {
   ok('short rules delete only their lines', await until(async () => (await count("level = 'debug' AND project = '' AND ts < now() - 86400")) === 0 && (await count("service = 'noisy-1'")) === 0), [await count("level = 'debug' AND project = ''"), await count("service = 'noisy-1'")])
   await add(10, 35, 'error', 'api')
   ok('everything else stays', (await count("level = 'error'")) === 110 && (await count("project = 'shop'")) === 50 && (await count("level = 'debug' AND ts > now() - 86400")) === 40)
+  const loose = await sql(`SELECT name FROM system.tables WHERE database = 'retention' AND engine LIKE '%MergeTree' AND NOT (create_table_query LIKE '%fsync_after_insert = 1%' AND create_table_query LIKE '%fsync_part_directory = 1%' AND create_table_query LIKE '%min_compressed_bytes_to_fsync_after_merge = 1%')`)
+  ok('every table writes through to the disk before a line leaves the queue', loose.trim() === '' && Number(await sql(`SELECT count() FROM system.tables WHERE database = 'retention' AND engine LIKE '%MergeTree'`)) > 20, loose)
   const ddl = await sql('SHOW CREATE TABLE retention.logs'), mddl = await sql('SHOW CREATE TABLE retention.metrics')
   ok('table keeps the longest rule', ddl.includes('toIntervalDay(90)') && mddl.includes('toIntervalDay(10)'), ddl.slice(-300))
   ok('late lines inside the longest rule keep their time', (await s.send([{ '@t': new Date(Date.now() - 60 * 864e5).toISOString(), '@mt': 'late error', '@l': 'Error', service: 'api' }])).status === 201 && await until(async () => (await count("message = 'late error' AND ts < now() - 86400 * 59")) === 1))

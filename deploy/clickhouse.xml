@@ -17,6 +17,7 @@
   <query_metric_log remove="1"/>
   <asynchronous_insert_log remove="1"/>
   <blob_storage_log remove="1"/>
+  <opentelemetry_span_log remove="1"/>
   <session_log remove="1"/>
   <background_schedule_pool_log remove="1"/>
 </clickhouse>

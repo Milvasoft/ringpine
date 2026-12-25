@@ -437,14 +437,28 @@ public static class Schema
         }
     }
 
+    /// <summary>
+    /// Veritabanı "yazdım" deyince kuyruktaki kopya silinir; satır o anda diskte değilse makine birden kapanınca kaybolur.
+    /// Tablo ayarıdır: veritabanının kendi dosyalarına dokunmadan her kurulumda ve eski tablolarda geçerli olur.
+    /// </summary>
+    private static async Task Durable(ClickHouse ch, DbHost h, string db, CancellationToken ct)
+    {
+        string[] on = ["fsync_after_insert = 1", "fsync_part_directory = 1", "min_compressed_bytes_to_fsync_after_merge = 1"];
+        foreach (var t in await ch.Read(h, "SELECT name, create_table_query AS q FROM system.tables WHERE database = {db:String} AND engine LIKE '%MergeTree'", new Dictionary<string, object> { ["db"] = db }, 20, ct))
+        {
+            var missing = on.Where(x => !t.GetProperty("q").GetString()!.Contains(x, StringComparison.Ordinal)).ToArray();
+            if (missing.Length > 0) await ch.Run(h, $"ALTER TABLE {db}.{t.GetProperty("name").GetString()} MODIFY SETTING {string.Join(", ", missing)}", ct);
+        }
+    }
+
     /// <summary>Soğuk depo, veritabanında "tiered" adlı bir saklama düzeni tanımlıysa vardır.</summary>
     public static async Task<bool> HasCold(ClickHouse ch, CancellationToken ct) => (await ch.Query("SELECT 1 AS x FROM system.storage_policies WHERE policy_name = 'tiered' AND volume_name = 'cold' LIMIT 1", null, ct)).Count > 0;
 
-    /// <summary>Süre ayarı değiştiyse mevcut tablolara uygulanır.</summary>
+    /// <summary>Diske yazma ayarı ve değiştiyse süre, mevcut tablolara uygulanır.</summary>
     public static async Task ApplyRetention(ClickHouse ch, Settings s, Retention r, CancellationToken ct)
     {
         var cold = await HasCold(ch, ct);
-        foreach (var h in ch.Hosts.Where(h => !ch.Cluster || h.State > 0)) await ApplyRetention(ch, h, s, r, cold, ct);
+        foreach (var h in ch.Hosts.Where(h => !ch.Cluster || h.State > 0)) { await Durable(ch, h, s.Database, ct); await ApplyRetention(ch, h, s, r, cold, ct); }
     }
 
     // Kopyalanan tabloda süreyi ilk sunucu değiştirir, diğerleri aynısını almış olur; saklama düzeni ise her sunucuda ayrı ayarlanır

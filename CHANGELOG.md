@@ -2,6 +2,11 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- Storage: data the server has accepted now survives a sudden power loss of the database machine. Before, up to the last 30 seconds could be lost. Existing tables get the setting on the next start.
+- Database: ClickHouse's own trace table is turned off; it had no time limit. This needs the new `deploy/clickhouse.xml`.
+
 ## 0.12.3
 
 - Notifications: mark all as read and clear all. Clearing empties only your own list; the alert history stays. Opening the bell no longer marks everything as read, opening a notification marks that one.
