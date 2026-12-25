@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.10.0
 
 - The text indexes are compressed. The gain depends on the lines: a few percent of the disk at best, nothing when most words are unique numbers and ids. Existing installations switch by themselves; lines already written shrink when the database merges them.
 - A search that finds nothing takes fewer steps.
