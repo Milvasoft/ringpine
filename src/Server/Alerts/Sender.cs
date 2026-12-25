@@ -250,6 +250,8 @@ public sealed class Sender(MetaStore meta, Protector protector, Notices notices,
                     ("disk", _) => L($"The database disk is {d.Detail} full", $"Veritabanı diski %{d.Detail.TrimEnd('%')} dolu", $"数据库磁盘已用 {d.Detail}", $"Le disque de la base est plein à {d.Detail}"),
                     ("backup", _) => L("The backup failed", "Yedek alınamadı", "备份失败", "La sauvegarde a échoué"),
                     ("quota", _) => L($"The API key {d.Detail} reached its limit", $"{d.Detail} anahtarı sınırına ulaştı", $"API 密钥 {d.Detail} 已达到限额", $"La clé API {d.Detail} a atteint sa limite"),
+                    ("code_account", _) => L($"The git account {d.Detail} no longer accepts its token", $"{d.Detail} git hesabı anahtarı artık kabul etmiyor", $"Git 账户 {d.Detail} 不再接受其令牌", $"Le compte git {d.Detail} n’accepte plus son jeton"),
+                    ("code_token", _) => L($"The token of a git account ends soon: {d.Detail}", $"Git hesabının anahtarı yakında bitiyor: {d.Detail}", $"Git 账户的令牌即将到期：{d.Detail}", $"Le jeton d’un compte git expire bientôt : {d.Detail}"),
                     ("rejected", _) => L("The database refused some lines", "Veritabanı bazı satırları kabul etmedi", "数据库拒绝了部分日志行", "La base de données a refusé des lignes"),
                     _ => L($"A notification could not be sent: {d.Rule}", $"Bildirim gönderilemedi: {d.Rule}", $"通知发送失败：{d.Rule}", $"Une notification n’a pas pu être envoyée : {d.Rule}"),
                 };

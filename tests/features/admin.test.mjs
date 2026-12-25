@@ -123,7 +123,9 @@ export default async function (ok, { port, opened }) {
   // ---- giriş kuralları
   const now = (await a.get('/settings/security')).d, policy = (b) => a.put('/settings/security', { secondStep: '', roles: [], minPassword: 10, sessionHours: 336, networks: [], forward: false, ...b })
   ok('nobody can lock themselves out', (await policy({ networks: ['192.0.2.0/24'] })).d.error === 'network_lockout')
-  ok('the own network is accepted', (await policy({ networks: [now.ip] })).s === 204 && (await a.get('/users')).s === 200)
+  // localhost bir istekte IPv4'e, ötekinde IPv6'ya gidebilir; ikisi de bu bilgisayardır
+  const home = await policy({ networks: [now.ip, '127.0.0.1', '::1'] }), people = await a.get('/users')
+  ok('the own network is accepted', home.s === 204 && people.s === 200, [now.ip, home, people.s])
   await call('/Users/' + jane.d.id, 'PATCH', { Operations: [{ op: 'replace', value: { active: true } }] })
   await policy({ secondStep: 'everyone', minPassword: 14 })
   const w = s.client(); await w.login('jane@example.com', 'jane-password-2')

@@ -8,6 +8,7 @@ async function fake(port) {
   f.http = createServer(async (q, r) => {
     let b = ''; for await (const c of q) b += c
     if (f.down) { r.writeHead(500); return r.end('down') }
+    if (q.method !== 'POST') { r.writeHead(405); return r.end() } // makinedeki başka bir program kapıyı yoklayabilir
     const x = JSON.parse(b), sys = x.messages[0].content, last = x.messages.at(-1), asked = x.messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n')
     f.seen.push({ url: q.url, raw: b, body: x }); f.keys.push(q.headers.authorization ?? '')
     if (f.slow) await new Promise((d) => setTimeout(d, f.slow))

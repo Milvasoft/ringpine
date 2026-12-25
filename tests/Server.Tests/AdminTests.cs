@@ -408,7 +408,7 @@ public class AdminTests
         await using var app = b.Build();
         app.UseRouting();
         IngestEndpoints.Map(app); ApiEndpoints.Map(app); AccessEndpoints.Map(app); PolicyEndpoints.Map(app); Passkeys.Map(app); Scim.Map(app); ConfigFile.Map(app); ApiDoc.Map(app); AlertEndpoints.Map(app); Reports.Map(app); RetentionEndpoints.Map(app); Workspace.Map(app);
-        LogServer.Processing.ProcessingEndpoints.Map(app); LogServer.Monitors.MonitorEndpoints.Map(app); LogServer.Apm.ApmEndpoints.Map(app); LogServer.Trackers.TrackerDesk.Map(app); LogServer.Sources.CodeLinks.Map(app); LogServer.Sources.SourceMaps.Map(app); LogServer.Sources.IssueDetail.Map(app); LogServer.Sources.DeployHooks.Map(app);
+        LogServer.Processing.ProcessingEndpoints.Map(app); LogServer.Monitors.MonitorEndpoints.Map(app); LogServer.Apm.ApmEndpoints.Map(app); LogServer.Trackers.TrackerDesk.Map(app); LogServer.Sources.CodeLinks.Map(app); LogServer.Sources.CodeAccounts.Map(app); LogServer.Sources.SourceMaps.Map(app); LogServer.Sources.IssueDetail.Map(app); LogServer.Sources.DeployHooks.Map(app);
 #pragma warning disable ASP0014
         app.UseEndpoints(_ => { });
 #pragma warning restore ASP0014

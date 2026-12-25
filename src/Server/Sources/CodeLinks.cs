@@ -18,6 +18,8 @@ public sealed record PathRule(string From, string To);
 public sealed record Repo(string Project, string Service, string Kind, string Url, string Branch, string Template, PathRule[] Paths, string Token = "", bool Ai = false)
 {
     public string Key => $"{Project}|{Service}";
+    /// <summary>Hesaptan bağlandıysa hesabın kimliği; anahtar o zaman hesaptan gelir ve burada durmaz.</summary>
+    public string Account { get; init; } = "";
 }
 
 /// <summary>Stack satırlarından kaynak koda bağlantı.</summary>
@@ -29,7 +31,16 @@ public sealed partial class CodeLinks(MetaStore meta)
     [GeneratedRegex(@"^https?://[^/{}\s@]+/")] private static partial Regex Start();
     [GeneratedRegex(@"^[A-Za-z]:")] private static partial Regex Drive();
 
-    public async Task<List<Repo>> All(CancellationToken ct) => [.. (await _meta.List("repo", ct)).Select(x => x.Value.Deserialize<Repo>()!)];
+    internal static async Task<List<CodeAccount>> Accounts(MetaStore m, CancellationToken ct) => [.. (await m.List("account", ct)).Select(x => x.Value.Deserialize<CodeAccount>()!)];
+    /// <summary>Bütün depo kayıtları. Hesaptan bağlanmış olanların anahtarı hesabınkidir.</summary>
+    public async Task<List<Repo>> All(CancellationToken ct)
+    {
+        var all = (await _meta.List("repo", ct)).Select(x => x.Value.Deserialize<Repo>()!).ToList();
+        if (!all.Exists(r => r.Account.Length > 0)) return all;
+        var tokens = (await Accounts(_meta, ct)).ToDictionary(a => a.Id, a => a.Token);
+        return [.. all.Select(r => r.Account.Length > 0 ? r with { Token = tokens.GetValueOrDefault(r.Account, "") } : r)];
+    }
+
     public static Repo? For(List<Repo> all, string project, string service) => all.FirstOrDefault(r => r.Project == project && r.Service == service) ?? all.FirstOrDefault(r => r.Project == project && r.Service.Length == 0);
 
     /// <summary>Yolun depodaki karşılığı. Sunucudaki tam yol hiçbir kurala uymuyorsa null: yanlış bağlantı, bağlantı olmamasından kötüdür.</summary>
@@ -103,10 +114,11 @@ public sealed partial class CodeLinks(MetaStore meta)
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/settings/repos", async (CodeLinks x, CancellationToken ct) => Results.Json((await x.All(ct)).OrderBy(r => r.Project).ThenBy(r => r.Service).Select(r => new { project = Project.Shown(r.Project), r.Service, r.Kind, r.Url, r.Branch, r.Template, r.Paths, hasToken = r.Token.Length > 0, r.Ai }))).Need(Perm.Settings);
+        app.MapGet("/api/settings/repos", async (CodeLinks x, CancellationToken ct) => Results.Json((await x.All(ct)).OrderBy(r => r.Project).ThenBy(r => r.Service).Select(r => new { project = Project.Shown(r.Project), r.Service, r.Kind, r.Url, r.Branch, r.Template, r.Paths, hasToken = r.Token.Length > 0, r.Ai, r.Account }))).Need(Perm.Settings);
         app.MapPost("/api/settings/repos/test", async (MetaStore m, CodeReader reader, Protector p, RepoRequest r, CancellationToken ct) =>
         {
             var x = await Next(m, p, r, ct);
+            if (x.Account.Length > 0) x = x with { Token = (await Accounts(m, ct)).FirstOrDefault(a => a.Id == x.Account)?.Token ?? "" };
             if (!CodeReader.Supports(x.Kind)) throw new ArgumentException("repo_kind");
             try { var (name, branch, files) = await reader.Test(x, ct); return Results.Json(new { ok = true, name, branch, files }); }
             catch (CodeException e) { return Results.Json(new { ok = false, error = e.Message }); }
@@ -132,7 +144,10 @@ public sealed partial class CodeLinks(MetaStore meta)
     private static async Task<Repo> Next(MetaStore m, Protector p, RepoRequest r, CancellationToken ct)
     {
         var project = Known(m, r.Project);
-        return Read(r, project, (await m.Get("repo", $"{project}|{AccessEndpoints.Text(r.Service, 200)}", ct))?.Deserialize<Repo>(), p.Protect);
+        var old = (await m.Get("repo", $"{project}|{AccessEndpoints.Text(r.Service, 200)}", ct))?.Deserialize<Repo>();
+        var x = Read(r, project, old, p.Protect);
+        // Hesabın anahtarı yalnızca hesabın deposuna gider; adres ya da anahtar değişince kayıt hesaptan ayrılır
+        return old is { Account.Length: > 0 } && r.Token is null && x.Kind == old.Kind && x.Url == old.Url ? x with { Account = old.Account } : x;
     }
 
     internal static string Known(MetaStore m, string? project) => Project.Stored(project ?? "") is var p && m.Projects.Any(x => x.Id == p) ? p : throw new ArgumentException("project_unknown");

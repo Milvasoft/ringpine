@@ -63,7 +63,7 @@ curl -f "$RINGPINE_URL/api/deploys" -H "X-Api-Key: $RINGPINE_KEY" -H "Content-Ty
   -d "{\"service\":\"checkout\",\"version\":\"$VERSION\",\"commit\":\"$COMMIT\"}"
 ```
 
-If the application writes a version, `version` must be exactly the same. If it writes none, a server from 0.7.0 on puts the reported version on its new lines. GitHub, GitLab and Azure DevOps can also report deploys by webhook, without a step in the pipeline: **Settings → Code and deploys → Deploy webhooks**.
+If the application writes a version, `version` must be exactly the same. If it writes none, a server from 0.7.0 on puts the reported version on its new lines. GitHub, GitLab and Azure DevOps can also report deploys by webhook, without a step in the pipeline: **Settings → Code and deploys → Deploy sources**.
 
 For minified JavaScript, copy [tools/upload-sourcemaps.mjs](https://github.com/Milvasoft/ringpine/blob/master/tools/upload-sourcemaps.mjs) (one file, no dependencies) into the project and run it after the build, with the service and version of the log lines:
 

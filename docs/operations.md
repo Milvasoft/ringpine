@@ -421,9 +421,28 @@ Add the repository of a service under **Settings → Code and deploys → Reposi
 - The link uses the commit of the recorded deploy of that version, otherwise the branch you enter.
 - Stack traces often have the path of the build machine. Replace its start: `/app/` with `src/Shop/`, for example. A full path that no rule matches gets no link.
 
+## All repositories with one token
+
+With many repositories, connect the account instead: **Settings → Code and deploys → Connect account**. An account is an Azure DevOps organization, a GitHub organization or user, a GitLab group or user, or a Bitbucket workspace. The name is enough; for a server of your own, enter the address.
+
+| Host | Token | For deploys, also |
+|---|---|---|
+| Azure DevOps | personal access token for the organization, *Code: Read* | *Build: Read* |
+| GitHub | fine-grained token for all repositories, *Contents: Read-only* | *Actions: Read-only* |
+| GitLab | group access token, role Reporter, `read_api` and `read_repository` | nothing |
+| Bitbucket | workspace access token, *Repositories: Read* | *Pipelines: Read* |
+
+- **Matching.** Every service that sent logs in the last 30 days and has no repository is listed. The server first looks for the repository that contains the commit the service runs, then compares names. When it is unsure it leaves the choice to you. Nothing is linked before you confirm. Azure DevOps finds a commit only by its full hash.
+- **AI** may not read the code until you switch it on, for all selected repositories at once or for one later.
+- **The token** can read every repository of the account, so give it no other right. It is stored encrypted, sent only to that host and never shown again. A new token is entered once and serves all services.
+- The repository list is read every hour. When the host refuses the token, and a week before the end of the lifetime you entered, the alert rule for server problems tells you.
+- **Disconnecting** keeps the addresses, so links to code lines go on working. Reading code and recording deploys stop.
+
+**Deploys from pipelines.** Under **Deploy sources**, the pipelines of the linked repositories are listed with a suggestion: which services each one deploys, and where. Check those that deploy and save. The latest successful run is recorded at once, later ones within a few minutes; no webhook and no public address are needed. The version is the first seven characters of the commit, the time is the start of the run. Pull request builds do not count. If a webhook reports the same deploy, it is recorded once.
+
 ## Deploys from GitHub, GitLab and Azure DevOps
 
-Instead of a step in CI, a webhook can record deploys. Create it under **Settings → Code and deploys → Deploy webhooks**; the page gives the address, the secret (shown once) and the events to choose. `/hooks/deploy/…` must be reachable from there. Requests without the right signature or token are refused.
+Instead of a step in CI, a webhook can record deploys. Create it under **Settings → Code and deploys → Deploy sources**; the page gives the address, the secret (shown once) and the events to choose. `/hooks/deploy/…` must be reachable from there. Requests without the right signature or token are refused.
 
 - **What counts as a deploy:** a published release, a deployment that succeeded, or a GitHub workflow or GitLab pipeline that succeeded, if you enter its name.
 - **Version:** the tag, or the first seven characters of the commit when there is no tag. It must be the version that your services write in their logs, or they write none: see below.

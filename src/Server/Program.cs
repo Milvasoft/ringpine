@@ -41,8 +41,8 @@ ApiDoc.Add(builder.Services);
 builder.Services.AddSingleton<Passkeys>();
 if (s.Queries) builder.Services.AddHostedService<ActivityForward>();
 builder.Services.AddSingleton<Backups>().AddSingleton<Issues>();
-builder.Services.AddSingleton<LogServer.Sources.SourceMaps>().AddSingleton<LogServer.Sentry.Symbols>().AddSingleton<LogServer.Sentry.Uploads>().AddSingleton<LogServer.Sources.CodeLinks>().AddSingleton<LogServer.Sources.CodeReader>().AddSingleton<LogServer.Sources.Stacks>().AddSingleton<LogServer.Sources.IssueLog>().AddSingleton<LogServer.Sources.Commits>();
-if (s.Queries) builder.Services.AddHostedService<LogServer.Sources.SourcesJanitor>();
+builder.Services.AddSingleton<LogServer.Sources.SourceMaps>().AddSingleton<LogServer.Sentry.Symbols>().AddSingleton<LogServer.Sentry.Uploads>().AddSingleton<LogServer.Sources.CodeLinks>().AddSingleton<LogServer.Sources.CodeReader>().AddSingleton<LogServer.Sources.Stacks>().AddSingleton<LogServer.Sources.IssueLog>().AddSingleton<LogServer.Sources.Commits>().AddSingleton<LogServer.Sources.CodeAccounts>();
+if (s.Queries) builder.Services.AddHostedService<LogServer.Sources.SourcesJanitor>().AddHostedService<LogServer.Sources.CodeAccountWorker>();
 builder.Services.AddSingleton<Duty>().AddSingleton<Reports>().AddSingleton<LogServer.Trackers.TrackerDesk>().AddHostedService<NotifyWorker>();
 builder.Services.AddSingleton<AiService>().AddSingleton<AiAlerts>();
 builder.Services.AddSingleton<LogServer.Processing.Processor>();
@@ -106,6 +106,7 @@ if (s.Queries)
     LogServer.Sentry.Uploads.Map(app);
     LogServer.Sentry.AppHealth.Map(app);
     LogServer.Sources.CodeLinks.Map(app);
+    LogServer.Sources.CodeAccounts.Map(app);
     LogServer.Sources.Stacks.Map(app);
     LogServer.Sources.IssueDetail.Map(app);
     LogServer.Sources.DeployHooks.Map(app);

@@ -67,6 +67,7 @@ async function model(port) {
   const f = { out: '', seen: [], text: false }
   f.http = createServer(async (q, r) => {
     let b = ''; for await (const c of q) b += c
+    if (q.method !== 'POST') { r.writeHead(405); return r.end() }
     const x = JSON.parse(b); f.seen.push(x)
     r.writeHead(200, { 'content-type': 'text/event-stream' })
     const send = (delta, finish_reason = null) => r.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`)

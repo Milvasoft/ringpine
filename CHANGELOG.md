@@ -2,6 +2,11 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- **Git accounts**: connect an Azure DevOps organization, a GitHub organization, a GitLab group or a Bitbucket workspace once, with one read-only token. All its repositories come along; services are matched with them by the commit they run or by name, and you confirm the list in one go. A new token is entered in one place. [How](docs/operations.md#all-repositories-with-one-token)
+- **Deploys without a webhook**: choose which pipelines of a connected account deploy which services. Their successful runs are recorded within a few minutes.
+
 ## 0.11.1
 
 - Logs: **Exclude** in the filter list, on each field of a line and on the line itself (lines like this one, its service, its level). What is excluded shows above the list; one click brings it back.

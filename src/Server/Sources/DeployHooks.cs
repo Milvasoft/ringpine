@@ -263,7 +263,7 @@ public static class DeployHooks
         finally { Reading.Release(); }
     }
 
-    private static async Task<Deploy> Save(MetaStore m, Commits commits, Hook h, string service, Release e, CancellationToken ct)
+    internal static async Task<Deploy> Save(MetaStore m, Commits commits, Hook h, string service, Release e, CancellationToken ct)
     {
         var before = (await m.List("deploy", ct)).Select(x => x.Value.Deserialize<Deploy>(Json.Relaxed)!).Where(x => x.Project == h.Project && x.Service == service && x.Env == e.Env).ToList();
         // Aynı sürüm hem release hem deployment haberiyle gelebilir; ilk saat ve dolu alanlar korunur

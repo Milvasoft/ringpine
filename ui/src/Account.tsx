@@ -36,12 +36,13 @@ function describe(n: Notice): { title: string; text: string; code: string; to: s
     case 'replica': return { title: t(over ? 'n.replicaOk' : 'n.replica'), text: over ? '' : d.detail, code: '', to: '/system' }
     case 'backup': return { title: t('n.backup'), text: host, code: d.detail, to: '/settings/backups' }
     case 'quota': return { title: tf('n.quota', { key: d.detail }), text: tf(d.query === 'day' ? 'n.quotaDay' : 'n.quotaMinute', { x: num(d.threshold) }), code: '', to: '/connect?tab=keys' }
+    case 'code_account': case 'code_token': return { title: tf(d.problem === 'code_token' ? 'n.codeToken' : 'n.codeAccount', { x: d.detail }), text: '', code: '', to: '/settings/code' }
     case 'rejected': return { title: t('n.rejected'), text: host, code: d.detail, to: '/system' }
     default: return { title: `${t('n.channel')} ${d.rule}`, text: host, code: d.detail, to: '/settings/channels' }
   }
 }
 export function NoticeLine({ n, fresh = false, onGo }: { n: Notice; fresh?: boolean; onGo?: () => void }) {
-  const x = describe(n), tone = n.status === 'resolved' ? '' : /above|below|assigned|mentioned|cert|anomaly/.test(n.data.kind) || (n.data.kind === 'host' && n.data.metric !== 'down') || ['channel', 'disk', 'quota', 'replica', 'slow'].includes(n.data.problem) ? 'warn' : 'error'
+  const x = describe(n), tone = n.status === 'resolved' ? '' : /above|below|assigned|mentioned|cert|anomaly/.test(n.data.kind) || (n.data.kind === 'host' && n.data.metric !== 'down') || ['channel', 'disk', 'quota', 'replica', 'slow', 'code_token'].includes(n.data.problem) ? 'warn' : 'error'
   return <>
     <Link to={x.to} className={'notice' + (fresh ? ' fresh' : '')} onClick={onGo}>
       <i className={'dot ' + tone} aria-hidden="true" />
