@@ -542,6 +542,21 @@ The counters belong to one copy of the server and start at zero when it starts, 
 | `ringpine_database_up` | 0: the database does not answer; lines wait on disk |
 | `ringpine_queue_flush_seconds`, `ringpine_insert_seconds`, `ringpine_query_seconds` | slow disk, slow inserts, slow queries |
 
+### After a sudden power loss
+
+A line the server has answered with 200 is on the disk, in the queue or in the database, so it is still there when the machine comes back. In older versions the newest lines could be lost, and in the worst case the database did not open its tables again. The server then keeps writing "Database is not reachable", and the database log says "Suspiciously many broken parts". Upgrading alone does not repair that. To open it:
+
+1. Copy the database volume first.
+2. Save this as `recover.xml` and mount it into `/etc/clickhouse-server/config.d/` of the database, then recreate the database container:
+
+   ```xml
+   <clickhouse><merge_tree><max_suspicious_broken_parts>100000</max_suspicious_broken_parts></merge_tree></clickhouse>
+   ```
+
+3. When Ringpine answers again, remove the file and recreate the container once more.
+
+Damaged parts are set aside in the `detached` folder of their table; everything else is readable. What was in them is lost. That can include recent changes to users and settings, so check those.
+
 ## Sign-in rules
 
 **Settings → Security policy** applies to people, not to API keys. Changing these rules also needs the permission to manage users; sending the activity log to a new address needs the permission to read it.
