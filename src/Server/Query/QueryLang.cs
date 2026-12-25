@@ -216,8 +216,8 @@ public sealed partial class QueryLang
 
     private string One(string name, string? col, string op, string v, int pos)
     {
-        if (op is "=" or "!=" && v.Contains('*') && !Numeric.Contains(col ?? "")) { var like = Like(Expr(name, col), v.Replace("%", "\\%").Replace("_", "\\_").Replace('*', '%')); return op == "=" ? like : $"(NOT {like})"; }
-        if (op is "like" or "~") return Like(Expr(name, col), op == "~" ? "%" + v.Replace("%", "\\%").Replace("_", "\\_") + "%" : v);
+        if (op is "=" or "!=" && v.Contains('*') && !Numeric.Contains(col ?? "")) { var like = Like(Expr(name, col), Escape(v).Replace('*', '%')); return op == "=" ? like : $"(NOT {like})"; }
+        if (op is "like" or "~") return Like(Expr(name, col), op == "~" ? "%" + Escape(v) + "%" : v);
         if (col == "level")
         {
             var lv = Ingest.LogEvent.NormalizeLevel(v);
@@ -256,7 +256,7 @@ public sealed partial class QueryLang
 
     private string Expr(string name, string? col) => col ?? $"attrs[{P(name, "String")}]";
     private string Like(string x, string pattern) => $"{x} ILIKE {P(pattern, "String")}";
-    private string Wildcard(string w) { _summary = false; var p = P("%" + w.Replace("%", "\\%").Replace("_", "\\_").Replace('*', '%') + "%", "String"); return $"(message ILIKE {p} OR exception ILIKE {p})"; }
+    private string Wildcard(string w) { _summary = false; var p = P("%" + Escape(w).Replace('*', '%') + "%", "String"); return $"(message ILIKE {p} OR exception ILIKE {p})"; }
 
     /// <summary>Kelime araması indeksi kullanır; birden çok kelimeli tırnaklı metin ayrıca sırayla doğrulanır.</summary>
     private string TextMatch(string text)

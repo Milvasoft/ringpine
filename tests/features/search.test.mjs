@@ -10,12 +10,16 @@ export default async function (ok, { port, opened }) {
     line('plain words only', { OrderId: 'A4711', path: '/api/v2/orders' }), line('broken', { '@l': 'Error', '@x': 'System.Exception: code 0x80070005\n   at Shop.Pay() in Pay.cs:line 42' }),
     line('retry 12 of order'), line('order of 12 retry'), line('Çay 3çay İ7x done'), line('ip=10.0.0.7 req=deadbeef00112233'),
     ...Array.from({ length: 300 }, (_, i) => line(`filler ${i + 5000} ok`)),
+    line('opened a file', { target: 'C:\\data\\new%_1' }), line('opened another file', { target: 'C:\\\\data' }),
   ])
-  await s.rows(309)
+  await s.rows(311)
   const find = async (q) => (await c.get('/search?from=1h&limit=200&query=' + encodeURIComponent(q))).d
   const n = async (name, q, want) => { const r = await find(q); ok(name, r.rows?.length === want, { q, want, got: r.rows?.map((x) => x.message) ?? r }) }
   const all = async () => {
     await n('a number', 'A4711', 3)
+    await n('a backslash is itself in ~', 'target ~ "data\\\\new%_1"', 1)
+    await n('two backslashes', 'target ~ "\\\\\\\\data"', 1)
+    await n('a backslash before a star', 'target = "*\\\\new*"', 1)
     await n('any case', 'a4711', 2)
     await n('a number is a whole word', '12', 3)
     await n('word and number', 'shipped 12', 1)

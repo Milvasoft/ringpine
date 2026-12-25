@@ -135,6 +135,9 @@ public class MaskerTests
     [InlineData("iban TR330006100519786457841326 ok", "TR330006100519786457841326")]
     [InlineData("tckn 10000000146 ok", "10000000146")]
     [InlineData("{\"client_secret\": \"zzzYYY111\"}", "zzzYYY111")]
+    [InlineData("your token: 482913 is valid for 5 minutes", "482913")] // tek kullanımlık şifre
+    [InlineData("password: 123456 'x'", "123456")]
+    [InlineData("password: admin:falseflag1", "falseflag1")]
     public void Masks(string text, string secret) => Assert.DoesNotContain(secret, _m.Text(text));
 
     [Theory]
@@ -142,6 +145,8 @@ public class MaskerTests
     [InlineData("card number 1234567890123456 is not valid")]
     [InlineData("the password is required")]
     [InlineData("token expired for request")]
+    [InlineData("control-looking token: 128247 '</s>' was not marked")]
+    [InlineData("dbPassword: version:false")]
     [InlineData("took 1500 ms at 2026-12-22T10:11:12.123Z")]
     public void Leaves_normal_text(string text) => Assert.Equal(text, _m.Text(text));
 

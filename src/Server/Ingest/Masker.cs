@@ -64,7 +64,7 @@ public sealed partial class Masker(byte[] key, bool maskPersonal = true)
             s = KnownKeys().Replace(s, m => Alias("key", m.Value));
             s = Bearer().Replace(s, m => m.Groups[1].Value + Alias("secret", m.Groups[2].Value));
             s = UrlCredential().Replace(s, m => m.Groups[1].Value + Alias("secret", m.Groups[2].Value) + m.Groups[3].Value);
-            s = Assignment().Replace(s, m => IsHarmless(m.Groups[2].ValueSpan) ? m.Value : m.Groups[1].Value + Alias("secret", m.Groups[2].Value));
+            s = Assignment().Replace(s, m => IsHarmless(m.Groups[2].ValueSpan) || NotSecret().IsMatch(s.AsSpan(m.Index)) ? m.Value : m.Groups[1].Value + Alias("secret", m.Groups[2].Value));
         }
 
         if (!personal) return s;
@@ -101,6 +101,12 @@ public sealed partial class Masker(byte[] key, bool maskPersonal = true)
         foreach (var x in suffix) if (k.EndsWith(x, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
+
+    /// <summary>
+    /// Dil modellerinin sözcük numarası (<c>token: 128247 '&lt;/s&gt;'</c>) ve boş değerin ardından gelen alan (<c>password: version:false</c>).
+    /// Yalnızca bu iki biçim: çıplak bir sayı tek kullanımlık şifre olabilir, o yüzden gizlenmeye devam eder.
+    /// </summary>
+    [GeneratedRegex(@"^(?:token:\s*\d{1,7}\s+'|\w+:\s*[A-Za-z]\w*:(?:true|false|null)\b(?![^\s,;}\])]))", RegexOptions.IgnoreCase)] private static partial Regex NotSecret();
 
     // "token: null", "password is required" gibi cümleler sır değildir
     private static bool IsHarmless(ReadOnlySpan<char> v) => v.Length > 0 && v[0] is '<' or '{' or '*' || v.Equals("null", StringComparison.OrdinalIgnoreCase) || v.Equals("undefined", StringComparison.OrdinalIgnoreCase) || v.Equals("required", StringComparison.OrdinalIgnoreCase) || v.Equals("invalid", StringComparison.OrdinalIgnoreCase) || v.Equals("missing", StringComparison.OrdinalIgnoreCase) || v.Equals("expired", StringComparison.OrdinalIgnoreCase) || v.Equals("not", StringComparison.OrdinalIgnoreCase) || v.Equals("true", StringComparison.OrdinalIgnoreCase) || v.Equals("false", StringComparison.OrdinalIgnoreCase);

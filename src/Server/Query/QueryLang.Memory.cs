@@ -165,7 +165,7 @@ public sealed partial class QueryLang
     }
 
     private static bool Holds(string op, int c) => op switch { "=" => c == 0, "!=" => c != 0, ">" => c > 0, ">=" => c >= 0, "<" => c < 0, _ => c <= 0 };
-    private static string Escape(string v) => v.Replace("%", "\\%").Replace("_", "\\_");
+    private static string Escape(string v) => v.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 
     private Func<LogEvent, string> Read(string col, Tok at)
     {

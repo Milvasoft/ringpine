@@ -11,6 +11,7 @@ The client libraries have their own versions; see [sdks](sdks).
 - A send key can write to several projects; a field of the line or a header chooses. Several projects can be read in one call.
 - New call `/api/groups`: lines counted by several fields, with the first and last line of each group. Times of lines are kept to the nanosecond.
 - New limits: size of logs alone, and metric series a day for each project.
+- Fixed: a search with `~` or `*` for text with a backslash could miss lines. Two harmless texts are no longer masked: token numbers of language models and a field name after an empty password.
 - Logs take less space: in our measurement with mixed lines 41.6 bytes a line instead of 55.7. Words with digits, such as ids, moved to a much smaller index. Searching for one takes a few milliseconds longer than before.
 - The index is rebuilt once in the background after the upgrade. Searches stay right meanwhile but take longer. **After the upgrade, 0.10 and older no longer find words that contain digits**, so make a backup first.
 
