@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.12.4
 
 - Storage: data the server has accepted now survives a sudden power loss of the database machine. Before, up to the last 30 seconds could be lost. Existing tables get the setting on the next start. A database that no longer opens after a power loss: [how to recover](docs/operations.md#after-a-sudden-power-loss).
 - Database: ClickHouse's own trace table is turned off; it had no time limit. This needs the new `deploy/clickhouse.xml`.
