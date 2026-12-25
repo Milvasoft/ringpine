@@ -8,11 +8,14 @@
 
 Two more limits delete the oldest days first: a total size, and how full the database disk may get. Patterns and their first-seen time stay longer than the lines (`RINGPINE_PATTERN_RETENTION_DAYS`, 400), so an old error is not reported as new.
 
+The size limits are checked every 30 minutes and right after you change them, and the current day is never deleted. On a server that fills quickly the data can pass a limit for that long, so leave room on the disk above it.
+
 ### Keeping a selection of traces
 
 By default every trace is kept. A rule under **Settings → Retention → Keep a selection of traces** keeps all traces with an error, all traces an error log belongs to, all that take longer than a limit you set, the first one of each operation every minute, and a share of the rest. The first rule that matches the project counts.
 
 - The choice is made half an hour after each hour ends, when all steps have arrived. A trace is kept whole or deleted whole, whichever server received it, and new traces are complete until then.
+- Times of steps are kept to 100 nanoseconds. OTLP sends single nanoseconds; the last two digits are cut.
 - Request counts, error rates and duration charts stay exact: they are read from a small table with one row for each request.
 - A trace that passes through projects with different shares keeps the steps of each project by that project's rule.
 - Traces from before the rule are not touched. Space is given back once a day has ended.
