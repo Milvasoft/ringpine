@@ -39,9 +39,9 @@ function ProjectForm({ p, taken, onSaved, onClose }: { p: Project | null; taken:
 interface Rule { project: string | null; service: string; env: string; levels: string[]; days: number }
 interface TraceRule { project: string | null; percent: number; slowMs: number; first: boolean }
 interface Cap { project: string; gb: number }
-interface Policy { days: number; metricDays: number; traceDays: number; maxGb: number; diskPercent: number; coldDays: number; rules: Rule[]; traces: TraceRule[]; fair: boolean; caps: Cap[]; logsGb: number; metricSeries: number }
+interface Policy { days: number; metricDays: number; traceDays: number; maxGb: number; diskPercent: number; coldDays: number; rules: Rule[]; traces: TraceRule[]; fair: boolean; caps: Cap[]; logsGb: number; tracesGb: number; metricSeries: number }
 interface Stored extends Policy { fromSettings: boolean; use: { table: string; bytes: number; rows: number; oldest: string; perDay: number }[]; disks: { name: string; host: string; free: number; total: number }[]; cold: boolean }
-const NUMBERS = ['days', 'metricDays', 'traceDays', 'maxGb', 'diskPercent', 'coldDays', 'logsGb', 'metricSeries'] as const
+const NUMBERS = ['days', 'metricDays', 'traceDays', 'maxGb', 'diskPercent', 'coldDays', 'logsGb', 'tracesGb', 'metricSeries'] as const
 const draftOf = (d: Policy) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, String(d[k])])) as Record<(typeof NUMBERS)[number], string>, rules: d.rules, traces: d.traces, fair: d.fair, caps: d.caps })
 
 export function Retention() {
@@ -49,7 +49,7 @@ export function Retention() {
   useEffect(() => { if (r.data) setV(draftOf(r.data)) }, [r.data])
   const d = r.data, same = !v || !d || JSON.stringify(v) === JSON.stringify(draftOf(d)), body = () => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, Number(v![k])])), rules: v!.rules, traces: v!.traces, fair: v!.fair, caps: v!.caps })
   // Süre kısalırsa ya da boyut sınırı küçülürse veri silinir; önce sorulur
-  const loses = !!v && !!d && ((['days', 'metricDays', 'traceDays'] as const).some((k) => Number(v[k]) < d[k]) || (Number(v.maxGb) > 0 && (!d.maxGb || Number(v.maxGb) < d.maxGb)) || (Number(v.logsGb) > 0 && (!d.logsGb || Number(v.logsGb) < d.logsGb)) || (['rules', 'traces', 'caps'] as const).some((k) => JSON.stringify(v[k]) !== JSON.stringify(d[k])))
+  const loses = !!v && !!d && ((['days', 'metricDays', 'traceDays'] as const).some((k) => Number(v[k]) < d[k]) || (Number(v.maxGb) > 0 && (!d.maxGb || Number(v.maxGb) < d.maxGb)) || (Number(v.logsGb) > 0 && (!d.logsGb || Number(v.logsGb) < d.logsGb)) || (Number(v.tracesGb) > 0 && (!d.tracesGb || Number(v.tracesGb) < d.tracesGb)) || (['rules', 'traces', 'caps'] as const).some((k) => JSON.stringify(v[k]) !== JSON.stringify(d[k])))
   const save = () => act.run(async () => { await send('PUT', '/settings/retention', body()); toast(t('saved')); r.reload() })
   const set = (k: (typeof NUMBERS)[number]) => (x: string) => setV({ ...v!, [k]: x }), move = (k: 'rules' | 'traces', i: number, to: number) => { const l: unknown[] = [...v![k]]; l.splice(to, 0, ...l.splice(i, 1)); setV({ ...v!, [k]: l }) }
   const size = (table: string, days: string) => { const u = d?.use.find((x) => x.table === table); return u && u.perDay > 0 && Number(days) > 0 ? <span className="faint">{tf('willUse', { size: bytes(u.perDay * Number(days)) })}</span> : null }
@@ -74,6 +74,7 @@ export function Retention() {
           <dl className="props">{(['logs', 'metrics', 'spans'].flatMap((x) => d.use.filter((u) => u.table === x))).map((u) => <div key={u.table}><dt>{t(({ logs: 'logs', metrics: 'metrics', spans: 'traces' } as Record<string, Key>)[u.table])}</dt><dd>{bytes(u.bytes)} <span className="faint">{num(u.rows)} {t('rows').toLowerCase()}{u.oldest && `, ${t('oldest').toLowerCase()} ${date(u.oldest.replace(/^(\d{4})-?(\d\d)-?(\d\d).*/, '$1-$2-$3T12:00:00'))}`}</span></dd></div>)}</dl>
           <NumField label={t('maxSize')} tip={t('maxSizeTip')} tour="retention-size" unit={sizes()[3]} value={v.maxGb} onChange={set('maxGb')} />
           <NumField label={t('logsSize')} tip={t('logsSizeTip')} tour="retention-logs-size" unit={sizes()[3]} value={v.logsGb} onChange={set('logsGb')} />
+          <NumField label={t('tracesSize')} tip={t('tracesSizeTip')} tour="retention-traces-size" unit={sizes()[3]} value={v.tracesGb} onChange={set('tracesGb')} />
           {many && <Switch label={t('fairShare')} tip={t('fairShareTip')} tour="retention-fair" on={v.fair} onChange={(fair) => setV({ ...v, fair })} disabled={!Number(v.maxGb)} />}
           <NumField label={t('diskWarning')} tip={t('diskWarningTip')} tour="retention-disk" unit="%" value={v.diskPercent} onChange={set('diskPercent')} />
           {d.cold ? <NumField label={t('coldAfter')} tip={t('coldAfterTip')} tour="retention-cold" unit={t('days')} value={v.coldDays} onChange={set('coldDays')} /> : <p className="note">{t('coldOff')}</p>}</div></div>

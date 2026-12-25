@@ -60,6 +60,24 @@ export default async function (ok, { port, opened }) {
   ok('the limit of logs drops the oldest log day', await until(async () => (await sql("SELECT count() FROM several.logs WHERE service = 'fat'")) === '2000'))
   ok('older metrics stay', (await count("name = 'old'")) === 10)
 
+  // ---- yalnızca izlerin sınırı: en çok iz tutan projenin en eski günü, önce sıradan izler
+  const day = (await sql("SELECT toString(today() - 3)")), steps = (project, n, ms, status) => sql(`INSERT INTO several.spans (ts, trace_id, span_id, name, kind, service, duration_ms, status, status_message, project) SELECT toDateTime64('${day} 10:00:00', 9, 'UTC') + number % 3000, lower(hex(randomString(16))), lower(hex(randomString(8))), 'GET /x', 'server', 'sized', ${ms}, '${status}', randomPrintableASCII(300), '${project}' FROM numbers(${n})`)
+  await steps('red', 4000, 5, 'ok'); await steps('red', 500, 5, 'error'); await steps('red', 500, 5000, 'ok'); await steps('green', 500, 5, 'ok')
+  const kept = async () => (await sql("SELECT concat(project, ' ', multiIf(status = 'error', 'failed', duration_ms > 1000, 'slow', 'ordinary'), ' ', toString(count())) AS x FROM several.spans WHERE service = 'sized' GROUP BY project, status, duration_ms ORDER BY x")).split('\n').join()
+  const heavy = Number(await sql("SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = 'several' AND table = 'spans'"))
+  const [m0, l0] = [await count('1'), await sql('SELECT count() FROM several.logs')]
+  ok('the limit of traces is saved', (await put({ tracesGb: (heavy * 0.7) / 2 ** 30 })).s === 204 && (await c.get('/settings/retention')).d.tracesGb > 0)
+  ok('ordinary traces of the largest project go first', await until(async () => (await kept()) === 'green ordinary 500,red failed 500,red slow 500'), await kept())
+  ok('metrics and logs stay', (await count('1')) === m0 && (await sql('SELECT count() FROM several.logs')) === l0)
+  await put({})
+
+  // ---- uzun iz: kesildiği söylenir
+  await sql("INSERT INTO several.spans (ts, trace_id, span_id, parent_id, name, kind, service, duration_ms, status, project) SELECT now64(9) - INTERVAL 5 MINUTE + number / 1000, 'long1', toString(number), if(number = 0, '', '0'), 'step', if(number = 0, 'server', 'internal'), 'lng', if(number = 0, 700, 1), 'ok', 'red' FROM numbers(2100)")
+  const cut = async (q = '') => { const x = await c.get('/traces/long1/spans' + q); return [x.d.length, x.h.get('x-more')].join() }
+  ok('a cut trace says so', (await cut()) === '2000,true' && (await cut('?limit=5000')) === '2100,' && (await cut('?limit=2100')) === '2100,', [await cut(), await cut('?limit=5000')])
+  const between = async (q) => (await c.get('/traces?service=lng&from=1h&' + q)).d.length
+  ok('traces between two durations', (await between('minMs=600&maxMs=800')) === 1 && (await between('maxMs=600')) === 0)
+
   // ---- yeniden başlayınca gün içinde görülen seriler veritabanından okunur
   await put({ metricSeries: 5 })
   await s.stop(); await s.start(); await c.login()

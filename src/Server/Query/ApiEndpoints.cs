@@ -57,12 +57,18 @@ public static class ApiEndpoints
         api.MapGet("/logs/{id}/context", async (LogQueries q, ulong id, int? each, CancellationToken ct) => await q.Get(id, ct) is { } r ? Results.Json(await q.Context(r, Math.Clamp(each ?? 25, 1, 200), ct)) : Results.NotFound());
         api.MapGet("/traces/{id}", async (LogQueries q, string id, CancellationToken ct) => Results.Json(await q.Trace(id, 1000, ct)));
 
-        api.MapGet("/traces", async (LogQueries q, string? service, string? operation, string? query, bool? errors, double? minMs, string? sort, string? calls, string? from, string? to, int? limit, CancellationToken ct) =>
+        api.MapGet("/traces", async (LogQueries q, string? service, string? operation, string? query, bool? errors, double? minMs, double? maxMs, string? sort, string? calls, string? from, string? to, int? limit, CancellationToken ct) =>
         {
             var (f, t) = TimeArg.Range(from, to);
-            return Results.Json(await q.Traces(service, operation, query, errors == true, minMs ?? 0, sort == "slow", f, t, Math.Clamp(limit ?? 50, 1, 200), ct, calls));
+            return Results.Json(await q.Traces(service, operation, query, errors == true, minMs ?? 0, sort == "slow", f, t, Math.Clamp(limit ?? 50, 1, 1000), ct, calls, maxMs ?? 0));
         });
-        api.MapGet("/traces/{id}/spans", async (LogQueries q, string id, CancellationToken ct) => Results.Json(await q.Spans(id, 2000, ct)));
+        api.MapGet("/traces/{id}/spans", async (HttpContext c, LogQueries q, string id, int? limit, CancellationToken ct) =>
+        {
+            var most = Math.Clamp(limit ?? 2000, 1, 5000);
+            var l = await q.Spans(id, most + 1, ct);
+            if (l.Count > most) { l.RemoveAt(most); c.Response.Headers["X-More"] = "true"; }
+            return Results.Json(l);
+        });
         api.MapGet("/operations", async (LogQueries q, string? service, string? from, string? to, CancellationToken ct) => { var (f, t) = TimeArg.Range(from, to); return Results.Json(await q.Operations(service, f, t, ct)); });
 
         api.MapGet("/patterns", async (HttpContext c, LogQueries q, Issues issues, LogServer.Sources.IssueLog history, string? state, string? from, string? to, string? service, string? env, string? level, string? sort, int? limit, CancellationToken ct) =>

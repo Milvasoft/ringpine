@@ -72,7 +72,7 @@ export function TracePage({ id }: { id: string }) {
       <Head title={spans[0]?.name ?? t('trace')} extra={<><span className="soft mono any">{id}</span>{first && <span className="faint">{when(first)}</span>}{first && <ProjectTag id={spans[0]?.project ?? logs[0]?.project ?? ''} />}</>}>{first && <DiagnoseButton tour="trace-diagnose" subject={{ trace: id }} />}</Head>
       {(r.error ?? sp.error) && <Err e={(r.error ?? sp.error)!} retry={() => { r.reload(); sp.reload() }} />}<Bar on={r.loading || sp.loading} />
       <WithLog log={sel} onPick={setSel}><div className="col">
-        {spans.length > 0 && <div className="card"><header><h2 className="grow">{t('steps')}</h2><span className="soft">{tf('stepsSummary', { n: num(spans.length), s: num(new Set(spans.map((x) => x.service)).size), d: dur(total) })}</span></header><Waterfall spans={spans} logs={logs} sel={sel} onPick={setSel} /></div>}
+        {spans.length > 0 && <div className="card"><header><h2 className="grow">{t('steps')}</h2><span className="soft">{tf('stepsSummary', { n: num(spans.length), s: num(new Set(spans.map((x) => x.service)).size), d: dur(total) })}</span></header>{spans.length >= 2000 && <p className="note" role="status" style={{ margin: '0 16px 8px' }}>{tf('stepsCut', { n: num(spans.length) })}</p>}<Waterfall spans={spans} logs={logs} sel={sel} onPick={setSel} /></div>}
         {logs.length > 0 && <div className="card">{spans.length > 0 && <header><h2>{t('logs')}</h2></header>}<TraceRows rows={logs} sel={sel} onPick={setSel} /></div>}
         {both && !logs.length && !spans.length && <div className="card"><Empty title={t('traceNone')} /></div>}
       </div></WithLog>

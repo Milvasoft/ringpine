@@ -6,8 +6,8 @@ import { Bar, Checks, Confirm, Drawer, Err, Field, Icon, InfoTip, ProjectTag, Se
 
 export interface Account { id: string; name: string; kind: string; url: string; expires: string | null; repos: number; linked: number; read: string | null; error: string }
 interface Match { project: string; service: string; url: string; by: '' | 'commit' | 'name'; near: string[] }
-interface HostRepo { url: string; name: string; group: string; account: string }
-interface Matches { services: Match[]; repos: HostRepo[]; more: boolean; ignored: number }
+export interface HostRepo { url: string; name: string; group: string; branch: string; account: string }
+export interface Matches { services: Match[]; repos: HostRepo[]; more: boolean; ignored: number }
 interface Rule { url: string; pipeline: string; project: string; services: string[]; env: string; branch: string; on: boolean; saved: boolean; last: { time: string; branch: string; commit: string; url: string } | null }
 
 export const HOST = { azure: 'Azure DevOps', github: 'GitHub', gitlab: 'GitLab', bitbucket: 'Bitbucket' } as const

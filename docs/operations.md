@@ -22,7 +22,7 @@ By default every trace is kept. A rule under **Settings → Retention → Keep a
 
 When the total size is reached, the oldest day of all projects is deleted. With **Share space between projects** the project that uses the most space loses its oldest data instead, so a noisy project does not push out the records of the others. On the same day, ordinary traces go first, then metrics and slow or failed traces, and logs last.
 
-**Largest size of logs** limits logs alone, so metrics that are kept much longer are not deleted to make room for logs.
+**Largest size of logs** limits logs alone, so metrics that are kept much longer are not deleted to make room for logs. **Largest size of traces** does the same for the steps of traces: when they grow past it, the project with the most traces loses its oldest day first, ordinary traces before slow and failed ones. Logs and metrics are not touched, and today is never deleted.
 
 A **project limit** works on its own: a project that grows past it loses only its own oldest data. Data from today is never deleted, so a project can go past its limit during the day. The size of a project is an estimate, worked out from the length of its records.
 

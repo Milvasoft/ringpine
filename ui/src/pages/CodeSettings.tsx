@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ago, date, num, t, tErr, tf, tOr, when, type Key } from '../i18n'
 import { api, qs, setParams, useApi, useLocation, useProjects } from '../lib'
 import { send, useAct, useCan } from '../me'
-import { AccountForm, Accounts, MatchCard, PipelineCard, type Account } from './CodeAccounts'
+import { AccountForm, Accounts, MatchCard, PipelineCard, type Account, type Matches } from './CodeAccounts'
 import { Bar, Code, Confirm, Drawer, Empty, Err, Field, Head, Icon, InfoTip, Link, ProjectTag, Select, Switch, Tabs, useToast } from '../ui'
 
 const TABS = ['repos', 'maps', 'hooks'] as const
@@ -39,7 +39,7 @@ function Repos({ add, onAdded, connect, onConnected }: { add: boolean; onAdded: 
 }
 function RepoForm({ x, account, onSaved, onClose }: { x: Repo | null; /** Hesaptan bağlandıysa adres ve anahtar oradan gelir */ account?: Account; onSaved: () => void; onClose: () => void }) {
   const first: Repo = x ?? { project: 'default', service: '', kind: 'github', url: '', branch: '', template: '', paths: [], hasToken: false, ai: false }
-  const [v, setV] = useState(first), [done, setDone] = useState(false), [del, setDel] = useState(false), act = useAct(), toast = useToast(), services = useApi<{ service: string }[]>('/services?from=7d'), [tried, setTried] = useState<{ ok: boolean; name?: string; branch?: string; files?: number; error?: string } | null>(null), trial = useAct()
+  const [v, setV] = useState(first), [done, setDone] = useState(false), [del, setDel] = useState(false), act = useAct(), toast = useToast(), services = useApi<{ service: string }[]>('/services?from=7d'), [tried, setTried] = useState<{ ok: boolean; name?: string; branch?: string; files?: number; error?: string } | null>(null), trial = useAct(), known = useApi<Matches>(account ? '/settings/repos/matches' : null).data?.repos ?? []
   const dirty = !done && JSON.stringify(v) !== JSON.stringify(first), own = v.kind === 'custom', set = (c: Partial<Repo>) => { setTried(null); setV({ ...v, ...c }) }, path = (i: number, c: Partial<Rule>) => set({ paths: v.paths.map((p, k) => (k === i ? { ...p, ...c } : p)) })
   const save = async (close: () => void) => { if (await act.run(() => send('PUT', '/settings/repos', v))) { setDone(true); toast(t('saved')); onSaved(); close() } }
   const test = () => { setTried(null); return trial.run(async () => setTried(await api('/settings/repos/test', { method: 'POST', body: v }))) }
@@ -51,7 +51,8 @@ function RepoForm({ x, account, onSaved, onClose }: { x: Repo | null; /** Hesapt
       <Field label={t('service')} tip={t('srcRepoServiceTip')}>{(id) => x ? <input id={id} className="input" disabled value={v.service || t('allServices')} /> : <Select id={id} free label={t('service')} tour="repo-service" width="100%" value={v.service} onChange={(service) => set({ service })} options={[{ value: '', label: t('allServices') }, ...[...new Set((services.data ?? []).map((s) => s.service))].sort().map((s) => ({ value: s, label: s }))]} />}</Field>
       {account ? <Field label={t('accFrom')} tip={t('accFromText')}>{(id) => <input id={id} className="input" disabled value={account.name} />}</Field> : <Field label={t('srcHost')}>{(id) => <Select id={id} label={t('srcHost')} tour="repo-kind" width="100%" value={v.kind} onChange={(kind) => set({ kind })} options={[...Object.entries(REPO).map(([value, label]) => ({ value, label })), { value: 'custom', label: t('srcCustom') }]} />}</Field>}
       {own ? <Field label={t('srcTemplate')} tip={t('srcTemplateTip')}>{(id) => <input id={id} className="input mono" data-tour="repo-template" spellCheck={false} autoComplete="off" placeholder="https://git.example.com/shop/blob/{commit}/{path}#L{line}" value={v.template} onChange={(e) => set({ template: e.target.value })} />}</Field>
-        : <Field label={t('srcRepo')}>{(id) => <input id={id} className="input" type="url" data-tour="repo-url" disabled={!!account} spellCheck={false} autoComplete="off" placeholder={SAMPLE[v.kind]} value={v.url} onChange={(e) => set({ url: e.target.value })} />}</Field>}
+        : account ? <Field label={t('accRepo')}>{(id) => <Select id={id} label={t('accRepo')} tour="repo-pick" width="100%" value={v.url} onChange={(url) => { const h = known.find((k) => k.url === url); if (h) set({ url, branch: h.branch }) }} options={known.length ? known.map((k) => ({ value: k.url, label: k.name, note: k.group })) : [{ value: v.url, label: v.url }]} />}</Field>
+        : <Field label={t('srcRepo')}>{(id) => <input id={id} className="input" type="url" data-tour="repo-url" spellCheck={false} autoComplete="off" placeholder={SAMPLE[v.kind]} value={v.url} onChange={(e) => set({ url: e.target.value })} />}</Field>}
       <Field label={t('srcBranch')} tip={t('srcBranchTip')}>{(id) => <input id={id} className="input mono" data-tour="repo-branch" spellCheck={false} autoComplete="off" placeholder="main" value={v.branch} onChange={(e) => set({ branch: e.target.value })} />}</Field>
       {!own && <>
         {!account && <><Field label={t('srcToken')} tip={t('srcTokenTip')}>{(id) => <div className="row"><input id={id} className="input mono grow" type="password" data-tour="repo-token" spellCheck={false} autoComplete="new-password" placeholder={v.hasToken && v.token === undefined ? t('srcTokenKept') : ''} value={v.token ?? ''} onChange={(e) => set({ token: e.target.value || undefined })} />{v.hasToken && v.token === undefined && <button className="btn" data-tour-act="never" onClick={() => set({ token: '', hasToken: false })}>{t('remove')}</button>}</div>}</Field>

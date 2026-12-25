@@ -147,7 +147,12 @@ public sealed partial class CodeLinks(MetaStore meta)
         var old = (await m.Get("repo", $"{project}|{AccessEndpoints.Text(r.Service, 200)}", ct))?.Deserialize<Repo>();
         var x = Read(r, project, old, p.Protect);
         // Hesabın anahtarı yalnızca hesabın deposuna gider; adres ya da anahtar değişince kayıt hesaptan ayrılır
-        return old is { Account.Length: > 0 } && r.Token is null && x.Kind == old.Kind && x.Url == old.Url ? x with { Account = old.Account } : x;
+        if (old is not { Account.Length: > 0 } || r.Token is not null) return x;
+        if (x.Kind == old.Kind && x.Url == old.Url) return x with { Account = old.Account };
+        // Yeni adres bağlı bir hesabın deposuysa kayıt o hesaba geçer; depolar hesabın kendi listesinden bilinir
+        foreach (var s in await m.List("account_state", ct))
+            if (s.Value.Deserialize<AccountState>() is { Repos: { } repos } && repos.Any(h => h.Url == x.Url) && (await Accounts(m, ct)).FirstOrDefault(a => a.Id == s.Key) is { } account) return x with { Account = account.Id, Kind = account.Kind };
+        return x;
     }
 
     internal static string Known(MetaStore m, string? project) => Project.Stored(project ?? "") is var p && m.Projects.Any(x => x.Id == p) ? p : throw new ArgumentException("project_unknown");

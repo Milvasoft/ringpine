@@ -127,7 +127,7 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
     private const string Entry = "(parent_id = '' OR kind IN ('server', 'consumer'))";
 
     /// <summary>İz listesi. Süzgeçler girişlere uygulanır; aynı izden birden çok giriş bulunursa isteği başlatan gösterilir, adım, hata ve servis sayıları bütün izden hesaplanır.</summary>
-    public Task<List<JsonElement>> Traces(string? service, string? operation, string? text, bool errors, double minMs, bool slow, DateTime from, DateTime to, int limit, CancellationToken ct, string? calls = null)
+    public Task<List<JsonElement>> Traces(string? service, string? operation, string? text, bool errors, double minMs, bool slow, DateTime from, DateTime to, int limit, CancellationToken ct, string? calls = null, double maxMs = 0)
     {
         var a = Range(from, to);
         var mine = Mine(a);
@@ -140,6 +140,7 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
         // Hata bir alt adımda olabilir: isteğin kendisi başarılı görünse de listeye girer
         if (errors) w += $" AND trace_id IN (SELECT trace_id FROM {Db}.spans WHERE {InRange} AND {mine} AND status = 'error')";
         if (minMs > 0) { a["ms"] = minMs; w += " AND duration_ms >= {ms:Float64}"; }
+        if (maxMs > 0) { a["mx"] = maxMs; w += " AND duration_ms <= {mx:Float64}"; }
         return _ch.Query($$"""
             SELECT e.trace_id AS trace_id, e.ts AS ts, e.project AS project, e.service AS service, e.env AS env, e.name AS name, e.duration_ms AS duration_ms, e.status AS status, t.spans AS spans, t.errors AS errors, t.services AS services
             FROM (SELECT * FROM (SELECT trace_id, parent_id, ts, project, service, env, name, duration_ms, status FROM {{Db}}.spans WHERE {{w}} ORDER BY {{(slow ? "duration_ms DESC" : "ts DESC")}} LIMIT {{limit * 4}}) ORDER BY parent_id = '' DESC, ts LIMIT 1 BY trace_id) AS e

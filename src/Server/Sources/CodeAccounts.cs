@@ -378,7 +378,7 @@ public sealed class CodeAccounts(ClickHouse ch, MetaStore meta, CodeLinks links,
         app.MapGet("/api/settings/repos/matches", async (CodeAccounts x, MetaStore m, CancellationToken ct) =>
         {
             var (matches, repos, more) = await x.Matches(ct);
-            return Results.Json(new { services = matches.OrderBy(s => s.By switch { "commit" => 0, "name" => 1, _ => 2 }).ThenBy(s => s.Service).Select(s => new { project = Project.Shown(s.Project), s.Service, s.Url, s.By, s.Near }), repos = repos.Select(r => new { r.Repo.Url, r.Repo.Name, r.Repo.Group, account = r.Account.Id }), more, ignored = (await m.List("repo_none", ct)).Count });
+            return Results.Json(new { services = matches.OrderBy(s => s.By switch { "commit" => 0, "name" => 1, _ => 2 }).ThenBy(s => s.Service).Select(s => new { project = Project.Shown(s.Project), s.Service, s.Url, s.By, s.Near }), repos = repos.Select(r => new { r.Repo.Url, r.Repo.Name, r.Repo.Group, r.Repo.Branch, account = r.Account.Id }), more, ignored = (await m.List("repo_none", ct)).Count });
         }).Need(Perm.Settings);
         app.MapPost("/api/settings/repos/links", async (HttpContext c, CodeAccounts x, MetaStore m, Activity log, LinkRequest r, CancellationToken ct) =>
         {

@@ -2,6 +2,12 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- Code: the repository of a service that was linked through a Git account can be changed. The form had locked it.
+- Retention: a size limit for traces alone. The project with the most traces loses its oldest day first, ordinary traces before slow and failed ones; logs and metrics are not touched.
+- Traces: the API says when a trace has more steps than it returned and gives up to 5,000, the list takes `maxMs` and up to 1,000 rows. The trace page tells when a long trace is cut.
+
 ## 0.12.1
 
 - Git accounts: suggestions tell a front end, an API and a worker apart. General words in a project's name (`ShopApp`) and environment or number in a service's name (`shop-worker-test-01`) no longer mislead them.

@@ -34,9 +34,9 @@ POST /api/compare | Find what is common to slow or failed requests or log lines 
 GET /api/services | Services with request, error and latency numbers
 GET /api/series | Log, error and latency numbers over time
 GET /api/map | Service map: which service calls which
-GET /api/traces | Traces and requests: slowest, failed or by operation
+GET /api/traces | Traces and requests: slowest, failed or by operation | `minMs` and `maxMs`: duration of the request itself. `limit`: up to 1,000. For older ones ask again with `to` set to the time of the last row.
 GET /api/traces/{id} | Log lines of one trace
-GET /api/traces/{id}/spans | Steps (spans) of one trace
+GET /api/traces/{id}/spans | Steps (spans) of one trace | `limit`: up to 5,000, 2,000 when empty. The answer has the header `X-More: true` when the trace has more steps.
 GET /api/operations | Endpoints and operations of a service with latency and errors
 GET /api/operation | One endpoint or operation over time
 GET /api/operation/deploy | Compare an operation before and after a deploy
@@ -214,7 +214,7 @@ GET /api/settings/security | Security policy: second step, password length, sess
 PUT /api/settings/security | Change the security policy | `secondStep`: empty, everyone or roles. A wrong network list locks everyone out.
 POST /api/settings/security/forward-test | Send a test entry to where the activity log is forwarded
 GET /api/settings/retention | Retention: how long logs, metrics and traces are kept
-PUT /api/settings/retention | Change retention, trace sampling and the space of each project | Shorter times and smaller limits delete old data for good. `traces`: rules that keep only `percent` of the ordinary traces; traces with an error or longer than `slowMs` always stay. `fair`: when `maxGb` is reached the largest project loses its oldest data first. `caps`: most GB for one project. `logsGb`: most GB for logs alone. `metricSeries`: most metric series a day for one project. Send all fields; a list left out is emptied.
+PUT /api/settings/retention | Change retention, trace sampling and the space of each project | Shorter times and smaller limits delete old data for good. `traces`: rules that keep only `percent` of the ordinary traces; traces with an error or longer than `slowMs` always stay. `fair`: when `maxGb` is reached the largest project loses its oldest data first. `caps`: most GB for one project. `logsGb`: most GB for logs alone. `tracesGb`: most GB for the steps of traces alone; the project with the most traces loses its oldest first, ordinary traces before slow and failed ones. `metricSeries`: most metric series a day for one project. Send all fields; a list left out is emptied.
 GET /api/processing | Processing rules for incoming logs
 POST /api/processing | Create a processing rule for incoming logs | `kind`: extract (`method`: regex, grok, logfmt or json), drop (`keep`: percent to keep), field (`method`: set, rename, copy or remove), mask or metric (`to`: metric name). Changes only lines that come in later.
 PUT /api/processing/{id} | Change a processing rule | Send all fields, as for creating one.
