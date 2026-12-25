@@ -92,6 +92,8 @@ public static class CodeMatch
     }
 
     private static readonly HashSet<string> Live = ["prod", "prd", "production", "live", "canli", "canlı", "master"], Trial = ["test", "tst", "staging", "stage", "stg", "dev", "development", "uat", "qa", "preprod"], Ship = ["deploy", "deployment", "release", "publish", "cd", "ship", "yayin", "yayın"];
+    /// <summary>Yalnızca derleyen ve paket yayınlayan pipeline'ların sözcükleri: ikisi de sunucuya bir şey kurmaz.</summary>
+    private static readonly HashSet<string> Checks = ["ci", "build", "lint", "check", "checks"], Package = ["nuget", "npm", "pypi", "maven", "package", "packages", "sdk"];
     private static int Side(string s) { var w = Words(s, true); return w.Overlaps(Trial) ? -1 : w.Overlaps(Live) ? 1 : 0; }
 
     /// <summary>Pipeline'ın deploy ettiği servisler, ortam ve deploy sayılıp sayılmayacağı.</summary>
@@ -110,6 +112,9 @@ public static class CodeMatch
         var env = fit.Length == 1 ? fit[0] : "";
         // Pipeline adı "prod" derken bu sunucuya yalnızca test logu geliyorsa deploy burada görünmemeli
         var other = side != 0 && envs.Length > 0 && envs.All(e => Side(e) == -side);
+        // CI ve CD ayrıysa ikisi birden her deploy'u iki kez yazardı; "CI - Build & Test"teki test de ortam değildir
+        var ships = words.Overlaps(["deploy", "deployment", "cd"]);
+        if (!ships && (words.Overlaps(Package) || !alone && words.Overlaps(Checks))) other = true;
         return ([.. mine.Select(s => s.Service).Take(20)], env, !other && (alone || side != 0 || words.Overlaps(Ship)));
     }
 }

@@ -52,6 +52,15 @@ public class CodeAccountTests
         Assert.Equal(("prod", true), (env, on));
         Assert.False(CodeMatch.Suggest("Shop TEST", false, [api, web]).On); // bu sunucuya test logu gelmiyor
         Assert.False(CodeMatch.Suggest("Unit checks", false, [api]).On);
+        // CI ve CD ayrı pipeline'larsa yalnızca CD deploy'dur; paket yayını hiç değildir
+        SeenService[] live = [new("", "shop-api", ["prod"], "")], trial = [new("", "shop-api", ["test"], "")];
+        Assert.True(CodeMatch.Suggest("CD-PROD-shop-api", false, live).On);
+        Assert.False(CodeMatch.Suggest("CI-PROD-shop-api", false, live).On);
+        Assert.False(CodeMatch.Suggest("CI - Build & Test", false, trial).On);
+        Assert.False(CodeMatch.Suggest("shop-api-nuget-publish", false, live).On);
+        Assert.False(CodeMatch.Suggest("SDK NuGet Publish", true, live).On);
+        Assert.True(CodeMatch.Suggest("Build and deploy", false, live).On);
+        Assert.True(CodeMatch.Suggest("shop-api-ci", true, live).On); // tek pipeline: deploy da onun işidir
         (services, _, on) = CodeMatch.Suggest("Shop", true, [api, web]);
         Assert.Equal((2, true), (services.Length, on));
         Assert.Equal("", CodeMatch.Suggest("Deploy", true, [new("", "shop-api", ["prod", "test"], "")]).Env); // hangisi olduğu bilinmiyor

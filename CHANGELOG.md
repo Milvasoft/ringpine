@@ -4,6 +4,7 @@ The client libraries have their own versions; see [sdks](sdks).
 
 ## Unreleased
 
+- Deploys: a pipeline that only builds (CI next to a CD) or publishes packages is no longer suggested as a deploy.
 - Code: the repository of a service that was linked through a Git account can be changed. The form had locked it.
 - Retention: a size limit for traces alone. The project with the most traces loses its oldest day first, ordinary traces before slow and failed ones; logs and metrics are not touched.
 - Traces: the API says when a trace has more steps than it returned and gives up to 5,000, the list takes `maxMs` and up to 1,000 rows. The trace page tells when a long trace is cut.
