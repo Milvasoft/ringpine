@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.11.0
 
 - **PromQL**: the Prometheus query API under `/api/v1`, so Grafana can use Ringpine as a Prometheus data source. It covers all metrics, also those from OpenTelemetry. [How](docs/operations.md#prometheus-and-promql)
 - Metrics in the Prometheus formats are accepted: remote write and text.
