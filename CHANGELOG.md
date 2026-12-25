@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.12.3
 
 - Notifications: mark all as read and clear all. Clearing empties only your own list; the alert history stays. Opening the bell no longer marks everything as read, opening a notification marks that one.
 
