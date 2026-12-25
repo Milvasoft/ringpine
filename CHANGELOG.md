@@ -4,7 +4,7 @@ The client libraries have their own versions; see [sdks](sdks).
 
 ## Unreleased
 
-- A little less disk, 1 to 6 percent depending on the lines: the text indexes are compressed. Existing installations switch by themselves; lines already written shrink when the database merges them.
+- The text indexes are compressed. The gain depends on the lines: a few percent of the disk at best, nothing when most words are unique numbers and ids. Existing installations switch by themselves; lines already written shrink when the database merges them.
 - A search that finds nothing takes fewer steps.
 - While nobody reads logs and few lines arrive, lines are written every five seconds instead of every second, so the database works less. `RINGPINE_FLUSH_QUIET_MS` changes it.
 - New settings for a small machine, about 400 MB of memory: `deploy/compose.small.yml`, and `examples/small.yaml` in the Helm chart.
