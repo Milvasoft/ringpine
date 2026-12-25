@@ -1,3 +1,4 @@
+using System.Text.Json;
 using LogServer.Access;
 using LogServer.Query;
 using LogServer.Storage;
@@ -17,9 +18,27 @@ public static class AlertEndpoints
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/notices", async (HttpContext c, Notices n, Duty d, DateTime? before, int? limit, CancellationToken ct) => Results.Json(await n.List(Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), c.Actor().Id, before?.ToUniversalTime(), limit ?? 50, d, ct))).Need(Perm.Logs);
-        app.MapGet("/api/notices/unread", async (HttpContext c, Notices n, MetaStore m, CancellationToken ct) => Results.Json(new { count = await n.Unread(Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), c.Me().Id, await ReadAt(m, c.Me(), ct), ct), since = await ReadAt(m, c.Me(), ct) })).Need(Perm.Logs);
-        app.MapPost("/api/notices/read", async (HttpContext c, MetaStore m, CancellationToken ct) => { await m.Put("read", c.Me().Id, $"\"{DateTime.UtcNow:O}\"", ct); return Results.NoContent(); }).Need(Perm.Logs);
+        app.MapGet("/api/notices", async (HttpContext c, Notices n, Duty d, MetaStore m, DateTime? before, int? limit, bool? mine, CancellationToken ct) => Results.Json(await n.List(Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), c.Actor().Id, before?.ToUniversalTime(), limit ?? 50, d, ct, mine == true ? await SeenBy(m, c.Me(), ct) : null))).Need(Perm.Logs);
+        app.MapGet("/api/notices/unread", async (HttpContext c, Notices n, MetaStore m, CancellationToken ct) => { var s = await SeenBy(m, c.Me(), ct); return Results.Json(new { count = await n.Unread(Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), c.Me().Id, s, ct), since = s.Since }); }).Need(Perm.Logs);
+        app.MapPost("/api/notices/read", async (HttpContext c, MetaStore m, DateTime? until, CancellationToken ct) =>
+        {
+            var s = await SeenBy(m, c.Me(), ct);
+            await m.Put("read", c.Me().Id, Stamp(until, s.Read), ct);
+            return Results.NoContent();
+        }).Need(Perm.Logs);
+        app.MapPost("/api/notices/{id}/read", async (HttpContext c, MetaStore m, Notices n, string id, CancellationToken ct) =>
+        {
+            if (await n.One(id, Kinds(c.Actor()), c.Actor().Scope(Perm.Logs), c.Actor().Id, ct) is null) return Results.NotFound();
+            var s = await SeenBy(m, c.Me(), ct);
+            if (!s.Ids.Contains(id)) await m.Put("read_ids", c.Me().Id, JsonSerializer.Serialize(s.Ids.Append(id).TakeLast(500)), ct);
+            return Results.NoContent();
+        }).Need(Perm.Logs);
+        app.MapDelete("/api/notices", async (HttpContext c, MetaStore m, DateTime? until, CancellationToken ct) =>
+        {
+            var s = await SeenBy(m, c.Me(), ct);
+            await m.Put("notices_cleared", c.Me().Id, Stamp(until, s.Cleared), ct);
+            return Results.NoContent();
+        }).Need(Perm.Logs);
 
         app.MapGet("/api/rules", async (HttpContext c, MetaStore m, Notices n, CancellationToken ct) => { var s = await n.States(ct); return Results.Json(m.Rules.Where(r => Watches(c.Actor().Scope(Perm.Logs), r)).Select(r => new { mine = Owns(c, r), project = r.Project is null ? null : Project.Shown(r.Project), r.MutedUntil, r.Measure, r.Id, r.Name, r.Kind, r.Enabled, r.Query, r.Service, r.Env, r.Threshold, r.Minutes, r.Channels, r.Escalate, r.Anomaly, r.Host, status = s.GetValueOrDefault(r.Id).Status, last = s.TryGetValue(r.Id, out var x) ? x.Ts : (DateTime?)null })); }).Need(Perm.Logs);
         var rules = app.MapGroup("/api/rules").Need(Perm.Alerts);
@@ -93,7 +112,19 @@ public static class AlertEndpoints
         });
     }
 
-    private static async Task<DateTime> ReadAt(MetaStore m, User u, CancellationToken ct) => await m.Get("read", u.Id, ct) is { } v && v.TryGetDateTime(out var t) ? t.ToUniversalTime() : u.Created;
+    private static async Task<Seen> SeenBy(MetaStore m, User u, CancellationToken ct)
+    {
+        async Task<DateTime?> At(string kind) => await m.Get(kind, u.Id, ct) is { ValueKind: JsonValueKind.String } v && v.TryGetDateTime(out var t) ? t.ToUniversalTime() : null;
+        return new(await At("read") ?? u.Created, await m.Get("read_ids", u.Id, ct) is { ValueKind: JsonValueKind.Array } ids ? ids.Deserialize<string[]>()! : [], await At("notices_cleared") ?? DateTime.UnixEpoch);
+    }
+
+    /// <summary>Ekranda görülen son bildirime kadar; o sırada gelen yenisi görülmeden okunmuş ya da silinmiş olmaz. Geriye gitmez.</summary>
+    private static string Stamp(DateTime? until, DateTime old)
+    {
+        var (now, t) = (DateTime.UtcNow, until?.ToUniversalTime() ?? DateTime.MaxValue);
+        t = t > now ? now : t;
+        return $"\"{(t > old ? t : old):O}\"";
+    }
 
     /// <summary>Kişi kuralın baktığı her yeri görebiliyorsa değiştirebilir.</summary>
     internal static bool Owns(HttpContext c, Rule r) => c.Actor().Can(Perm.Alerts) && c.Actor().Scope(Perm.Alerts).Covers(r.Scope) && (r.Kind != "system" || c.Actor().Can(Perm.System));

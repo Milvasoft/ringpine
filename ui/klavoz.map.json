@@ -91,6 +91,8 @@
     { "tour": "status-embed-part", "label": "Component", "route": "/monitors", "open": ["nav-monitors", "status-tab"], "does": "Addresses of the badge (SVG) and JSON of a whole status page or one component", "needs": "a status page opened from the list" },
     { "tour": "nav-settings", "label": "Settings", "does": "Server address, users, roles, single sign-on (SSO), notification channels, issue trackers, projects, retention and disk, deleting logs, backups, activity log", "needs": "a role that manages settings or users, or reads the activity log" },
     { "tour": "nav-bell", "label": "Notifications", "does": "What happened lately: alerts and log server trouble, unread count" },
+    { "tour": "bell-read-all", "label": "Mark all as read", "open": ["nav-bell"], "does": "Mark every notification as read, reset the unread count", "needs": "at least one unread notification" },
+    { "tour": "bell-clear", "label": "Clear all", "open": ["nav-bell"], "does": "Delete, remove or empty all your notifications; the alert history stays", "needs": "at least one notification" },
     { "tour": "nav-account", "label": "Your name", "does": "Account menu: profile, theme, language, sign out" },
     { "tour": "nav-profile", "label": "Profile", "open": ["nav-account"], "does": "Your name, e-mail, password, two-step sign-in, open sessions, linked sign-on accounts, which notifications you see" },
     { "tour": "alerts-tab-rules", "label": "Rules", "route": "/alerts", "open": ["nav-alerts"], "does": "Alert rules and the history of alerts" },

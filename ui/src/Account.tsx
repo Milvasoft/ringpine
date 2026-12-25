@@ -1,15 +1,15 @@
-import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useCallback, useRef, useState } from 'react'
 import { ago, LANGS, num, setLang, t, tf, useLang, when, type Lang } from './i18n'
 import { api, go, qs, useApi, type ApiError } from './lib'
 import { withUnit } from './units'
-import { roleName, send, useMe } from './me'
+import { roleName, send, useAct, useMe } from './me'
 import { NoticeAck, type Ack } from './pages/NoticeAck'
 import { hostNotice } from './pages/HostNotice'
 import { MONITOR } from './pages/MonitorNotice'
-import { Bar, Drawer, Empty, Err, Icon, Link, ProjectTag, Segments, useDismiss } from './ui'
+import { Bar, Confirm, Drawer, Empty, Err, Icon, Link, ProjectTag, Segments, useDismiss } from './ui'
 
 export interface Notice {
-  id: string; ts: string; rule: string; kind: 'alert' | 'system'; status: 'firing' | 'resolved' | 'event'; waits?: boolean; ack?: Ack | null
+  id: string; ts: string; rule: string; kind: 'alert' | 'system'; status: 'firing' | 'resolved' | 'event'; fresh?: boolean; waits?: boolean; ack?: Ack | null
   data: { project?: string; metric?: string; agg?: string; unit?: string; rule: string; kind: string; service: string; env: string; query: string; count: number; threshold: number; minutes: number; patterns?: { id: string; template: string; count: number; version: string; exceptionType: string }[]; sample: string; problem: string; host: string; detail: string; from?: string; to?: string; channels?: string[]; silenced?: string; ackWithin?: number; ai?: string }
 }
 export const ruleName = (r: { id: string; name: string }) => (r.id === 'new-errors' && r.name === 'New errors' ? t('rule.newErrors') : r.id === 'server' && r.name === 'Log server trouble' ? t('rule.server') : r.name)
@@ -54,21 +54,23 @@ export function NoticeLine({ n, fresh = false, onGo }: { n: Notice; fresh?: bool
 }
 
 /** Sayfa sayfa yüklenen bildirim listesi. */
-export function useNotices() {
-  const r = useApi<Notice[]>('/notices?limit=50'), [older, setOlder] = useState<Notice[]>([]), [end, setEnd] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState<ApiError>()
+/** @param mine Zil: kişinin sildikleri gelmez, okumadıkları işaretlidir. */
+export function useNotices(mine = false) {
+  const r = useApi<Notice[]>('/notices' + qs({ limit: 50, mine: mine ? 'true' : undefined })), [older, setOlder] = useState<Notice[]>([]), [end, setEnd] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState<ApiError>()
   const all = [...(r.data ?? []), ...older]
-  const more = async () => { setBusy(true); setErr(undefined); try { const x = await api<Notice[]>('/notices' + qs({ limit: 50, before: all.at(-1)!.ts })); setOlder([...older, ...x]); setEnd(x.length < 50) } catch (e) { setErr(e as ApiError) } finally { setBusy(false) } }
-  return { r, all, more: !end && (r.data?.length ?? 0) >= 50 ? more : null, busy, err }
+  const more = async () => { setBusy(true); setErr(undefined); try { const x = await api<Notice[]>('/notices' + qs({ limit: 50, mine: mine ? 'true' : undefined, before: all.at(-1)!.ts })); setOlder([...older, ...x]); setEnd(x.length < 50) } catch (e) { setErr(e as ApiError) } finally { setBusy(false) } }
+  const reset = () => { setOlder([]); setEnd(false); r.reload() }
+  return { r, all, reset, more: !end && (r.data?.length ?? 0) >= 50 ? more : null, busy, err }
 }
 
 // Üst çubukta ve yan menüde birer zil var; sayı ve panel ortaktır
 const BellCtx = createContext<{ n: number; open: boolean; show: () => void } | null>(null)
 export function BellHost({ on, children }: { on: boolean; children: React.ReactNode }) {
-  const u = useApi<{ count: number; since: string }>(on ? '/notices/unread' : null, 30_000), [open, setOpen] = useState<string | null>(null)
+  const u = useApi<{ count: number }>(on ? '/notices/unread' : null, 30_000), [open, setOpen] = useState(false)
   return (
-    <BellCtx.Provider value={on ? { n: u.data?.count ?? 0, open: open !== null, show: () => setOpen(u.data?.since ?? '') } : null}>
+    <BellCtx.Provider value={on ? { n: u.data?.count ?? 0, open, show: () => setOpen(true) } : null}>
       {children}
-      {open !== null && <BellPanel since={open} onRead={u.reload} onClose={() => setOpen(null)} />}
+      {open && <BellPanel unread={u.data?.count ?? 0} onRead={u.reload} onClose={() => setOpen(false)} />}
     </BellCtx.Provider>
   )
 }
@@ -80,16 +82,19 @@ export function Bell({ className }: { className: string }) {
     <button className={className} data-tour="nav-bell" aria-haspopup="dialog" aria-expanded={b.open} aria-label={n ? `${t('bell')}, ${tf('unreadN', { n })}` : t('bell')} onClick={b.show}><Icon n="bell" /><span className="label-s">{t('bell')}</span>{n > 0 && <span className="count" aria-hidden="true">{n > 99 ? '99+' : n}</span>}</button>
   )
 }
-function BellPanel({ since, onRead, onClose }: { since: string; onRead: () => void; onClose: () => void }) {
-  const { r, all, more, busy, err } = useNotices(), shut = useRef<() => void>(null)
-  // Liste ekrana geldikten sonra okundu sayılır
-  const shown = !!r.data
-  useEffect(() => { if (shown) send('POST', '/notices/read').then(onRead, () => {}) }, [shown, onRead])
+function BellPanel({ unread, onRead, onClose }: { unread: number; onRead: () => void; onClose: () => void }) {
+  const list = useNotices(true), shut = useRef<() => void>(null), act = useAct(), [ask, setAsk] = useState(false)
+  const { r, all, reset, more, busy, err } = list
+  // Yalnızca ekrandaki en yeniye kadar: o sırada gelen bildirim görülmeden kaybolmaz
+  const change = (method: 'POST' | 'DELETE', path: string) => act.run(async () => { await send(method, path + qs({ until: all[0].ts })); reset(); onRead() })
+  const open = (n: Notice) => { if (n.fresh) send('POST', `/notices/${n.id}/read`).then(onRead, () => {}); shut.current?.() }
   return (
     <Drawer title={t('bell')} onClose={onClose} footer={(close) => { shut.current = close; return <button className="btn" onClick={() => { close(); go('/alerts') }}>{t('alertRules')}</button> }}>
-      <Bar on={r.loading} />{(r.error ?? err) && <Err e={(r.error ?? err)!} retry={r.reload} />}
-      {r.data && (all.length ? <div className="notices">{all.map((n) => <NoticeLine key={n.id} n={n} fresh={n.status !== 'resolved' && n.ts > since} onGo={() => shut.current?.()} />)}</div> : <Empty title={t('noNotices')} text={t('noNoticesText')} />)}
+      <Bar on={r.loading} />{(r.error ?? err ?? act.err) && <Err e={(r.error ?? err ?? act.err)!} retry={r.reload} />}
+      {all.length > 0 && <div className="row wrap"><button className="btn" data-tour="bell-read-all" disabled={act.busy || (!unread && !all.some((n) => n.fresh))} onClick={() => change('POST', '/notices/read')}><Icon n="check" />{t('bellReadAll')}</button><button className="btn" data-tour="bell-clear" data-tour-act="never" disabled={act.busy} onClick={() => setAsk(true)}><Icon n="trash" />{t('bellClear')}</button></div>}
+      {r.data && (all.length ? <div className="notices">{all.map((n) => <NoticeLine key={n.id} n={n} fresh={n.fresh} onGo={() => open(n)} />)}</div> : <Empty title={t('noNotices')} text={t('noNoticesText')} />)}
       {more && <button className="btn" disabled={busy} onClick={more}>{t('more')}</button>}
+      {ask && <Confirm text={t('bellClearAsk')} yes={t('bellClear')} onYes={() => change('DELETE', '/notices')} onClose={() => setAsk(false)} />}
     </Drawer>
   )
 }

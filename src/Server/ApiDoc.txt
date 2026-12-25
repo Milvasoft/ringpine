@@ -98,9 +98,11 @@ PUT /api/rules/{id} | Change an alert rule | Send all fields, as for creating on
 DELETE /api/rules/{id} | Delete an alert rule
 PUT /api/rules/{id}/mute | Mute an alert rule until a time | `until`: null ends the mute.
 POST /api/rules/preview | Show how often an alert rule would have fired
-GET /api/notices | Alerts and notifications that fired
+GET /api/notices | Alerts and notifications that fired | `mine: true` gives your own bell: without what you cleared, and `fresh` marks what you have not read.
 GET /api/notices/unread | Number of unread notifications
-POST /api/notices/read | Mark notifications as read
+POST /api/notices/read | Mark all your notifications as read | `until`: only those up to this time.
+POST /api/notices/{id}/read | Mark one notification as read
+DELETE /api/notices | Clear your own notification list | Only for you: other people's lists, the alert history and open alerts stay. `until`: only those up to this time.
 POST /api/notices/{id}/ack | Take (acknowledge) an open alert
 GET /api/silences | Silences and maintenance windows for alerts
 POST /api/silences | Silence alerts for a time or every week | Once: `from` and `to`. Weekly: `weekly: true`, `days` 0 (Sunday) to 6, `start` as minute of the day, `minutes`, `zone`. `rules` and `services` empty means all.

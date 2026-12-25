@@ -2,6 +2,10 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- Notifications: mark all as read and clear all. Clearing empties only your own list; the alert history stays. Opening the bell no longer marks everything as read, opening a notification marks that one.
+
 ## 0.12.2
 
 - Deploys: a pipeline that only builds (CI next to a CD) or publishes packages is no longer suggested as a deploy.

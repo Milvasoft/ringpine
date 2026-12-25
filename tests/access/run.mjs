@@ -268,8 +268,17 @@ try {
   ok('bell: unread and content', (await admin.api('/notices/unread')).d.count >= 1 && (await admin.api('/notices')).d[0].data.patterns[0].template.includes('Payment'))
   await veli.api('/me', 'PUT', { hide: ['alert'] })
   ok('bell: hidden kind is not shown', (await veli.api('/notices')).d.length === 0 && (await veli.api('/notices/unread')).d.count === 0)
+  const bell = async (x) => (await x.api('/notices?mine=true')).d, one = (await bell(admin))[0]
+  await admin.api(`/notices/${one.id}/read`, 'POST')
+  ok('bell: one notice is read on its own', one.fresh && (await bell(admin)).find((n) => n.id === one.id).fresh === false && (await admin.api('/notices/none/read', 'POST')).s === 404)
+  await admin.api('/notices/read?until=2020-01-01T00:00:00Z', 'POST')
   await admin.api('/notices/read', 'POST')
-  ok('bell: marked as read', (await admin.api('/notices/unread')).d.count === 0)
+  ok('bell: marked as read', (await admin.api('/notices/unread')).d.count === 0 && (await bell(admin)).every((n) => !n.fresh))
+  await admin.api('/notices?until=2020-01-01T00:00:00Z', 'DELETE')
+  ok('bell: only what was on the screen is cleared', (await bell(admin)).some((n) => n.id === one.id))
+  await admin.api('/notices', 'DELETE'); await veli.api('/me', 'PUT', { hide: [] })
+  ok('bell: clearing empties the own list, history and others stay', (await bell(admin)).length === 0 && (await admin.api('/notices')).d.some((n) => n.id === one.id) && (await bell(veli)).some((n) => n.id === one.id), [await bell(admin), await bell(veli)])
+  await veli.api('/me', 'PUT', { hide: ['alert'] })
   await send([{ '@t': at(0), '@mt': 'Payment {Id} failed <script>', Id: 8, 'service.name': 'shop', '@l': 'Error', '@x': 'System.TimeoutException: bank did not answer\n   at Pay.Run() in Pay.cs:line 9' }]); await sleep(8000)
   ok('alert: same error is not told twice', hooks.length === 1, hooks.length)
 

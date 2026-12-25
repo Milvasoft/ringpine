@@ -22,6 +22,12 @@ public sealed record NoticeData(string Rule, string Kind, string Service = "", s
 /// <param name="Status">firing, resolved ya da event (tek seferlik)</param>
 public sealed record Notice(string Id, DateTime Ts, string RuleId, string Kind, string Status, NoticeData Data);
 
+/// <summary>Bir kişinin zili: nereye kadar okudu, tek tek neleri okudu, nereye kadar sildi. Kayıtlar ortaktır; başkasının listesi ve uyarı geçmişi değişmez.</summary>
+public sealed record Seen(DateTime Read, string[] Ids, DateTime Cleared)
+{
+    public DateTime Since => Read > Cleared ? Read : Cleared;
+}
+
 /// <summary>Bildirim kayıtları. Veritabanı kapalıyken bellekte bekler, açılınca yazılır.</summary>
 public sealed class Notices(ClickHouse ch, ILogger<Notices> log)
 {
@@ -46,21 +52,23 @@ public sealed class Notices(ClickHouse ch, ILogger<Notices> log)
     /// <summary>Aynı anda iki yazan olabilir: baştaki artık başka bildirimse çıkarılmaz, yoksa yazılmadan düşerdi.</summary>
     private void Done(Notice n) { lock (_waiting) if (_waiting.TryPeek(out var head) && ReferenceEquals(head, n)) _waiting.TryDequeue(out _); }
 
-    public async Task<List<object>> List(string[] kinds, Scope scope, string me, DateTime? before, int limit, Duty duty, CancellationToken ct)
+    public async Task<List<object>> List(string[] kinds, Scope scope, string me, DateTime? before, int limit, Duty duty, CancellationToken ct, Seen? seen = null)
     {
         var a = new Dictionary<string, object> { ["k"] = kinds, ["me"] = me, ["b"] = before ?? DateTime.UtcNow.AddMinutes(1) };
-        var rows = await _ch.Query($"SELECT id, ts, rule, kind, status, data FROM {_ch.Db}.notices FINAL WHERE kind IN {{k:Array(String)}} AND {scope.Sql(a)} AND {ForMe} AND ts < {{b:DateTime64(3, 'UTC')}} ORDER BY ts DESC, id DESC LIMIT {Math.Clamp(limit, 1, 200)}", a, ct);
+        if (seen is not null) a["c"] = seen.Cleared;
+        var rows = await _ch.Query($"SELECT id, ts, rule, kind, status, data FROM {_ch.Db}.notices FINAL WHERE kind IN {{k:Array(String)}} AND {scope.Sql(a)} AND {ForMe} AND ts < {{b:DateTime64(3, 'UTC')}}{(seen is null ? "" : " AND ts > {c:DateTime64(3, 'UTC')}")} ORDER BY ts DESC, id DESC LIMIT {Math.Clamp(limit, 1, 200)}", a, ct);
         var state = await duty.States([.. rows.Select(r => LogQueries.Str(r, "id"))], ct);
         var over = new HashSet<string>();
         // Yeniden eskiye gidilir: sonradan düzelen uyarı üstlenilmeyi beklemez
         bool Waits(JsonElement r) { var d = Read(LogQueries.Str(r, "data")); var k = $"{LogQueries.Str(r, "rule")}|{d.Problem}|{d.Host}"; if (LogQueries.Str(r, "status") != "resolved") return d.AckWithin > 0 && !over.Contains(k); over.Add(k); return false; }
-        return rows.Select(r => (object)new { waits = Waits(r), ack = state.GetValueOrDefault(LogQueries.Str(r, "id")) is { } s ? new { s.By, s.At, s.Escalated, s.EscalatedAt } : null, id = LogQueries.Str(r, "id"), ts = r.GetProperty("ts"), rule = LogQueries.Str(r, "rule"), kind = LogQueries.Str(r, "kind"), status = LogQueries.Str(r, "status"), data = JsonSerializer.Deserialize<JsonElement>(LogQueries.Str(r, "data")) }).ToList();
+        bool Fresh(JsonElement r) => seen is not null && LogQueries.Str(r, "status") != "resolved" && LogQueries.Time(r, "ts") > seen.Read && !seen.Ids.Contains(LogQueries.Str(r, "id"));
+        return rows.Select(r => (object)new { fresh = Fresh(r), waits = Waits(r), ack = state.GetValueOrDefault(LogQueries.Str(r, "id")) is { } s ? new { s.By, s.At, s.Escalated, s.EscalatedAt } : null, id = LogQueries.Str(r, "id"), ts = r.GetProperty("ts"), rule = LogQueries.Str(r, "rule"), kind = LogQueries.Str(r, "kind"), status = LogQueries.Str(r, "status"), data = JsonSerializer.Deserialize<JsonElement>(LogQueries.Str(r, "data")) }).ToList();
     }
 
-    public async Task<long> Unread(string[] kinds, Scope scope, string me, DateTime since, CancellationToken ct)
+    public async Task<long> Unread(string[] kinds, Scope scope, string me, Seen seen, CancellationToken ct)
     {
-        var a = new Dictionary<string, object> { ["k"] = kinds, ["me"] = me, ["s"] = since };
-        return (long)LogQueries.Num((await _ch.Query($"SELECT count() AS n FROM {_ch.Db}.notices FINAL WHERE kind IN {{k:Array(String)}} AND {scope.Sql(a)} AND {ForMe} AND status != 'resolved' AND JSONExtractString(data, 'silenced') = '' AND ts > {{s:DateTime64(3, 'UTC')}}", a, ct))[0], "n");
+        var a = new Dictionary<string, object> { ["k"] = kinds, ["me"] = me, ["s"] = seen.Since, ["r"] = seen.Ids.ToList() };
+        return (long)LogQueries.Num((await _ch.Query($"SELECT count() AS n FROM {_ch.Db}.notices FINAL WHERE kind IN {{k:Array(String)}} AND {scope.Sql(a)} AND {ForMe} AND status != 'resolved' AND JSONExtractString(data, 'silenced') = '' AND ts > {{s:DateTime64(3, 'UTC')}} AND NOT has({{r:Array(String)}}, id)", a, ct))[0], "n");
     }
 
     internal static NoticeData Read(string data) => JsonSerializer.Deserialize<NoticeData>(data, Web)!;
