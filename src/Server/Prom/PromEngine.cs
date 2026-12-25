@@ -36,7 +36,11 @@ public sealed class Labels : IEquatable<Labels>
 }
 
 /// <summary>Zamana göre sıralı ölçümler. T milisaniyedir.</summary>
-public sealed record Series(Labels Labels, long[] T, double[] V);
+public sealed record Series(Labels Labels, long[] T, double[] V)
+{
+    /// <summary>Veritabanında toplanmışsa her değerin arkasındaki ölçüm sayısı.</summary>
+    internal double[]? N;
+}
 public readonly record struct Sample(Labels Labels, double V);
 
 /// <summary>PromQL ifadesini bellekteki seriler üzerinde hesaplar. Sonuçlar Prometheus 3 ile aynı kuralları izler.</summary>
@@ -120,7 +124,7 @@ public sealed class PromEngine(long start, long end, long step, long lookback, C
     /// <summary>t anında ya da öncesindeki son ölçümün yeri; yoksa -1.</summary>
     private static int Last(long[] times, long t) { var i = Array.BinarySearch(times, t); if (i < 0) return ~i - 1; while (i + 1 < times.Length && times[i + 1] == t) i++; return i; }
 
-    private readonly record struct Window(Labels Labels, long[] T, double[] V, int From, int To) { public int N => To - From + 1; }
+    private readonly record struct Window(Labels Labels, long[] T, double[] V, int From, int To, double[]? Counts = null) { public int N => To - From + 1; }
 
     /// <summary>Aralık seçicinin ya da alt sorgunun pencereleri. Pencerenin başı hariç, sonu dahildir.</summary>
     private (List<Window> Of, long From, long To) Windows(Node n, long t)
@@ -130,7 +134,7 @@ public sealed class PromEngine(long start, long end, long step, long lookback, C
             var to = (Fixed(s.At, s.Edge) ?? t) - s.Offset;
             var from = to - s.Range;
             var l = new List<Window>(s.Data.Count);
-            foreach (var x in s.Data) { int a = Last(x.T, from) + 1, b = Last(x.T, to); if (b >= a) { l.Add(new(x.Labels, x.T, x.V, a, b)); Work(b - a + 1); } }
+            foreach (var x in s.Data) { int a = Last(x.T, from) + 1, b = Last(x.T, to); if (b >= a) { l.Add(new(x.Labels, x.T, x.V, a, b, x.N)); Work(b - a + 1); } }
             return (l, from, to);
         }
 
@@ -230,7 +234,7 @@ public sealed class PromEngine(long start, long end, long step, long lookback, C
         var extra = c.Name == "quantile_over_time" ? Scalar(a[0], t) : c.Name == "predict_linear" ? Scalar(a[1], t) : 0;
         var r = new List<Sample>(windows.Count);
         foreach (var w in windows)
-            if (Over(c.Name, w, start, end, extra, t) is { } v) r.Add(new(c.Name is "last_over_time" or "first_over_time" ? w.Labels : Bare(w.Labels), v));
+            if ((w.Counts is null ? Over(c.Name, w, start, end, extra, t) : Sliced(c.Name, w)) is { } v) r.Add(new(c.Name is "last_over_time" or "first_over_time" ? w.Labels : Bare(w.Labels), v));
         return Unique(r);
     }
 
@@ -252,6 +256,31 @@ public sealed class PromEngine(long start, long end, long step, long lookback, C
 
     private static Labels Absent(Node n) => (n as Select)?.Matchers is not { } m ? Labels.None
         : new(m.GroupBy(x => x.Name).Where(g => g.Count() == 1 && g.First().Op == "=").Select(g => new KeyValuePair<string, string>(g.Key, g.First().Value)));
+
+    /// <summary>
+    /// Pencereleri veritabanında toplanabilen işlevler için dilim boyu: her pencere tam sayıda dilimden oluşur. Kısa dilimde
+    /// toplamak bir şey kazandırmaz; o zaman ve toplanamayan işlevlerde 0.
+    /// </summary>
+    internal static long Slice(string f, Select s, long step)
+    {
+        if (f is not ("sum_over_time" or "count_over_time" or "avg_over_time" or "min_over_time" or "max_over_time" or "present_over_time")) return 0;
+        var size = s.Range;
+        if (s.At is null && s.Edge is null) for (var rest = step; rest > 0;) (size, rest) = (rest, size % rest);
+        return size >= 300_000 ? size : 0;
+    }
+
+    private static double Sliced(string f, Window w)
+    {
+        ReadOnlySpan<double> v = w.V.AsSpan(w.From, w.N), n = w.Counts.AsSpan(w.From, w.N);
+        switch (f)
+        {
+            case "sum_over_time": return Sum(v);
+            case "count_over_time": return Sum(n);
+            case "avg_over_time": return Sum(v) / Sum(n);
+            case "present_over_time": return 1;
+            default: return Over(f, w, 0, 0, 0, 0)!.Value; // en küçük ve en büyük, dilimlerin en küçüğü ve en büyüğüdür
+        }
+    }
 
     private static double? Over(string f, Window w, long start, long end, double extra, long t)
     {

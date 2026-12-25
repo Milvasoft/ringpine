@@ -46,13 +46,16 @@ public sealed class PromStore(ClickHouse ch, Scope scope)
         var seen = new Dictionary<string, Task<List<Series>>>();
         var left = new Budget();
         var last = step > 0 ? LastOnly(n) : [];
+        var sliced = Sliced(n, step);
         var wait = new List<(Select Of, Task<List<Series>> Rows)>();
         foreach (var (of, from, to) in engine.Needs(n))
         {
             // Yalnızca son değere bakılıyorsa her adımın son ölçümü yeter; sonuç değişmez
             var grid = last.Contains(of) && of is { At: null, Edge: null } ? step : 0;
-            var key = $"{from}|{to}|{(grid > 0 ? of.Offset : 0)}|{grid}|{of.Name}|{string.Join('|', of.Matchers.Select(m => $"{m.Name.Length}{m.Name}{m.Op}{m.Value.Length}:{m.Value}"))}";
-            if (!seen.TryGetValue(key, out var rows)) seen[key] = rows = Read(of, from, to, grid, start - of.Offset, left, ct);
+            var by = sliced.GetValueOrDefault(of);
+            var key = $"{by}|{of.Slice}|{(of.Slice > 0 ? of.Offset : 0)}|{from}|{to}|{(grid > 0 ? of.Offset : 0)}|{grid}|{of.Name}|{string.Join('|', of.Matchers.Select(m => $"{m.Name.Length}{m.Name}{m.Op}{m.Value.Length}:{m.Value}"))}";
+            if (!seen.TryGetValue(key, out var rows)) seen[key] = rows = by is null ? Read(of, from, to, grid, start - of.Offset, left, ct)
+                : Slices(of, by, from, to, (of.At ?? (of.Edge == "end" ? end : start)) - of.Offset, left, ct);
             wait.Add((of, rows));
         }
 
@@ -79,18 +82,74 @@ public sealed class PromStore(ClickHouse ch, Scope scope)
         return l;
     }
 
+    /// <summary>Pencereleri veritabanında toplanacak seçiciler ve işlevleri.</summary>
+    private static Dictionary<Select, string> Sliced(Node n, long step)
+    {
+        var l = new Dictionary<Select, string>(ReferenceEqualityComparer.Instance);
+        void Walk(Node x)
+        {
+            switch (x)
+            {
+                case Call { Args: [Select { Range: > 0 } s] } c when PromEngine.Slice(c.Name, s, step) is > 0 and var size: s.Slice = size; l[s] = c.Name; break;
+                case Call c: foreach (var a in c.Args) Walk(a); break;
+                case Neg g: Walk(g.Of); break;
+                case Agg a: Walk(a.Of); if (a.Param is { } p) Walk(p); break;
+                case Bin b: Walk(b.L); Walk(b.R); break;
+            }
+        }
+        Walk(n); // alt sorgunun adımı başkadır, içine bakılmaz
+        return l;
+    }
+
+    /// <summary>
+    /// Uzun pencereyi veritabanına toplatır: k. dilim (zero + (k-1) * boy, zero + k * boy] aralığıdır. Delta sayaçlar ve histogramlar
+    /// okunurken biriktirildiği için onlar ölçüm ölçüm gelir; her biri tek ölçümlük dilim sayılır.
+    /// </summary>
+    private async Task<List<Series>> Slices(Select of, string f, long from, long to, long zero, Budget left, CancellationToken ct)
+    {
+        const string Rest = "('delta', 'histogram', 'histogram_delta')";
+        // Kahan toplamı sonsuzda NaN verir; en küçük ve en büyük, NaN'ı ancak başka değer yoksa sonuç sayar
+        var value = f switch
+        {
+            "min_over_time" => "if(countIf(NOT isNaN(value)) = 0, nan, minIf(value, NOT isNaN(value)))",
+            "max_over_time" => "if(countIf(NOT isNaN(value)) = 0, nan, maxIf(value, NOT isNaN(value)))",
+            "sum_over_time" or "avg_over_time" => "if(isFinite(sum(value)), sumKahan(value), sum(value))",
+            _ => "toFloat64(0)",
+        };
+        var a = new Dictionary<string, object> { ["from"] = from, ["to"] = to, ["size"] = of.Slice, ["zero"] = zero };
+        var where = Where(of, a);
+        var sql = $"SELECT {Id}, arraySort(x -> x.1, groupArray(({{zero:Int64}} + k * {{size:Int64}}, v, c))) FROM (SELECT {Id}, toInt64(ceil((toUnixTimestamp64Milli(ts) - {{zero:Int64}}) / {{size:Int64}})) AS k, {value} AS v, toFloat64(count()) AS c "
+            + $"FROM {_ch.Db}.metrics WHERE {where} AND kind NOT IN {Rest} GROUP BY {Id}, k) GROUP BY {Id} LIMIT {PromEngine.MaxSeries + 1}";
+        var got = new Dictionary<Labels, Series>();
+        var single = Read(of, from, to, 0, 0, left, ct, $" AND kind IN {Rest}");
+        await Fetch(sql, a, left, (id, t, v, c) => { foreach (var (labels, _) in Names(id)) if (Fits(of, labels)) Add(got, new(labels, t, v) { N = c }); }, ct);
+        foreach (var s in await single) Add(got, s with { N = [.. s.T.Select(_ => 1.0)] });
+        return [.. got.Values];
+    }
+
     private sealed class Budget { public long Used; public void Take(long n) { if (Interlocked.Add(ref Used, n) > MaxSamples) throw new PromException($"the query reads more than {MaxSamples:N0} samples; use a shorter time or more labels"); } }
 
-    private async Task<List<Series>> Read(Select of, long from, long to, long grid, long zero, Budget left, CancellationToken ct)
+    private async Task<List<Series>> Read(Select of, long from, long to, long grid, long zero, Budget left, CancellationToken ct, string only = "")
     {
         var a = new Dictionary<string, object> { ["from"] = from, ["to"] = to, ["grid"] = grid, ["zero"] = zero };
-        var where = Where(of, a);
+        var where = Where(of, a) + only;
         // Izgara: k. adımda görülen son ölçüm, (k-1, k] aralığındakilerin sonuncusudur
         var samples = grid > 0
             ? $"SELECT {Id}, max(ts) AS at, argMax(value, ts) AS v, argMax(count, ts) AS c FROM {_ch.Db}.metrics WHERE {where} GROUP BY {Id}, ceil((toUnixTimestamp64Milli(ts) - {{zero:Int64}}) / {{grid:Int64}}), if(kind IN ('delta', 'histogram_delta'), ts, toDateTime64(0, 3, 'UTC'))"
             : $"SELECT {Id}, ts AS at, value AS v, count AS c FROM {_ch.Db}.metrics WHERE {where}";
         var sql = $"SELECT {Id}, arraySort(x -> x.1, groupArray((toUnixTimestamp64Milli(at), v, toFloat64(c)))) FROM ({samples}) GROUP BY {Id} LIMIT {PromEngine.MaxSeries + 1}";
         var got = new Dictionary<Labels, Series>();
+        await Fetch(sql, a, left, (id, t, v, c) =>
+        {
+            if (id.Kind.EndsWith("delta", StringComparison.Ordinal)) for (var i = 1; i < t.Length; i++) { v[i] += v[i - 1]; c[i] += c[i - 1]; }
+            foreach (var (labels, count) in Names(id))
+                if (Fits(of, labels)) Add(got, new(labels, t, count ? c : v));
+        }, ct);
+        return [.. got.Values];
+    }
+
+    private async Task Fetch(string sql, Dictionary<string, object> a, Budget left, Action<Row, long[], double[], double[]> each, CancellationToken ct)
+    {
         var rows = 0;
         await _ch.Binary(sql, a, 30, async s =>
         {
@@ -104,19 +163,18 @@ public sealed class PromStore(ClickHouse ch, Scope scope)
                 var t = new long[n];
                 double[] v = new double[n], c = new double[n];
                 for (var i = 0; i < n; i++) { t[i] = await r.Long(); v[i] = BitConverter.Int64BitsToDouble(await r.Long()); c[i] = BitConverter.Int64BitsToDouble(await r.Long()); }
-                if (id.Kind.EndsWith("delta", StringComparison.Ordinal)) for (var i = 1; i < n; i++) { v[i] += v[i - 1]; c[i] += c[i - 1]; }
-                foreach (var (labels, count) in Names(id))
-                    if (Fits(of, labels)) Add(got, new(labels, t, count ? c : v));
+                each(id, t, v, c);
             }
         }, ct);
-        return [.. got.Values];
     }
 
     private static void Add(Dictionary<Labels, Series> got, Series s)
     {
         if (!got.TryGetValue(s.Labels, out var old)) { got[s.Labels] = s; return; }
-        var all = old.T.Zip(old.V).Concat(s.T.Zip(s.V)).OrderBy(x => x.First).ToArray();
-        got[s.Labels] = new(s.Labels, [.. all.Select(x => x.First)], [.. all.Select(x => x.Second)]);
+        long[] t = [.. old.T, .. s.T];
+        double[] v = [.. old.V, .. s.V], n = [.. old.N ?? [], .. s.N ?? []];
+        var order = Enumerable.Range(0, t.Length).OrderBy(i => t[i]).ToArray();
+        got[s.Labels] = new(s.Labels, [.. order.Select(i => t[i])], [.. order.Select(i => v[i])]) { N = s.N is null ? null : [.. order.Select(i => n[i])] };
     }
 
     /// <summary>Seçiciye uyan serilerin etiketleri.</summary>

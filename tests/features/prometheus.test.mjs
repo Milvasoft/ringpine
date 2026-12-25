@@ -101,4 +101,37 @@ export default async function (ok, { port, opened }) {
   ok('two metrics with the same labels', (await exact('last_over_time(run_total[10m]) - last_over_time(reset_total[10m])')) === '114')
   const odd = await get('/query_range', { query: 'usage', start: now / 1000 - 100, end: now / 1000 - 7, step: 31, nocache: 1 }, ra)
   ok('start is not rounded, unknown arguments are ignored', odd.s === 200 && odd.d.data.result[0].values.map((x) => x[0] - (now / 1000 - 100)).join() === '0,31,62,93', odd.d)
+
+  // ---- uzun pencere veritabanında toplanır; alt sorgu içindeki aynı soru ölçüm ölçüm okunur, sonuç aynı olmalı
+  const hour = Math.floor(Date.now() / 3600000) * 3600000, long = []
+  for (let i = 0; i < 480; i++) {
+    const t = hour - i * 45000
+    long.push(`lv{app="a"} ${(i * 37 % 101) / 10} ${t}`, `lv{app="b"} ${i % 60 === 7 ? 'NaN' : -i} ${t}`)
+    if (i % 90 === 0) long.push(`lv{app="c"} ${i === 90 ? '+Inf' : i} ${t}`)
+    if (i > 100 && i < 200) long.push(`lv{app="d"} NaN ${t}`)
+  }
+  await send('/api/v1/import/prometheus', long.join('\n') + '\n', wa)
+  const point = (i) => ({ startTimeUnixNano: String(BigInt(hour - 1200000 * (i + 1)) * 1000000n), timeUnixNano: String(BigInt(hour - 1200000 * i) * 1000000n), attributes: [{ key: 'app', value: { stringValue: 'otel' } }] })
+  await fetch(s.base + '/v1/metrics', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + wa }, body: JSON.stringify({ resourceMetrics: [{ resource: { attributes: [] }, scopeMetrics: [{ metrics: [
+    { name: 'ld', sum: { aggregationTemporality: 1, isMonotonic: true, dataPoints: [0, 1, 2, 3, 4, 5, 6].map((i) => ({ ...point(i), asDouble: i + 1 })) } },
+    { name: 'lh', histogram: { aggregationTemporality: 1, dataPoints: [0, 1, 2, 3, 4, 5, 6].map((i) => ({ ...point(i), count: String(i + 2), sum: i + 0.5, bucketCounts: [], explicitBounds: [] })) } }] }] }] }) })
+  await until(async () => (await v('count_over_time(lh_count[6h])', ra)) || null, 20e3)
+  const rows = (r) => (r.data?.result ?? []).map((x) => [Object.entries(x.metric).sort().join(), (x.values ?? [x.value]).map(([t, y]) => [t, Number.isFinite(+y) ? Math.round(y * 1e6) / 1e6 : y])]).sort((a, b) => a[0] < b[0] ? -1 : 1)
+  const bad2 = []; let asked = 0
+  for (const m of ['lv', 'ld', 'lh_sum', 'lh_count']) for (const f of ['sum', 'count', 'avg', 'min', 'max', 'present']) {
+    const x = (w, tail = '') => `${f}_over_time(${m}[${w}]${tail})`, raw = (q) => `last_over_time(${q}[1s:1s])`
+    for (const [q, h] of [[x('5h'), 0], [x('2h', ' offset 1h'), 0], [x('1h', ` @ ${hour / 1000 - 3600}`), 3600], [x('2h'), 3600], [x('1h'), 7200], [x('90m', ' offset 10m'), 1800], [x('3h', ' @ end()'), 3600], [`sum(${x('4h')}) by (app)`, 0]]) {
+      const ask = async (e) => rows(h ? (await get('/query_range', { query: e, start: hour / 1000 - 14400, end: hour / 1000, step: h }, ra)).d : await one(e, ra, hour / 1000))
+      const [a, b] = await Promise.all([ask(q), ask(raw(q))]); asked++
+      if (!a.length || JSON.stringify(a) !== JSON.stringify(b)) bad2.push({ q, h, a: JSON.stringify(a).slice(0, 300), b: JSON.stringify(b).slice(0, 300) })
+    }
+  }
+  ok(`${asked} long windows added up in the database equal reading every sample`, bad2.length === 0, bad2.slice(0, 3))
+
+  // ---- aynı istek kimliği ikinci kez yazılmaz
+  const twice = (n = 0) => `once{app="x"} 1 ${now - n}\nonce{app="x"} 1 ${now - 86400000 - n}\n`, id = { 'x-batch-id': 'batch-1' }
+  const sent = []; for (const [k, h, n] of [[wa, id], [wa, id], [wb, id], [wa, { 'x-batch-id': 'batch-2' }], [wa, {}, 1], [wa, {}, 2]]) sent.push((await send('/api/v1/import/prometheus', twice(n), k, h)).status)
+  ok('a repeated batch is accepted', sent.every((x) => x === 204), sent)
+  const stored = async (k) => (await v('sum(count_over_time(once[2d]))', k))
+  ok('but written once; other ids, other keys and requests without an id are written', (await stored(ra)) === ' 8' && (await v('sum(count_over_time(once{project="room-b"}[2d]))', read)) === ' 2', [await stored(ra), await stored(read)])
 }

@@ -26,6 +26,8 @@ public sealed record Select(string Name, Matcher[] Matchers, long Range, long Of
 {
     /// <summary>Yürütme başında dolar.</summary>
     internal List<Series> Data = [];
+    /// <summary>Ölçümler veritabanında bu uzunluktaki dilimlere toplandıysa sıfırdan büyüktür; o zaman her değer bir dilimin sonucudur.</summary>
+    internal long Slice;
 }
 /// <summary>Alt sorgu: <c>ifade[1h:5m]</c>. Step 0 ise varsayılan adım.</summary>
 public sealed record Sub(Node Of, long Range, long Step, long Offset, long? At, string? Edge) : Node(PromType.Matrix);

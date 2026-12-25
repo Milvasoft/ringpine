@@ -43,7 +43,7 @@ public static class CodeMatch
             b.Append(char.ToLowerInvariant(s[i]));
         }
 
-        return [.. b.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => w switch { "backend" or "server" => "api", "frontend" or "ui" => "web", _ => w })];
+        return [.. b.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => w switch { "backend" or "server" => "api", "frontend" or "ui" or "webapp" => "web", _ => w })];
     }
 
     private static double Weight(IEnumerable<string> words) => words.Sum(w => Plain.Contains(w) ? .25 : 1);
@@ -61,11 +61,27 @@ public static class CodeMatch
     public static double Score(string service, HostRepo r)
     {
         var best = 0.0;
-        foreach (var a in new[] { Words(service, false), Words(service, true) })
-            foreach (var name in new[] { r.Name, $"{r.Group.Split('/')[^1]} {r.Name}" })
-                foreach (var camel in new[] { false, true }) best = Math.Max(best, Same(a, Words(name, camel)));
-        return best;
+        foreach (var a in new[] { Named(service, false), Named(service, true) })
+            foreach (var camel in new[] { false, true })
+            {
+                // Projenin ayırt edici sözcükleri depoya katılır; "ShopApp" projesindeki "App" katılmaz
+                var own = Words(r.Name, camel);
+                best = Math.Max(best, Math.Max(Same(a, own), Same(a, [.. own, .. Words(r.Group.Split('/')[^1], camel).Where(w => !Plain.Contains(w))])));
+            }
+
+        var (mine, its) = (Role(Named(service, true)), Role(Words(r.Name, true)));
+        return best == 0 || mine.Length == 0 || its.Length == 0 ? best : mine == its ? Math.Min(1, best + .1) : best * .6;
     }
+
+    /// <summary>Servis adındaki ortam ve sıra numarası depoyu anlatmaz: "shop-worker-test-01" shop-worker'dır.</summary>
+    private static HashSet<string> Named(string service, bool camel)
+    {
+        var all = Words(service, camel);
+        var left = all.Where(w => !Trial.Contains(w) && !Live.Contains(w) && !w.All(char.IsAsciiDigit)).ToHashSet();
+        return left.Count > 0 ? left : all;
+    }
+
+    private static string Role(HashSet<string> w) => w.Overlaps(["worker", "workers"]) ? "worker" : w.Overlaps(["web", "app", "client"]) ? "web" : w.Contains("api") ? "api" : "";
 
     /// <summary>En uygun depolar. İlki ancak diğerlerinden belirgin biçimde iyiyse önerilir.</summary>
     public static (HostRepo? Sure, List<HostRepo> Near) Best(string service, IEnumerable<HostRepo> repos)

@@ -358,13 +358,15 @@ A collector that keeps no position of its own can ask where it stopped:
 
 `service` or `job` becomes the service, `env` or `environment` the environment, `host` or `instance` the server. All labels are also kept as they were sent.
 
+A sender that repeats a request after a lost answer can give it an id: `X-Batch-Id`, up to 100 characters, a new one for each batch. Ringpine writes the same id from the same key once, also when the server or the database restarted in between. Such a request is written on its own instead of being collected with others, so send at least a few hundred samples in each.
+
 **Ask with PromQL.** `/api/v1/query`, `/api/v1/query_range`, `/api/v1/labels`, `/api/v1/label/<name>/values`, `/api/v1/series` and `/api/v1/metadata` answer like Prometheus, for all metrics, also those that came over OpenTelemetry. In Grafana add a **Prometheus** data source with the address of Ringpine and the header `Authorization: Bearer YOUR_READ_KEY`.
 
 - A key sees only its own project. When a key may read several projects, series carry a `project` label.
 - `increase_exact(x[5m])` is an addition of Ringpine for counting events, for example in alerts. It does not stretch the result to the edges of the range as `increase` does, starts from the last sample before the range (up to an hour back), and counts a series that was just born from zero, so the first error is counted at once. A first value that is large compared to the next step is taken as a counter that was already running.
 - **Metric series a day for each project** under Settings → Retention stops labels with ever-changing values from slowing everything down. Known series go on when the limit is reached. Each receiving server counts what it sees.
 - Histograms from OpenTelemetry appear as `name_sum` and `name_count`. For `histogram_quantile` send histograms in the Prometheus format, with `_bucket` series.
-- One query returns at most 20,000 series and 11,000 points for each series, reads at most 10 million samples and runs for at most 30 seconds.
+- One query returns at most 20,000 series and 11,000 points for each series, reads at most 10 million samples and runs for at most 30 seconds. `sum`, `count`, `avg`, `min`, `max` and `present_over_time` over long ranges are added up in the database when the range and the step share a length of five minutes or more, for example `[30d]` at one moment or `[1d]` with a step of `1h`. Then only the results count towards the 10 million.
 - Rules and alerts written in PromQL are not run by Ringpine; use its own [alerts](#alerts-maintenance-and-reports).
 
 ## Readable JavaScript errors

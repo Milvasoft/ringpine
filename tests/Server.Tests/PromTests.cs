@@ -289,4 +289,19 @@ public class ExactIncreaseTests
         Assert.Equal(Id("a", "1", "b", "2"), Id("b", "2", "a", "1"));
         Assert.NotEqual(Id("a", "1"), Id("a", "2"));
     }
+
+    [Theory]
+    [InlineData("sum_over_time(x[30d])", 0, 2_592_000)] // tek an: bütün pencere tek dilim
+    [InlineData("sum_over_time(x[1d])", 3600, 3600)]
+    [InlineData("max_over_time(x[1h])", 86400, 3600)]
+    [InlineData("avg_over_time(x[90m])", 3600, 1800)]
+    [InlineData("sum_over_time(x[1h])", 60, 0)] // dilim ölçümden seyrek değil
+    [InlineData("sum_over_time(x[1h] @ end())", 60, 3600)]
+    [InlineData("rate(x[1d])", 3600, 0)]
+    [InlineData("quantile_over_time(0.5, x[1d])", 3600, 0)]
+    public void Long_windows_are_cut_into_whole_slices(string q, int step, int seconds)
+    {
+        var c = (Call)PromParser.Parse(q);
+        Assert.Equal(seconds * 1000L, PromEngine.Slice(c.Name, (Select)c.Args[^1], step * 1000L));
+    }
 }

@@ -2,6 +2,12 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- Git accounts: suggestions tell a front end, an API and a worker apart. General words in a project's name (`ShopApp`) and environment or number in a service's name (`shop-worker-test-01`) no longer mislead them.
+- PromQL: `sum`, `count`, `avg`, `min`, `max` and `present_over_time` over long ranges are added up in the database instead of reading every sample. Questions about 30 days answer faster and no longer reach the 10 million sample limit.
+- Metrics: a request with an `X-Batch-Id` is written once, even when it is sent again after a restart.
+
 ## 0.12.0
 
 - **Git accounts**: connect an Azure DevOps organization, a GitHub organization, a GitLab group or a Bitbucket workspace once, with one read-only token. All its repositories come along; services are matched with them by the commit they run or by name, and you confirm the list in one go. A new token is entered in one place. [How](docs/operations.md#all-repositories-with-one-token)

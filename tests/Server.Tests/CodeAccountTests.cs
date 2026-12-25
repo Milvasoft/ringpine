@@ -34,10 +34,14 @@ public class CodeAccountTests
     [InlineData("InvoicingWorker", "Invoicing")]
     [InlineData("paydesk-api", "Pay-Desk")]
     [InlineData("booking-api", "Booking.Backend")]
+    [InlineData("parcel-app", "parcel-webapp")] // proje adındaki "App" parcel-api'yi arayüz yapmaz
+    [InlineData("parcel-hub-app", "parcel-hub-app")]
+    [InlineData("courier-worker-test-01", "courier-worker-api")]
     [InlineData("api", "")]
     [InlineData("postgres", "")]
     public void Services_find_their_repository_by_name_or_stay_open(string service, string repo) =>
-        Assert.Equal(repo, CodeMatch.Best(service, [R("Shop", "Shop.Api"), R("Shop", "Shop.Web"), R("Shop", "Shop.Mobile"), R("Shop", "ShopHub"), R("Billing", "Invoicing"), R("Billing", "Pay-Desk"), R("Booking", "Booking.Backend"), R("Booking", "Booking.Web"), R("Tools", "api")]).Sure?.Name ?? "");
+        Assert.Equal(repo, CodeMatch.Best(service, [R("Shop", "Shop.Api"), R("Shop", "Shop.Web"), R("Shop", "Shop.Mobile"), R("Shop", "ShopHub"), R("Billing", "Invoicing"), R("Billing", "Pay-Desk"), R("Booking", "Booking.Backend"), R("Booking", "Booking.Web"), R("Tools", "api"),
+            R("Courier", "Courier"), R("Courier", "courier-api"), R("Courier", "courier-worker-api"), R("ParcelApp", "parcel-api"), R("ParcelApp", "parcel-worker-api"), R("ParcelApp", "parcel-hub-api"), R("ParcelApp", "parcel-hub-app"), R("ParcelApp", "parcel-mobile-app"), R("ParcelApp", "parcel-tv-app"), R("ParcelApp", "parcel-webapp")]).Sure?.Name ?? "");
 
     [Fact]
     public void A_pipeline_is_suggested_for_the_services_and_place_in_its_name()

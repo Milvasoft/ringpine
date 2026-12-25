@@ -167,7 +167,12 @@ public static class IngestEndpoints
                     var (rows, n) = format == Format.PromText ? Prometheus.Text(data.Span, who, c.Request.ContentType?.Contains("openmetrics", StringComparison.OrdinalIgnoreCase) == true)
                         : format == Format.PromWrite ? Prometheus.RemoteWrite(data.Span, who, s.MaxBodyBytes * 4) : IsJson(c) ? OtlpMetrics.ParseJson(data, who) : OtlpMetrics.Parse(data.Span, who);
                     var ch = sp.GetRequiredService<ClickHouse>();
-                    if (n > 0) await ch.Execute($"INSERT INTO {s.Database}.metrics (ts, name, service, env, host, kind, unit, value, count, attrs, project) FORMAT JSONEachRow\n{rows}", c.RequestAborted, "&async_insert=1&wait_for_async_insert=1", shard: ch.Pick(Guid.NewGuid().ToString()));
+                    // Kimlikli istek kendi parçasını yazar: yanıtı kaybolup yeniden gelirse veritabanı onu tanır ve yok sayar, yeniden başlamadan sonra da
+                    var sent = BatchId(c, key);
+                    var once = sent == default ? Guid.NewGuid().ToString() : sent.ToString("x32");
+                    var how = sent == default ? "&async_insert=1&wait_for_async_insert=1"
+                        : $"&async_insert=0&insert_deduplicate=1&insert_deduplication_token={once}&input_format_parallel_parsing=0&max_insert_block_size=20000000&max_partitions_per_insert_block=0";
+                    if (n > 0) await ch.Execute($"INSERT INTO {s.Database}.metrics (ts, name, service, env, host, kind, unit, value, count, attrs, project) FORMAT JSONEachRow\n{rows}", c.RequestAborted, how, shard: ch.Pick(once));
                     sp.GetRequiredService<Usage>().Add(who, n, data.Length);
                     return (200, null);
                 }

@@ -64,6 +64,12 @@ try {
   const m = await fetch(s.base + '/api/v1/import/prometheus', { method: 'POST', headers: { 'x-api-key': 'test-ingest' }, body: Array.from({ length: 40 }, (_, i) => `queue_depth{service="w${i}"} ${i}`).join('\n') })
   const prom = async (q) => (await c.get('/v1/query?query=' + encodeURIComponent(q))).d
   ok('PromQL over both shards', m.status === 204 && await until(async () => (await prom('sum(queue_depth)')).data.result[0]?.value[1] === '780'), await prom('sum(queue_depth)'))
+  // Kimlikli istek her seferinde aynı parçaya gider ve bir kez yazılır; uzun pencere iki parçadan tek sonuç toplar
+  const again = async (i) => (await fetch(s.base + '/api/v1/import/prometheus', { method: 'POST', headers: { 'x-api-key': 'test-ingest', 'x-batch-id': 'jobs-' + i }, body: `jobs_seen{app="a"} ${i + 1}` })).status
+  const codes = []; for (let i = 0; i < 24; i++) codes.push(await again(i), await again(i))
+  const seen = async () => Promise.all(['sum', 'count', 'max'].map(async (f) => (await prom(`${f}_over_time(jobs_seen[1h])`)).data.result[0]?.value[1]))
+  ok('a repeated metric batch is written once, long windows add up both shards', codes.every((x) => x === 204) && await until(async () => (await seen()).join() === '300,24,24'), await seen())
+  ok('the batches lie on both shards', (await each("SELECT count() FROM logs.metrics WHERE name = 'jobs_seen'")).every((x) => x > 0))
   const packet = (await c.get('/incident?from=1h')).d
   ok('incident packet', packet.text?.includes('order') && !packet.error, packet)
   const key = (await c.post('/keys', { name: 'agent', scope: 'read' })).d.secret, mcp = s.client(key)
