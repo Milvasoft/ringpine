@@ -97,7 +97,9 @@ public sealed class CallMap(ClickHouse ch, MetaStore meta, Bootstrap boot, ILogg
             new Dictionary<string, object> { ["from"] = to - History, ["to"] = to }, ct);
         var counts = rows.ToDictionary(r => (long)LogQueries.Num(r, "w"), r => (long)LogQueries.Num(r, "n"));
         var seen = await _meta.Get("state", "calls-seen", ct) is { } v ? v.Deserialize<Seen>() : null;
-        foreach (var w in Grown(seen, counts, to))
+        // İzleri seyreltilmiş saat yeniden sayılmaz: kalan izler çağrıların yalnızca bir bölümüdür
+        var thinned = await _meta.Get("job", "thin", ct) is { } j ? new DateTimeOffset(j.GetProperty("Hour").GetDateTime().ToUniversalTime().AddHours(1)).ToUnixTimeSeconds() : 0;
+        foreach (var w in Grown(seen, counts, to).Where(w => w >= thinned))
         {
             if (Environment.TickCount64 > end || !await _meta.Lease("calls", TimeSpan.FromMinutes(3), ct)) { counts[w] = seen?.Counts.GetValueOrDefault(w) ?? 0; continue; } // sonraki turda
             var from = DateTimeOffset.FromUnixTimeSeconds(w).UtcDateTime;

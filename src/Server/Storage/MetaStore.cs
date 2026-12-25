@@ -8,14 +8,33 @@ using LogServer.Alerts;
 namespace LogServer.Storage;
 
 /// <param name="Project">Gönderen anahtarda null ya da boş: hazır proje. Okuyan anahtarda null: bütün projeler.</param>
-public sealed record ApiKey(string Id, string Name, string Scope, string Hash, string Hint, DateTime Created, string By = "", DateTime? Expires = null, string? Project = null, string Service = "", int PerMinute = 0, int DailyMb = 0, string User = "");
+public sealed record ApiKey(string Id, string Name, string Scope, string Hash, string Hint, DateTime Created, string By = "", DateTime? Expires = null, string? Project = null, string Service = "", int PerMinute = 0, int DailyMb = 0, string User = "", string[]? Projects = null);
 
 /// <summary>Log gönderen anahtarın bağlı olduğu yer ve sınırları.</summary>
 /// <param name="Service">Boş değilse gelen her satır bu servise yazılır; tarayıcıya konan anahtar başka servis adına log yazamaz.</param>
 /// <param name="PerMinute">Dakikada en çok satır; 0 sınırsız.</param>
 /// <param name="DailyMb">Günde en çok MB; 0 sınırsız.</param>
-public sealed record IngestKey(string Id, string Name, string Project = "", string Service = "", int PerMinute = 0, int DailyMb = 0)
+/// <param name="Route">Birden çok projeye yazan anahtarda: istenen projenin kimliği, izin yoksa null.</param>
+/// <param name="Admit">Günlük seri sınırı varsa: bu ölçüm serisi yazılabilir mi?</param>
+public sealed record IngestKey(string Id, string Name, string Project = "", string Service = "", int PerMinute = 0, int DailyMb = 0, Func<string, string?>? Route = null, LogServer.Ingest.SeriesGate? Admit = null)
 {
+    /// <summary>Kaydın yazılacağı proje. Kayıt "project" alanıyla izinli bir projeyi söylüyorsa alan kaldırılır ve oraya yazılır; yoksa anahtarın kendi projesine gider.</summary>
+    public string Place(List<KeyValuePair<string, string>> fields)
+    {
+        if (Route is null) return Project;
+        var i = fields.FindIndex(x => x.Key == "project");
+        if (i < 0 || Route(fields[i].Value) is not { } p) return Project;
+        fields.RemoveAt(i);
+        return p;
+    }
+
+    public string Place(Dictionary<string, string> fields)
+    {
+        if (Route is null || !fields.TryGetValue("project", out var asked) || Route(asked) is not { } p) return Project;
+        fields.Remove("project");
+        return p;
+    }
+
     public static readonly IngestKey Open = new("open", "OPEN_INGEST"), Env = new("env", "INGEST_KEY");
 }
 
@@ -190,11 +209,17 @@ public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<
     public async Task DeleteKey(string id, CancellationToken ct) { await Put("key", id, "{}", ct, deleted: true); await Refresh(ct); }
 
     /// <summary>Log gönderebilen anahtar; değilse null.</summary>
+    private string? Writable(string[] many, string asked)
+    {
+        var id = Project.Stored(asked);
+        return asked.Length > 0 && (many.Contains("*") || many.Contains(id)) && Projects.Any(p => p.Id == id) ? id : null;
+    }
+
     public IngestKey? Ingest(string secret)
     {
         if (secret.Length is 0 or > 200) return null;
         if (_s.IngestKey.Length > 0 && Same(secret, _s.IngestKey)) return IngestKey.Env;
-        return Find(secret) is { Scope: "ingest" } k ? new(k.Id, k.Name, k.Project ?? "", k.Service, k.PerMinute, k.DailyMb) : null;
+        return Find(secret) is { Scope: "ingest" } k ? new(k.Id, k.Name, k.Project ?? "", k.Service, k.PerMinute, k.DailyMb, k.Projects is { Length: > 0 } many ? asked => Writable(many, asked) : null) : null;
     }
 
     public Actor? KeyActor(string secret)

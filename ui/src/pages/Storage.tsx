@@ -37,21 +37,28 @@ function ProjectForm({ p, taken, onSaved, onClose }: { p: Project | null; taken:
 
 // ---- Saklama
 interface Rule { project: string | null; service: string; env: string; levels: string[]; days: number }
-interface Policy { days: number; metricDays: number; traceDays: number; maxGb: number; diskPercent: number; coldDays: number; rules: Rule[] }
+interface TraceRule { project: string | null; percent: number; slowMs: number; first: boolean }
+interface Cap { project: string; gb: number }
+interface Policy { days: number; metricDays: number; traceDays: number; maxGb: number; diskPercent: number; coldDays: number; rules: Rule[]; traces: TraceRule[]; fair: boolean; caps: Cap[]; logsGb: number; metricSeries: number }
 interface Stored extends Policy { fromSettings: boolean; use: { table: string; bytes: number; rows: number; oldest: string; perDay: number }[]; disks: { name: string; host: string; free: number; total: number }[]; cold: boolean }
-const NUMBERS = ['days', 'metricDays', 'traceDays', 'maxGb', 'diskPercent', 'coldDays'] as const
-const draftOf = (d: Policy) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, String(d[k])])) as Record<(typeof NUMBERS)[number], string>, rules: d.rules })
+const NUMBERS = ['days', 'metricDays', 'traceDays', 'maxGb', 'diskPercent', 'coldDays', 'logsGb', 'metricSeries'] as const
+const draftOf = (d: Policy) => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, String(d[k])])) as Record<(typeof NUMBERS)[number], string>, rules: d.rules, traces: d.traces, fair: d.fair, caps: d.caps })
 
 export function Retention() {
-  const r = useApi<Stored>('/settings/retention'), [v, setV] = useState<ReturnType<typeof draftOf>>(), act = useAct(), toast = useToast(), [edit, setEdit] = useState<number | 'new' | null>(null), [ask, setAsk] = useState(false), { all } = useProjects()
+  const r = useApi<Stored>('/settings/retention'), [v, setV] = useState<ReturnType<typeof draftOf>>(), act = useAct(), toast = useToast(), [edit, setEdit] = useState<number | 'new' | null>(null), [trace, setTrace] = useState<number | 'new' | null>(null), [cap, setCap] = useState<number | 'new' | null>(null), [ask, setAsk] = useState(false), { all, many } = useProjects()
   useEffect(() => { if (r.data) setV(draftOf(r.data)) }, [r.data])
-  const d = r.data, same = !v || !d || JSON.stringify(v) === JSON.stringify(draftOf(d)), body = () => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, Number(v![k])])), rules: v!.rules })
+  const d = r.data, same = !v || !d || JSON.stringify(v) === JSON.stringify(draftOf(d)), body = () => ({ ...Object.fromEntries(NUMBERS.map((k) => [k, Number(v![k])])), rules: v!.rules, traces: v!.traces, fair: v!.fair, caps: v!.caps })
   // Süre kısalırsa ya da boyut sınırı küçülürse veri silinir; önce sorulur
-  const loses = !!v && !!d && ((['days', 'metricDays', 'traceDays'] as const).some((k) => Number(v[k]) < d[k]) || (Number(v.maxGb) > 0 && (!d.maxGb || Number(v.maxGb) < d.maxGb)) || JSON.stringify(v.rules) !== JSON.stringify(d.rules))
+  const loses = !!v && !!d && ((['days', 'metricDays', 'traceDays'] as const).some((k) => Number(v[k]) < d[k]) || (Number(v.maxGb) > 0 && (!d.maxGb || Number(v.maxGb) < d.maxGb)) || (Number(v.logsGb) > 0 && (!d.logsGb || Number(v.logsGb) < d.logsGb)) || (['rules', 'traces', 'caps'] as const).some((k) => JSON.stringify(v[k]) !== JSON.stringify(d[k])))
   const save = () => act.run(async () => { await send('PUT', '/settings/retention', body()); toast(t('saved')); r.reload() })
-  const set = (k: (typeof NUMBERS)[number]) => (x: string) => setV({ ...v!, [k]: x }), move = (i: number, to: number) => { const l = [...v!.rules]; l.splice(to, 0, ...l.splice(i, 1)); setV({ ...v!, rules: l }) }
+  const set = (k: (typeof NUMBERS)[number]) => (x: string) => setV({ ...v!, [k]: x }), move = (k: 'rules' | 'traces', i: number, to: number) => { const l: unknown[] = [...v![k]]; l.splice(to, 0, ...l.splice(i, 1)); setV({ ...v!, [k]: l }) }
   const size = (table: string, days: string) => { const u = d?.use.find((x) => x.table === table); return u && u.perDay > 0 && Number(days) > 0 ? <span className="faint">{tf('willUse', { size: bytes(u.perDay * Number(days)) })}</span> : null }
   const about = (x: Rule) => [x.project && (all.find((p) => p.id === x.project)?.name ?? x.project), x.service, x.env, x.levels.join(', ')].filter(Boolean).join(' · ') || t('everything')
+  const nameOf = (id: string) => all.find((p) => p.id === id)?.name ?? id
+  const tools = (k: 'rules' | 'traces' | 'caps', i: number, name: string) => <>
+    {k !== 'caps' && <><button className="btn ghost small icon" aria-label={`${t('moveUp')}: ${name}`} title={t('moveUp')} disabled={!i} onClick={() => move(k, i, i - 1)}><Icon n="up" s={14} /></button><button className="btn ghost small icon" aria-label={`${t('moveDown')}: ${name}`} title={t('moveDown')} disabled={i === v![k].length - 1} onClick={() => move(k, i, i + 1)}><Icon n="down" s={14} /></button></>}
+    <button className="btn ghost small icon" aria-label={`${t('remove')}: ${name}`} title={t('remove')} onClick={() => setV({ ...v!, [k]: (v![k] as unknown[]).filter((_, j) => j !== i) })}><Icon n="trash" s={14} /></button></>
+  const put = <X,>(l: X[], at: number | 'new', x: X) => (at === 'new' ? [...l, x] : l.map((y, i) => (i === at ? x : y)))
   return <>
     <Head title={t('retentionPage')} tip={t('retentionTip')}><button className="btn primary" data-tour="retention-save" disabled={act.busy || same || NUMBERS.some((k) => v![k] === '')} onClick={() => (loses ? setAsk(true) : save())}>{t('save')}</button></Head>
     {(r.error ?? act.err) && <Err e={(r.error ?? act.err)!} />}
@@ -60,18 +67,27 @@ export function Retention() {
         <div className="card"><header><h2>{t('howLong')}</h2></header><div className="body stack">
           <NumField label={t('logs')} tour="retention-days" unit={t('days')} value={v.days} onChange={set('days')} />{size('logs', v.days)}
           <NumField label={t('metrics')} tour="retention-metrics" unit={t('days')} value={v.metricDays} onChange={set('metricDays')} />{size('metrics', v.metricDays)}
+          <NumField label={t('seriesLimit')} tip={t('seriesLimitTip')} tour="retention-series" value={v.metricSeries} onChange={set('metricSeries')} />
           <NumField label={t('traces')} tour="retention-traces" unit={t('days')} value={v.traceDays} onChange={set('traceDays')} />{size('spans', v.traceDays)}</div></div>
         <div className="card"><header><h2>{t('diskUse')}</h2></header><div className="body stack">
           {d.disks.map((x) => { const used = Number(x.total) - Number(x.free), p = used / Math.max(1, Number(x.total)); return <div key={x.host + x.name} className="stack" style={{ gap: 5 }}><div className="row"><span className="grow">{x.name === 'backups' ? t('backups') : <>{t('databaseDisk')}{(x.host || x.name !== 'default') && ` (${[x.host, x.name !== 'default' && x.name].filter(Boolean).join(', ')})`}</>}</span><span className="soft">{tf('usedOf', { used: bytes(used), total: bytes(x.total) })}</span></div><div className="meter" role="img" aria-label={`${Math.round(p * 100)}%`}><i className={Number(v.diskPercent) && p * 100 >= Number(v.diskPercent) ? 'warn' : ''} style={{ width: `${p * 100}%` }} /></div></div> })}
           <dl className="props">{(['logs', 'metrics', 'spans'].flatMap((x) => d.use.filter((u) => u.table === x))).map((u) => <div key={u.table}><dt>{t(({ logs: 'logs', metrics: 'metrics', spans: 'traces' } as Record<string, Key>)[u.table])}</dt><dd>{bytes(u.bytes)} <span className="faint">{num(u.rows)} {t('rows').toLowerCase()}{u.oldest && `, ${t('oldest').toLowerCase()} ${date(u.oldest.replace(/^(\d{4})-?(\d\d)-?(\d\d).*/, '$1-$2-$3T12:00:00'))}`}</span></dd></div>)}</dl>
           <NumField label={t('maxSize')} tip={t('maxSizeTip')} tour="retention-size" unit={sizes()[3]} value={v.maxGb} onChange={set('maxGb')} />
+          <NumField label={t('logsSize')} tip={t('logsSizeTip')} tour="retention-logs-size" unit={sizes()[3]} value={v.logsGb} onChange={set('logsGb')} />
+          {many && <Switch label={t('fairShare')} tip={t('fairShareTip')} tour="retention-fair" on={v.fair} onChange={(fair) => setV({ ...v, fair })} disabled={!Number(v.maxGb)} />}
           <NumField label={t('diskWarning')} tip={t('diskWarningTip')} tour="retention-disk" unit="%" value={v.diskPercent} onChange={set('diskPercent')} />
           {d.cold ? <NumField label={t('coldAfter')} tip={t('coldAfterTip')} tour="retention-cold" unit={t('days')} value={v.coldDays} onChange={set('coldDays')} /> : <p className="note">{t('coldOff')}</p>}</div></div>
       </div>
       <div className="card"><header><h2 className="grow row"><InfoTip text={t('retentionRulesTip')} />{t('retentionRules')}</h2><button className="btn small" data-tour="retention-rule-new" aria-haspopup="dialog" onClick={() => setEdit('new')}><Icon n="plus" s={14} />{t('addRule')}</button></header>
-        {v.rules.length ? v.rules.map((x, i) => <div key={i} className="item row"><span className="faint mono">{i + 1}</span><button className="link plain grow any" onClick={() => setEdit(i)}>{about(x)}</button><span className="nowrap">{num(x.days)} {t('days')}</span><button className="btn ghost small icon" aria-label={`${t('moveUp')}: ${about(x)}`} title={t('moveUp')} disabled={!i} onClick={() => move(i, i - 1)}><Icon n="up" s={14} /></button><button className="btn ghost small icon" aria-label={`${t('moveDown')}: ${about(x)}`} title={t('moveDown')} disabled={i === v.rules.length - 1} onClick={() => move(i, i + 1)}><Icon n="down" s={14} /></button><button className="btn ghost small icon" aria-label={`${t('remove')}: ${about(x)}`} title={t('remove')} onClick={() => setV({ ...v, rules: v.rules.filter((_, j) => j !== i) })}><Icon n="trash" s={14} /></button></div>) : <p className="body faint">{t('noRetentionRules')}</p>}</div>
+        {v.rules.length ? v.rules.map((x, i) => <div key={i} className="item row"><span className="faint mono">{i + 1}</span><button className="link plain grow any" onClick={() => setEdit(i)}>{about(x)}</button><span className="nowrap">{num(x.days)} {t('days')}</span>{tools('rules', i, about(x))}</div>) : <p className="body faint">{t('noRetentionRules')}</p>}</div>
+      <div className="card"><header><h2 className="grow row"><InfoTip text={t('traceRulesTip')} />{t('traceRules')}</h2><button className="btn small" data-tour="retention-trace-new" aria-haspopup="dialog" onClick={() => setTrace('new')}><Icon n="plus" s={14} />{t('addTraceRule')}</button></header>
+        {v.traces.length ? v.traces.map((x, i) => { const name = x.project === null ? t('allProjects') : nameOf(x.project); return <div key={i} className="item row"><span className="faint mono">{i + 1}</span><button className="link plain grow any" onClick={() => setTrace(i)}>{name}</button><span className="nowrap">{tf('traceKeeps', { n: num(x.percent) })}</span>{tools('traces', i, name)}</div> }) : <p className="body faint">{t('noTraceRules')}</p>}</div>
+      {many && <div className="card"><header><h2 className="grow row"><InfoTip text={t('projectCapsTip')} />{t('projectCaps')}</h2><button className="btn small" data-tour="retention-cap-new" aria-haspopup="dialog" disabled={v.caps.length >= all.length} onClick={() => setCap('new')}><Icon n="plus" s={14} />{t('addCap')}</button></header>
+        {v.caps.length ? v.caps.map((x, i) => <div key={x.project} className="item row"><button className="link plain grow any" onClick={() => setCap(i)}>{nameOf(x.project)}</button><span className="nowrap">{num(x.gb)} {sizes()[3]}</span>{tools('caps', i, nameOf(x.project))}</div>) : <p className="body faint">{t('noCaps')}</p>}</div>}
     </>}
     {edit !== null && v && <RuleForm x={edit === 'new' ? null : v.rules[edit]} onClose={() => setEdit(null)} onDone={(x) => setV({ ...v, rules: edit === 'new' ? [...v.rules, x] : v.rules.map((y, i) => (i === edit ? x : y)) })} />}
+    {trace !== null && v && <TraceForm x={trace === 'new' ? null : v.traces[trace]} onClose={() => setTrace(null)} onDone={(x) => setV({ ...v, traces: put(v.traces, trace, x) })} />}
+    {cap !== null && v && <CapForm x={cap === 'new' ? null : v.caps[cap]} taken={v.caps.map((c) => c.project)} onClose={() => setCap(null)} onDone={(x) => setV({ ...v, caps: put(v.caps, cap, x) })} />}
     {ask && <Confirm text={t('retentionShorter')} yes={t('save')} onYes={save} onClose={() => setAsk(false)} />}
   </>
 }
@@ -85,6 +101,29 @@ function RuleForm({ x, onDone, onClose }: { x: Rule | null; onDone: (x: Rule) =>
         <EnvField tour="retention-rule-env" list={places.envs} value={v.env} onChange={(env) => set({ env })} />
         <Checks label={t('levels')} tip={t('levelsTip')} tour="retention-rule-levels" value={v.levels} onChange={(levels) => set({ levels })} items={(['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as Level[]).map((l) => ({ id: l, label: l }))} />
         <NumField label={t('keepFor')} tour="retention-rule-days" unit={t('days')} value={v.days} onChange={(days) => set({ days })} /></div>
+    </Drawer>
+  )
+}
+
+function TraceForm({ x, onDone, onClose }: { x: TraceRule | null; onDone: (x: TraceRule) => void; onClose: () => void }) {
+  const first = { project: x?.project ?? '', percent: String(x?.percent ?? 10), slowMs: String(x?.slowMs ?? 1000), first: x?.first ?? true }, [v, setV] = useState(first), [done, setDone] = useState(false), set = (y: Partial<typeof v>) => setV({ ...v, ...y }), bad = Number(v.percent) > 100
+  return (
+    <Drawer title={t('traceRule')} dirty={!done && JSON.stringify(v) !== JSON.stringify(first)} onClose={onClose} footer={(close) => <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="retention-trace-save" disabled={bad || !v.percent || !v.slowMs} onClick={() => { setDone(true); onDone({ project: v.project || null, percent: Number(v.percent), slowMs: Number(v.slowMs), first: v.first }); close() }}>{t(x ? 'save' : 'add')}</button></>}>
+      <div className="stack" data-tour-scope="retention-trace-form" style={{ gap: 16 }}>
+        <ProjectField tour="retention-trace-project" value={v.project} onChange={(project) => set({ project })} />
+        <NumField label={t('tracePercent')} tour="retention-trace-percent" unit="%" value={v.percent} onChange={(percent) => set({ percent })} error={bad ? t('err.trace_rule_invalid') : undefined} />
+        <NumField label={t('traceSlow')} tip={t('traceSlowTip')} tour="retention-trace-slow" unit="ms" value={v.slowMs} onChange={(slowMs) => set({ slowMs })} />
+        <Switch label={t('traceFirst')} tip={t('traceFirstTip')} tour="retention-trace-first" on={v.first} onChange={(on) => set({ first: on })} /></div>
+    </Drawer>
+  )
+}
+function CapForm({ x, taken, onDone, onClose }: { x: Cap | null; taken: string[]; onDone: (x: Cap) => void; onClose: () => void }) {
+  const { all } = useProjects(), free = all.filter((p) => p.id === x?.project || !taken.includes(p.id)), first = { project: x?.project ?? free[0]?.id ?? '', gb: String(x?.gb ?? 10) }, [v, setV] = useState(first), [done, setDone] = useState(false)
+  return (
+    <Drawer title={t('projectCap')} dirty={!done && JSON.stringify(v) !== JSON.stringify(first)} onClose={onClose} footer={(close) => <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="retention-cap-save" disabled={!v.project || !Number(v.gb)} onClick={() => { setDone(true); onDone({ project: v.project, gb: Number(v.gb) }); close() }}>{t(x ? 'save' : 'add')}</button></>}>
+      <div className="stack" data-tour-scope="retention-cap-form" style={{ gap: 16 }}>
+        <Field label={t('project')}>{(id) => <Select id={id} label={t('project')} tour="retention-cap-project" width="100%" value={v.project} onChange={(project) => setV({ ...v, project })} options={free.map((p) => ({ value: p.id, label: p.name }))} />}</Field>
+        <NumField label={t('maxSize')} tour="retention-cap-size" unit={sizes()[3]} value={v.gb} onChange={(gb) => setV({ ...v, gb })} /></div>
     </Drawer>
   )
 }

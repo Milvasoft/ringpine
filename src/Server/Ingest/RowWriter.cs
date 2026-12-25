@@ -18,7 +18,7 @@ public static class RowWriter
     public static void Write(IBufferWriter<byte> w, LogEvent e, string template)
     {
         U64(w, e.Id);
-        I64(w, (e.Timestamp - DateTime.UnixEpoch).Ticks * 100);
+        I64(w, (e.Timestamp - DateTime.UnixEpoch).Ticks * 100 + e.Nanos);
         Str(w, e.Level); Str(w, e.Service); Str(w, e.Env); Str(w, e.Host); Str(w, e.Version); Str(w, e.Commit);
         U64(w, e.PatternId);
         Str(w, template); Str(w, e.Message); Str(w, e.TraceId); Str(w, e.SpanId); Str(w, e.ExceptionType); Str(w, e.Exception); Str(w, e.SourceFile);
@@ -34,7 +34,7 @@ public static class RowWriter
     public static void Write(IBufferWriter<byte> w, Span x)
     {
         var e = x.E;
-        I64(w, (e.Timestamp - DateTime.UnixEpoch).Ticks * 100);
+        I64(w, (e.Timestamp - DateTime.UnixEpoch).Ticks * 100 + e.Nanos);
         Str(w, e.TraceId); Str(w, e.SpanId); Str(w, x.ParentId); Str(w, e.Message); Str(w, x.Kind); Str(w, e.Service); Str(w, e.Env); Str(w, e.Host); Str(w, e.Version);
         var s = w.GetSpan(8); BinaryPrimitives.WriteDoubleLittleEndian(s, x.DurationMs); w.Advance(8);
         Str(w, x.Status); Str(w, e.Exception);

@@ -8,7 +8,7 @@ Kendi sunucuna tek komutla kurulan, açık kaynak bir log ürünü. Logu toplar,
 
 **Hedef kullanıcı:** birkaç servisi olan ve AI ajanıyla kod yazan yazılım ekipleri. İlk giriş kapısı .NET ekipleri, çünkü Serilog/CLEF uyumuyla geçiş yalnızca adres değiştirmektir.
 
-**Yapmayacaklarımız:** PromQL, APM profil aracı, SIEM kuralları.
+**Yapmayacaklarımız:** APM profil aracı, SIEM kuralları.
 
 ## 2. Rakiplerdeki boşluklar ve cevabımız
 

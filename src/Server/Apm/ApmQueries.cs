@@ -30,7 +30,7 @@ public sealed class ApmQueries(ClickHouse ch, Scope scope)
     private string Operation(string service, string name, string? env, DateTime from, DateTime to, Dictionary<string, object> a)
     {
         a["from"] = from; a["to"] = to; a["s"] = service; a["o"] = name;
-        var w = $"{InRange} AND {_scope.Sql(a)} AND service = {{s:String}} AND name = {{o:String}} AND {Entry}";
+        var w = $"{InRange} AND {_scope.Sql(a)} AND service = {{s:String}} AND name = {{o:String}}";
         if (!string.IsNullOrEmpty(env)) { a["e"] = env; w += " AND env = {e:String}"; }
         return w;
     }
@@ -39,14 +39,14 @@ public sealed class ApmQueries(ClickHouse ch, Scope scope)
     {
         var a = new Dictionary<string, object>();
         var w = Operation(service, name, env, from, to, a);
-        return (await _ch.Query($"SELECT {Stats} FROM {_ch.Db}.spans WHERE {w}", a, ct))[0];
+        return (await _ch.Query($"SELECT {Stats} FROM {Thinning.Requests(_ch)} WHERE {w}", a, ct))[0];
     }
 
     public Task<List<JsonElement>> Series(string service, string name, string? env, DateTime from, DateTime to, int step, CancellationToken ct)
     {
         var a = new Dictionary<string, object>();
         var w = Operation(service, name, env, from, to, a);
-        return _ch.Query($"SELECT toStartOfInterval(toDateTime(ts), INTERVAL {step} SECOND) AS t, count() AS n, countIf(status = 'error') AS f, quantilesTDigest(0.5, 0.95, 0.99)(duration_ms) AS q FROM {_ch.Db}.spans WHERE {w} GROUP BY t ORDER BY t", a, ct);
+        return _ch.Query($"SELECT toStartOfInterval(toDateTime(ts), INTERVAL {step} SECOND) AS t, count() AS n, countIf(status = 'error') AS f, quantilesTDigest(0.5, 0.95, 0.99)(duration_ms) AS q FROM {Thinning.Requests(_ch)} WHERE {w} GROUP BY t ORDER BY t", a, ct);
     }
 
     /// <summary>Sürelerin zamana dağılımı. Satır numarası b: süre 2^(b/2) ile 2^((b+1)/2) ms arasındadır; hızlı ve yavaş istekler aynı resme sığar.</summary>
@@ -54,7 +54,7 @@ public sealed class ApmQueries(ClickHouse ch, Scope scope)
     {
         var a = new Dictionary<string, object>();
         var w = Operation(service, name, env, from, to, a);
-        return _ch.Query($"SELECT toStartOfInterval(toDateTime(ts), INTERVAL {step} SECOND) AS t, toInt32(least(44, greatest(-7, floor(log2(greatest(duration_ms, 0.01)) * 2)))) AS b, count() AS n, countIf(status = 'error') AS f FROM {_ch.Db}.spans WHERE {w} GROUP BY t, b ORDER BY t, b", a, ct);
+        return _ch.Query($"SELECT toStartOfInterval(toDateTime(ts), INTERVAL {step} SECOND) AS t, toInt32(least(44, greatest(-7, floor(log2(greatest(duration_ms, 0.01)) * 2)))) AS b, count() AS n, countIf(status = 'error') AS f FROM {Thinning.Requests(_ch)} WHERE {w} GROUP BY t, b ORDER BY t, b", a, ct);
     }
 
     public Task<List<JsonElement>> Metrics(DateTime from, DateTime to, CancellationToken ct)
@@ -108,7 +108,7 @@ public sealed class ApmQueries(ClickHouse ch, Scope scope)
             a["ms"] = slow;
         }
 
-        var pick = r.Pick switch { "errors" => logs ? "level IN ('error', 'fatal')" : "status = 'error'", "slow" => "duration_ms >= {ms:Float64}", _ => QueryLang.Compile(r.PickQuery, a).Sql };
+        var pick = r.Pick switch { "errors" => logs ? "level IN ('error', 'fatal')" : "status = 'error'", "slow" => "duration_ms >= {ms:Float64}", _ => QueryLang.Compile(r.PickQuery, a, logs).Sql };
         var count = (await _ch.Query($"SELECT countIf(z) AS a, countIf(NOT z) AS b FROM (SELECT ({pick}) AS z FROM {table} WHERE {w})", a, ct))[0];
         double picked = Num(count, "a"), rest = Num(count, "b");
         if (picked == 0 || rest == 0) return new { from, to, picked, rest, slowMs = slow, differences = Array.Empty<Difference>() };

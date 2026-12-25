@@ -19,7 +19,7 @@ public sealed partial record Measure(string Source = "logs", string Query = "", 
         if (Source == "metric" && string.IsNullOrWhiteSpace(Metric)) throw new ArgumentException("measure_metric");
         if (Agg is not ("" or "p50" or "p95" or "p99" or "avg" or "max" or "min") || Source == "metric" && Agg.StartsWith('p') || Source == "duration" && Agg == "min") throw new ArgumentException("measure_agg");
         var x = this with { Query = AccessEndpoints.Text(Query, 2000), Metric = AccessEndpoints.Text(Metric, 300), Service = AccessEndpoints.Text(Service, 200), Env = AccessEndpoints.Text(Env, 200), Group = AccessEndpoints.Text(Group, 200) };
-        var c = QueryLang.Compile(x.Query, []);
+        var c = QueryLang.Compile(x.Query, [], x.Source != "metric");
         if (x.Source == "metric" && (LogOnly().IsMatch(c.Sql) || x.Group is "level" or "version" or "exception_type" or "template" or "source_file")) throw new ArgumentException("measure_filter");
         return x;
     }
@@ -30,7 +30,6 @@ public sealed record Line(string? Name, List<(DateTime T, double V)> Points);
 
 public sealed partial class Measures(ClickHouse ch, Scope scope)
 {
-    [System.Text.RegularExpressions.GeneratedRegex(@"hasAllTokens\(mapValues\(attrs\), \{\w+:Array\(String\)\}\) AND ")] private static partial System.Text.RegularExpressions.Regex Tokens();
     public const string Other = "\u0000other";
     private static readonly string[] Columns = ["level", "project", "service", "env", "host", "version", "exception_type", "template", "source_file"];
     private readonly ClickHouse _ch = ch;
@@ -69,9 +68,8 @@ public sealed partial class Measures(ClickHouse ch, Scope scope)
     private Task<List<JsonElement>> Rows(Measure m, DateTime from, DateTime to, int step, List<string>? names, int limit, CancellationToken ct)
     {
         var a = new Dictionary<string, object> { ["from"] = from, ["to"] = to };
-        var c = QueryLang.Compile(m.Query, a);
-        // Metrik tablosunda kelime indeksi yok; aynı koşulun indeks elemesi çıkarılır, eşitliğin kendisi kalır
-        var where = _scope.Sql(a) + $" AND ({(m.Source == "metric" ? Tokens().Replace(c.Sql, "") : c.Sql)})";
+        var c = QueryLang.Compile(m.Query, a, m.Source != "metric");
+        var where = _scope.Sql(a) + $" AND ({c.Sql})";
         if (m.Service.Length > 0) { a["ms"] = m.Service; where += " AND service = {ms:String}"; }
         if (m.Env.Length > 0) { a["me"] = m.Env; where += " AND env = {me:String}"; }
         a["mg"] = m.Group;

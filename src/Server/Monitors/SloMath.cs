@@ -82,7 +82,7 @@ public sealed class SloMath(ClickHouse ch, MetaStore meta)
         var traces = x.Source == "traces";
         var bad = x.LimitMs > 0 ? "duration_ms > {ms:Float64}" : traces ? "status = 'error'" : "level IN ('error', 'fatal')";
         var rows = await _ch.Query($$"""
-            SELECT toStartOfMinute(ts) AS t, count() AS n, countIf({{bad}}) AS bad FROM {{_ch.Db}}.{{(traces ? "spans" : "logs")}}
+            SELECT toStartOfMinute(ts) AS t, count() AS n, countIf({{bad}}) AS bad FROM {{(traces ? Thinning.Requests(_ch) : _ch.Db + ".logs")}}
             WHERE ts >= {from:DateTime64(9, 'UTC')} AND ts < {to:DateTime64(9, 'UTC')} AND project = {p:String} AND service = {s:String} AND ({e:String} = '' OR env = {e:String}) AND {{(traces ? "kind IN ('server', 'consumer')" : "isFinite(duration_ms)")}}
             GROUP BY t ORDER BY t
             """, a, ct, 20); // kiradan kısa: yoklamalar da bu sırada bekler

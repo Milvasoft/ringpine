@@ -39,13 +39,16 @@ public sealed partial class QueryLang
     private int _depth;
     private bool _summary = true;
 
-    private QueryLang(string src, Dictionary<string, object> args) { _src = src; _args = args; Lex(); }
+    private readonly bool _logs;
 
-    public static Compiled Compile(string? query, Dictionary<string, object> args)
+    private QueryLang(string src, Dictionary<string, object> args, bool logs) { _src = src; _args = args; _logs = logs; Lex(); }
+
+    /// <param name="logs">Log tablosu mu? Diğer tablolarda metin dizini yoktur.</param>
+    public static Compiled Compile(string? query, Dictionary<string, object> args, bool logs = true)
     {
         if (string.IsNullOrWhiteSpace(query)) return new("1", true);
         if (query.Length > 4000) throw new QuerySyntaxException("query is too long", 4000);
-        var q = new QueryLang(query, args);
+        var q = new QueryLang(query, args, logs);
         var sql = q.Or();
         if (q.Cur.Type != T.End) throw new QuerySyntaxException($"unexpected '{q.Cur.Text}'", q.Cur.Pos);
         return new(sql, q._summary);
@@ -235,8 +238,15 @@ public sealed partial class QueryLang
             if (col == "project") v = Access.Project.Stored(v);
             if (col is not null) return $"{col} {op} {P(v, "String")}";
             var eq = $"attrs[{P(name, "String")}] = {P(v, "String")}";
-            var tokens = Tokens(v);
-            if (tokens.Count > 0) eq = $"(hasAllTokens(mapValues(attrs), {P(tokens, "Array(String)")}) AND {eq})"; // indeksle eleme
+            if (_logs)
+            {
+                // indeksle eleme
+                var (words, numbers) = Split(Tokens(v));
+                if (words.Count > 0) eq = $"hasAllTokens(mapValues(attrs), {P(words, "Array(String)")}) AND {eq}";
+                if (numbers.Count > 0) eq = Hint(numbers) + eq;
+                eq = $"({eq})";
+            }
+
             return op == "=" ? eq : $"(NOT {eq})";
         }
 
@@ -254,12 +264,34 @@ public sealed partial class QueryLang
         _summary = false;
         var tokens = Tokens(text);
         if (tokens.Count == 0) { var lit = P(text, "String"); return $"(position(message, {lit}) > 0 OR position(exception, {lit}) > 0)"; }
-        var lower = P(tokens.Select(t => t.ToLowerInvariant()).ToList(), "Array(String)");
-        var exact = P(tokens, "Array(String)");
-        if (tokens.Count == 1 && tokens[0].Length == text.Length) return $"(hasAllTokens(message, {lower}) OR hasAllTokens(exception, {lower}) OR hasAllTokens(mapValues(attrs), {exact}))";
-        var phrase = P(text, "String");
-        return $"((hasAllTokens(message, {lower}) AND positionCaseInsensitiveUTF8(message, {phrase}) > 0) OR (hasAllTokens(exception, {lower}) AND positionCaseInsensitiveUTF8(exception, {phrase}) > 0) OR (hasAllTokens(mapValues(attrs), {exact}) AND arrayExists(x -> position(x, {phrase}) > 0, mapValues(attrs))))";
+        var (words, numbers) = Split(tokens);
+        List<string> message = [], exception = [], attrs = [];
+        if (words.Count > 0)
+        {
+            var lower = P(words.Select(t => t.ToLowerInvariant()).ToList(), "Array(String)");
+            message.Add($"hasAllTokens(message, {lower})"); exception.Add($"hasAllTokens(exception, {lower})"); attrs.Add($"hasAllTokens(mapValues(attrs), {P(words, "Array(String)")})");
+        }
+
+        if (tokens.Count == 1 && tokens[0].Length == text.Length)
+        {
+            // Rakamlı kelime metin dizininde yoktur; hasAllTokens onu dizinde arar ve hiç bulamazdı
+            if (numbers.Count > 0) { var one = P(numbers[0], "String"); message.Add($"hasTokenCaseInsensitive(message, {one})"); exception.Add($"hasTokenCaseInsensitive(exception, {one})"); attrs.Add($"arrayExists(x -> hasToken(x, {one}), mapValues(attrs))"); }
+        }
+        else
+        {
+            var phrase = P(text, "String");
+            message.Add($"positionCaseInsensitiveUTF8(message, {phrase}) > 0"); exception.Add($"positionCaseInsensitiveUTF8(exception, {phrase}) > 0"); attrs.Add($"arrayExists(x -> position(x, {phrase}) > 0, mapValues(attrs))");
+            // Sıra tutsa da baştaki ve sondaki sayı tam kelime olmalıdır: "retry 1", "retry 12" değildir
+            foreach (var n in numbers.Distinct().Take(20)) { var one = P(n, "String"); message.Add($"hasTokenCaseInsensitive(message, {one})"); exception.Add($"hasTokenCaseInsensitive(exception, {one})"); attrs.Add($"arrayExists(x -> hasToken(x, {one}), mapValues(attrs))"); }
+        }
+
+        string All(List<string> l) => "(" + string.Join(" AND ", l) + ")";
+        return $"({(_logs && numbers.Count > 0 ? Hint(numbers) : "")}({All(message)} OR {All(exception)} OR {All(attrs)}))";
     }
+
+    private static (List<string> Words, List<string> Numbers) Split(List<string> tokens) => (tokens.FindAll(t => !t.Any(char.IsAsciiDigit)), tokens.FindAll(t => t.Any(char.IsAsciiDigit)));
+    /// <summary>Rakamlı kelimelerin dizinine bakar; satırı kendisi elemez, asıl denetim yanındadır.</summary>
+    private string Hint(List<string> numbers) => $"indexHint(hasAll({Storage.Schema.Numbers}, {P(numbers.Select(t => string.Concat(t.Select(c => char.IsAsciiLetterUpper(c) ? (char)(c | 32) : c))).ToList(), "Array(String)")})) AND ";
 
     /// <summary>ClickHouse splitByNonAlpha ile aynı kural: ASCII harf/rakam dışındaki ASCII karakterler ayırır, ASCII dışı harfler kelimede kalır.</summary>
     internal static List<string> Tokens(string s)

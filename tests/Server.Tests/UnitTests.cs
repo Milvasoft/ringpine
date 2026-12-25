@@ -198,6 +198,21 @@ public class QueryTests
     [InlineData("has(OrderId)", "mapContains")]
     public void Compiles(string q, string part) => Assert.Contains(part, C(q).Sql);
 
+    // Rakamlı kelime metin dizininde yoktur: oraya sorulursa hep boş döner
+    [Theory]
+    [InlineData("timeout", true, false)]
+    [InlineData("8f3a", false, true)]
+    [InlineData("\"retry 12 of order\"", true, true)]
+    [InlineData("OrderId = A17", false, true)]
+    [InlineData("path = \"/api/v2/orders\"", true, true)]
+    public void Numbers_are_never_asked_from_the_word_index(string q, bool words, bool numbers)
+    {
+        var (sql, a) = C(q);
+        Assert.Equal(words, sql.Contains("hasAllTokens(")); Assert.Equal(numbers, sql.Contains("indexHint("));
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(sql, @"hasAllTokens\([^{]*\{(\w+):")) Assert.DoesNotContain((List<string>)a[m.Groups[1].Value], t => t.Any(char.IsAsciiDigit));
+        Assert.DoesNotContain("indexHint", LogServer.Query.QueryLang.Compile(q, [], false).Sql);
+    }
+
     [Theory]
     [InlineData("a and (")]
     [InlineData("\"open")]

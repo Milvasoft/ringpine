@@ -3,10 +3,10 @@ import { bytes, num, sizes, t, tf, when, type Key } from '../i18n'
 import { useCan } from '../me'
 import { api, brand, setParams, useApi, useLocation, useProjects, type ApiError } from '../lib'
 import { GROUPS, PORTS, mcpSnippets, snippets, type Inputs } from '../snippets'
-import { Bar, Code, Confirm, Drawer, Empty, Err, Field, Head, Icon, ProjectTag, Segments, Select, Tabs, useToast } from '../ui'
+import { Bar, Code, Confirm, Drawer, Empty, Err, Field, Head, Icon, ProjectTag, Segments, Select, Switch, Tabs, useToast } from '../ui'
 import { NumField, ProjectField, ServiceField, usePlaces } from './Places'
 
-interface K { id: string; name: string; scope: string; hint: string; created: string; by?: string; expires?: string; secret?: string; project: string | null; service: string; perMinute: number; dailyMb: number; bytesToday: number; lines: number; bytes: number }
+interface K { id: string; name: string; scope: string; hint: string; created: string; by?: string; expires?: string; secret?: string; project: string | null; projects?: string[]; service: string; perMinute: number; dailyMb: number; bytesToday: number; lines: number; bytes: number }
 
 export function Connect() {
   const { params } = useLocation(), can = useCan(), own = can('keys.manage'), tab = ['agents', ...(own ? ['keys'] : [])].find((x) => x === params.get('tab')) ?? 'send'
@@ -42,14 +42,14 @@ function Keys({ r }: { r: ReturnType<typeof useApi<K[]>> }) {
 }
 function KeyForm({ k, scope: initial, onClose, onCreated, onSaved }: { k?: K; scope: 'ingest' | 'read'; onClose: () => void; onCreated?: (k: K) => void; onSaved?: () => void }) {
   const { all } = useProjects(), here = new URLSearchParams(location.search).get('project') ?? '', toast = useToast()
-  const first = { name: k?.name ?? '', scope: k?.scope ?? initial as string, days: '', project: k?.project ?? (initial === 'ingest' ? here || 'default' : here), service: k?.service ?? '', perMinute: k?.perMinute ? String(k.perMinute) : '', dailyMb: k?.dailyMb ? String(k.dailyMb) : '' }
+  const first = { name: k?.name ?? '', scope: k?.scope ?? initial as string, days: '', project: k?.project ?? (initial === 'ingest' ? here || 'default' : here), service: k?.service ?? '', perMinute: k?.perMinute ? String(k.perMinute) : '', dailyMb: k?.dailyMb ? String(k.dailyMb) : '', every: false }
   const [v, setV] = useState(first), [err, setErr] = useState<ApiError>(), [busy, setBusy] = useState(false), [done, setDone] = useState(false), set = (x: Partial<typeof v>) => setV({ ...v, ...x }), places = usePlaces(v.project), ingest = v.scope === 'ingest', dirty = !done && JSON.stringify(v) !== JSON.stringify(first)
   // Hazır projeyi göremeyen kişinin anahtarı gördüğü ilk projeye açılır
   const project = ingest && all.length && !all.some((p) => p.id === (v.project || 'default')) ? all[0].id : v.project
   const save = async (close: () => void) => {
     setBusy(true); setErr(undefined)
     try {
-      const body = { name: v.name, scope: v.scope, days: Number(v.days) || null, project: project || null, service: v.service, perMinute: Number(v.perMinute) || 0, dailyMb: Number(v.dailyMb) || 0 }
+      const body = { name: v.name, scope: v.scope, days: Number(v.days) || null, project: project || null, service: v.service, perMinute: Number(v.perMinute) || 0, dailyMb: Number(v.dailyMb) || 0, projects: ingest && v.every ? ['*'] : null }
       if (k) { await api(`/keys/${k.id}`, { method: 'PUT', body }); toast(t('saved')); onSaved?.() } else onCreated?.(await api<K>('/keys', { method: 'POST', body }))
       setDone(true); close()
     } catch (e) { setErr(e as ApiError) } finally { setBusy(false) }
@@ -58,9 +58,10 @@ function KeyForm({ k, scope: initial, onClose, onCreated, onSaved }: { k?: K; sc
     <Drawer title={k ? k.name : t('newKey')} dirty={dirty} onClose={onClose} footer={(close) => <><button className="btn" onClick={close}>{t('cancel')}</button><button className="btn primary" data-tour="key-save" disabled={busy || !v.name.trim() || (!!k && !dirty)} onClick={() => save(close)}>{t(k ? 'save' : 'create')}</button></>}>
       <div className="stack" data-tour-scope="key-form" style={{ gap: 16 }}>{err && <Err e={err} />}
         <Field label={t('keyName')}>{(id) => <input id={id} data-autofocus className="input" data-tour="key-name" autoComplete="off" maxLength={80} value={v.name} onChange={(e) => set({ name: e.target.value })} placeholder="checkout" />}</Field>
-        {k ? <><dl className="props"><div><dt>{t('keyUse')}</dt><dd>{t(USE[k.scope] ?? 'keyRead')}</dd></div><div><dt>{t('project')}</dt><dd>{k.project ? all.find((p) => p.id === k.project)?.name ?? k.project : t('allProjects')}</dd></div><div><dt>{t('service')}</dt><dd>{k.service || t('allServices')}</dd></div></dl><p className="faint">{t('keyFixed')}</p></> : <>
+        {k ? <><dl className="props"><div><dt>{t('keyUse')}</dt><dd>{t(USE[k.scope] ?? 'keyRead')}</dd></div><div><dt>{t('project')}</dt><dd>{k.project ? all.find((p) => p.id === k.project)?.name ?? k.project : t('allProjects')}{k.projects && <span className="faint"> + {k.projects[0] === '*' ? t('allProjects') : k.projects.map((x) => all.find((p) => p.id === x)?.name ?? x).join(', ')}</span>}</dd></div><div><dt>{t('service')}</dt><dd>{k.service || t('allServices')}</dd></div></dl><p className="faint">{t('keyFixed')}</p></> : <>
           <Field label={t('keyUse')}>{(id) => <Select id={id} label={t('keyUse')} tour="key-scope" width="100%" value={v.scope} onChange={(scope) => set({ scope, project: scope === 'ingest' ? v.project || 'default' : v.project === 'default' ? '' : v.project })} options={[{ value: 'ingest', label: t('keyIngest') }, { value: 'read', label: t('keyRead') }, { value: 'control', label: t('keyControl') }]} />}</Field>
           {v.scope === 'control' ? <p className="note warn">{t('keyControlText')}</p> : <><ProjectField tour="key-project" tip={t(ingest ? 'keyProjectTip' : 'keyProjectReadTip')} all={!ingest} value={project} onChange={(x) => set({ project: x })} />
+          {ingest && all.length > 1 && <Switch label={t('keyEvery')} tip={t('keyEveryTip')} tour="key-every-project" on={v.every} onChange={(every) => set({ every })} />}
           <ServiceField tour="key-service" tip={t(ingest ? 'keyServiceTip' : 'keyServiceReadTip')} list={places.services} value={v.service} onChange={(service) => set({ service })} /></>}
           <Field label={t('expires')}>{(id) => <Select id={id} label={t('expires')} tour="key-days" width="100%" value={v.days} onChange={(days) => set({ days })} options={[{ value: '', label: t('noEnd') }, ...['30', '90', '365'].map((d) => ({ value: d, label: `${d} ${t('days')}` }))]} />}</Field></>}
         {ingest && <div className="pair even"><NumField label={t('linesPerMinute')} tip={t('quotaTip')} tour="key-per-minute" value={v.perMinute} onChange={(perMinute) => set({ perMinute })} /><NumField label={t('perDay')} tip={t('quotaTip')} tour="key-daily" unit={sizes()[2]} value={v.dailyMb} onChange={(dailyMb) => set({ dailyMb })} /></div>}</div>

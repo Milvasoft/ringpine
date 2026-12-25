@@ -6,6 +6,7 @@ GET /api/search | Search log lines, newest first | `query` uses the search langu
 GET /api/tail | Follow new log lines | Server-sent events. At most 200 lines a second are sent; the rest are counted.
 GET /api/histogram | Count log lines over time, by level
 GET /api/group | Most frequent values of a log field | `field`: level, project, service, env, host, version, exception_type, template or any attribute.
+GET /api/groups | Count log lines by several fields at once, with the first and last line of each group to the nanosecond | `fields`: 1 to 8 names separated by commas, as in /api/group. `order`: count or last. `limit`: at most 10,000; `more` says that there are others. `settle=true` first waits until the lines this server has already accepted can be read.
 GET /api/fields | Names of the log fields seen in a time window
 GET /api/logs/{id} | One log line with all its fields
 GET /api/logs/{id}/context | Log lines before and after one line | `each`: how many on each side.
@@ -43,6 +44,16 @@ GET /api/metrics | Metrics seen in a time window
 GET /api/metrics/names | Metric names with type and unit
 GET /api/metrics/labels | Labels of a metric
 GET /api/metrics/series | Values of a metric over time
+GET /api/v1/query | Calculate a metric with PromQL at one moment: rate, increase, sum by, histogram_quantile, predict_linear | `query`: PromQL. `time`: a time or Unix seconds, now when empty. Answers in the Prometheus format.
+POST /api/v1/query | Calculate a metric with PromQL at one moment, for long queries | Same fields as the GET call, sent as a form.
+GET /api/v1/query_range | Calculate a metric with PromQL over time, for charts | `query`: PromQL, `start` and `end`: times or Unix seconds, `step`: seconds or a duration such as `1m`. At most 11,000 points for each series.
+POST /api/v1/query_range | Calculate a metric with PromQL over time, for long queries | Same fields as the GET call, sent as a form.
+GET /api/v1/labels | Label names of metrics, in the Prometheus format | `match[]`: a selector such as `{service="api"}`. `start` and `end` limit the time.
+POST /api/v1/labels | Label names of metrics, for long selectors | Same fields as the GET call, sent as a form.
+GET /api/v1/label/{name}/values | Values of one metric label; `__name__` gives the metric names | `match[]`: a selector such as `{service="api"}`. `start` and `end` limit the time.
+GET /api/v1/series | Metric series that match a selector | `match[]`: a selector such as `{service="api"}`. `start` and `end` limit the time.
+POST /api/v1/series | Metric series that match a selector, for long selectors | Same fields as the GET call, sent as a form.
+GET /api/v1/metadata | Type and unit of each metric, in the Prometheus format
 GET /api/app-health | Crash-free sessions and users of mobile and web apps, by version
 
 GET /api/deploys | Deploys and releases
@@ -163,7 +174,7 @@ GET /api/ai/diagnoses | Diagnoses made so far, newest first | Filter with `patte
 GET /api/ai/diagnoses/{id} | One diagnosis: cause, evidence, steps and code fixes
 
 GET /api/keys | API keys with their use
-POST /api/keys | Create an API key for sending, reading or control | `scope`: ingest, read or control. The key is in the answer once. A control key does what its owner may do and can be made only in the interface.
+POST /api/keys | Create an API key for sending, reading or control | `scope`: ingest, read or control. The key is in the answer once. A control key does what its owner may do and can be made only in the interface. `projects`: a send key may also write to these projects, `*` for all; the `project` field of a line or the X-Project header chooses.
 PUT /api/keys/{id} | Rename an API key or change its limits
 DELETE /api/keys/{id} | Revoke an API key | What uses it stops working.
 GET /api/projects | Projects
@@ -203,7 +214,7 @@ GET /api/settings/security | Security policy: second step, password length, sess
 PUT /api/settings/security | Change the security policy | `secondStep`: empty, everyone or roles. A wrong network list locks everyone out.
 POST /api/settings/security/forward-test | Send a test entry to where the activity log is forwarded
 GET /api/settings/retention | Retention: how long logs, metrics and traces are kept
-PUT /api/settings/retention | Change retention | Shorter times and smaller limits delete old data for good.
+PUT /api/settings/retention | Change retention, trace sampling and the space of each project | Shorter times and smaller limits delete old data for good. `traces`: rules that keep only `percent` of the ordinary traces; traces with an error or longer than `slowMs` always stay. `fair`: when `maxGb` is reached the largest project loses its oldest data first. `caps`: most GB for one project. `logsGb`: most GB for logs alone. `metricSeries`: most metric series a day for one project. Send all fields; a list left out is emptied.
 GET /api/processing | Processing rules for incoming logs
 POST /api/processing | Create a processing rule for incoming logs | `kind`: extract (`method`: regex, grok, logfmt or json), drop (`keep`: percent to keep), field (`method`: set, rename, copy or remove), mask or metric (`to`: metric name). Changes only lines that come in later.
 PUT /api/processing/{id} | Change a processing rule | Send all fields, as for creating one.

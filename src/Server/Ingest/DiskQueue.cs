@@ -47,6 +47,8 @@ public sealed class DiskQueue : IAsyncDisposable
     private Exception? _fault;
     private int _seq;
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _waiting = new();
+
     public string NodeId { get; }
     public bool Failed => _fault is not null;
     public long Bytes => Interlocked.Read(ref _bytes);
@@ -79,11 +81,22 @@ public sealed class DiskQueue : IAsyncDisposable
             if (rows == 0) { File.Delete(f); continue; }
             RecoveredRows += rows;
             _bytes += len; _rows += rows;
+            _waiting[f] = 0;
             _sealed.Writer.TryWrite(new(f, len, rows, [.. ids]));
         }
 
         if (RecoveredRows > 0) _log.LogInformation("Recovered {Rows} queued rows from disk", RecoveredRows);
         _writer = Task.Factory.StartNew(WriteLoop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+    }
+
+    /// <summary>Şu ana kadar alınmış satırların veritabanına yazılmasını bekler. Süre yetmezse false.</summary>
+    public async Task<bool> Settle(TimeSpan most, CancellationToken ct)
+    {
+        _readers?.Seen();
+        var files = _waiting.Keys.ToArray();
+        for (var until = Environment.TickCount64 + (long)most.TotalMilliseconds; files.Any(_waiting.ContainsKey); await Task.Delay(50, ct))
+            if (Environment.TickCount64 > until) return false;
+        return true;
     }
 
     /// <summary>Kuyruğun yeni veri kabul edip edemeyeceğini söyler; edemezse nedenini döndürür.</summary>
@@ -181,6 +194,7 @@ public sealed class DiskQueue : IAsyncDisposable
                     {
                         path = Path.Combine(_dir, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}-{_seq++ % 1_000_000:D6}.{_format}.wal");
                         file = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                        _waiting[path] = 0;
                         length = 0;
                         opened = Environment.TickCount64;
                     }
@@ -254,6 +268,7 @@ public sealed class DiskQueue : IAsyncDisposable
     {
         _batches.Keep(s); // önce kimlikler yazılır, sonra veri silinir: arada çökerse parti yine tanınır
         File.Delete(s.Path);
+        _waiting.TryRemove(s.Path, out _);
         Interlocked.Add(ref _bytes, -s.Bytes);
         Interlocked.Add(ref _rows, -s.Rows);
     }
@@ -263,6 +278,7 @@ public sealed class DiskQueue : IAsyncDisposable
     {
         Directory.CreateDirectory(RejectedDir);
         File.Move(s.Path, Path.Combine(RejectedDir, Path.GetFileName(s.Path)), overwrite: true);
+        _waiting.TryRemove(s.Path, out _);
         Interlocked.Add(ref _bytes, -s.Bytes);
         Interlocked.Add(ref _rows, -s.Rows);
     }

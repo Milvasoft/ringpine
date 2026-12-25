@@ -30,7 +30,7 @@ builder.WebHost.ConfigureKestrel(k =>
     if (s.Ingests && grpcPort > 0) k.ListenAnyIP(grpcPort, o => o.Protocols = HttpProtocols.Http2);
 });
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Encoder = Json.Relaxed.Encoder);
-builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaStore>().AddSingleton<IngestStats>().AddSingleton<Readers>().AddSingleton<DiskQueue>().AddSingleton<SpanQueue>().AddSingleton<Pipeline>().AddSingleton<Usage>().AddSingleton<Protector>().AddSingleton<Activity>().AddSingleton<Sso>().AddSingleton<Saml>().AddSingleton<Sender>().AddSingleton<Notices>();
+builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaStore>().AddSingleton<IngestStats>().AddSingleton<SeriesLimit>().AddSingleton<Readers>().AddSingleton<DiskQueue>().AddSingleton<SpanQueue>().AddSingleton<Pipeline>().AddSingleton<Usage>().AddSingleton<Protector>().AddSingleton<Activity>().AddSingleton<Sso>().AddSingleton<Saml>().AddSingleton<Sender>().AddSingleton<Notices>();
 // Okuma sorguları isteği yapanın kapsamıyla kurulur; kapsam belirlenmemişse sorgu nesnesi hiç oluşmaz
 builder.Services.AddHttpContextAccessor().AddSingleton<ApiBook>().AddScoped<IncidentPacketBuilder>().AddScoped<Evidence>().AddScoped(p => new LogQueries(p.GetRequiredService<ClickHouse>(), p.GetRequiredService<IHttpContextAccessor>().HttpContext?.Items["scope"] as Scope ?? throw new InvalidOperationException("log queries need a scope")));
 builder.Services.AddSingleton<Bootstrap>().AddHostedService(p => p.GetRequiredService<Bootstrap>());
@@ -73,6 +73,7 @@ if (s.Queries) builder.Services.AddMcpServer(o =>
 }).WithTools<McpTools>().WithTools<ControlTools>();
 
 var app = builder.Build();
+app.Services.GetRequiredService<ClickHouse>().Thinned = () => app.Services.GetRequiredService<MetaStore>().Retention.ThinnedFrom;
 if (args.Length > 0 && args[0] is "--backup" or "--backups" or "--restore") return await app.Services.GetRequiredService<Backups>().Cli(args);
 if (s.TrustProxy) app.UseForwardedHeaders();
 if (s.Queries) app.UseMiddleware<LogServer.Status.StatusSite>();
@@ -84,6 +85,7 @@ if (s.Queries)
     app.UseDefaultFiles();
     app.UseStaticFiles();
     ApiEndpoints.Map(app);
+    LogServer.Prom.PromEndpoints.Map(app);
     Inputs.MapApi(app);
     AccessEndpoints.Map(app);
     PolicyEndpoints.Map(app);

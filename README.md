@@ -16,10 +16,10 @@ It is open source and runs on your own server. No AI is needed to produce this p
 - **Tells you.** A new error, too many lines, silence or trouble in the log server itself reaches the bell, e-mail, Slack, Teams, Google Chat, Telegram, PagerDuty, Discord, Mattermost, ntfy, Crewhall, Notifike (SMS, WhatsApp, push) or a webhook with your own text.
 - **Tracks an error to its end.** Give it to someone, mute it, mark it resolved. If it comes back in a later version, it opens again and you are told.
 - **Fits a team.** Projects with their own members, limits per key, roles, single sign-on (OpenID Connect, SAML, LDAP), two-step sign-in and a record of who changed what.
-- **Shows more than lines.** Traces, a map of who calls whom, metrics and dashboards from the same data.
+- **Shows more than lines.** Traces, a map of who calls whom, metrics and dashboards from the same data. Grafana can read the metrics with [PromQL](docs/operations.md#prometheus-and-promql).
 - **Watches your servers.** A small agent sends CPU, memory, disks and containers. A click on the chart opens the logs of that server in that minute.
 - **Checks from outside.** Websites, APIs, ports, databases, certificates and scheduled jobs, with a status page for your users. A backup of Uptime Kuma can be imported.
-- **Keeps what you choose.** Retention by project, service or level, backups, cold storage on S3, and a replicated database when one server is not enough.
+- **Keeps what you choose.** Retention by project, service or level, a selection of traces, a space limit for each project, backups, cold storage on S3, and a replicated database when one server is not enough.
 - **Collects** from .NET (Serilog, ILogger, NLog), Node, browser, Python, Java, Go, PHP, Ruby, Rust, OpenTelemetry and plain HTTP. Tools that already send to Elasticsearch, Loki, Splunk (HEC), Fluentd, Graylog (GELF), Seq or a syslog server only need a new address.
 - **Replaces Sentry for errors.** Apps with a Sentry SDK (React Native, iOS, Android, Flutter, browser, server) only need a new DSN: crashes with readable stack traces, the steps before them, devices, crash-free sessions by version. [How](docs/operations.md#apps-with-a-sentry-sdk)
 - **Speaks** English, Turkish, Chinese and French.
@@ -87,6 +87,7 @@ Log.Logger = new LoggerConfiguration()
 | PHP | `composer require milvasoft/ringpine` | [sdks/php](sdks/php) |
 | Ruby | `gem install ringpine-client` | [sdks/ruby](sdks/ruby) |
 | Rust | `cargo add ringpine-client tracing tracing-subscriber` | [sdks/rust](sdks/rust) |
+| Prometheus, Grafana Alloy, vmagent | Remote write to `/api/v1/write` | [How](docs/operations.md#prometheus-and-promql) |
 | Anything else | OTLP over HTTP or gRPC (port 4317): logs, metrics and traces | [sdks/SPEC.md](sdks/SPEC.md) |
 
 Already have a log shipper? Point it here and use an ingest key:

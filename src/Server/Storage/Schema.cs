@@ -7,6 +7,22 @@ public static class Schema
 {
     private const string Engine = "SETTINGS non_replicated_deduplication_window = 10000";
 
+    /// <summary>
+    /// Bir satırdaki rakamlı kelimeler (istek numarası, adres, süre). Neredeyse hepsi tek bir satırda geçer; metin dizininin çoğunu onlar tutardı.
+    /// Bu yüzden ayrı, küçük bir dizindedirler. Sorgu aynı ifadeyi yazmalıdır, yoksa dizin kullanılmaz;
+    /// işlevlere sabit parametre verilirse (concat ile araya boşluk koymak gibi) indexHint dizini tanımaz.
+    /// </summary>
+    public const string Numbers = "arrayFilter(t -> match(t, '[0-9]'), arrayConcat(tokens(lower(message)), tokens(lower(exception)), arrayFlatten(arrayMap(x -> tokens(lower(x)), mapValues(attrs)))))";
+    private static string Wordy(string x) => $"replaceRegexpAll({x}, '[0-9A-Za-z\\\\x{{80}}-\\\\x{{10FFFF}}]*[0-9][0-9A-Za-z\\\\x{{80}}-\\\\x{{10FFFF}}]*', ' ')";
+    /// <summary>Kelime dizinlerinde rakamlı kelime yoktur: onları burada aramak hep boş döner, <see cref="Numbers"/> ile aranırlar.</summary>
+    private static readonly string[] TextIndexes =
+    [
+        $"INDEX i_words message TYPE text(tokenizer = splitByNonAlpha, preprocessor = lower({Wordy("message")}))",
+        $"INDEX i_exception_words exception TYPE text(tokenizer = splitByNonAlpha, preprocessor = lower({Wordy("exception")}))",
+        $"INDEX i_attr_words mapValues(attrs) TYPE text(tokenizer = splitByNonAlpha, preprocessor = {Wordy("mapValues(attrs)")})",
+        $"INDEX i_numbers {Numbers} TYPE bloom_filter(0.01) GRANULARITY 1",
+    ];
+
     public static IEnumerable<string> Statements(Settings s, string db)
     {
         yield return $"""
@@ -27,9 +43,7 @@ public static class Schema
               INDEX i_id id TYPE minmax GRANULARITY 1,
               INDEX i_trace trace_id TYPE bloom_filter(0.001) GRANULARITY 1,
               INDEX i_pattern pattern_id TYPE bloom_filter(0.01) GRANULARITY 1,
-              INDEX i_message message TYPE text(tokenizer = splitByNonAlpha, preprocessor = lower(message)),
-              INDEX i_exception exception TYPE text(tokenizer = splitByNonAlpha, preprocessor = lower(exception)),
-              INDEX i_attrs mapValues(attrs) TYPE text(tokenizer = splitByNonAlpha),
+              {string.Join(",\n              ", TextIndexes)},
               INDEX i_project project TYPE set(64) GRANULARITY 1
             ) ENGINE = MergeTree PARTITION BY toDate(ts) ORDER BY (toStartOfFiveMinutes(ts), service, ts)
             TTL toDateTime(ts) + INTERVAL {s.RetentionDays} DAY DELETE
@@ -88,6 +102,15 @@ public static class Schema
               ts DateTime64(3, 'UTC') CODEC(Delta(8), ZSTD(1)), name LowCardinality(String), service LowCardinality(String), env LowCardinality(String), host LowCardinality(String),
               kind LowCardinality(String), unit LowCardinality(String), value Float64 CODEC(ZSTD(1)), count UInt64 CODEC(ZSTD(1)), attrs Map(LowCardinality(String), String) CODEC(ZSTD(1)), project LowCardinality(String)
             ) ENGINE = MergeTree PARTITION BY toDate(ts) ORDER BY (name, service, ts)
+            TTL toDateTime(ts) + INTERVAL {s.RetentionDays} DAY DELETE
+            {Engine}, ttl_only_drop_parts = 1
+            """;
+        // Hizmete giren her isteğin özeti: izler seyreltilse de istek sayısı ve süreler kesin kalır
+        yield return $"""
+            CREATE TABLE IF NOT EXISTS {db}.requests (
+              ts DateTime64(3, 'UTC') CODEC(Delta(8), ZSTD(1)), project LowCardinality(String), service LowCardinality(String), env LowCardinality(String), name LowCardinality(String), kind LowCardinality(String),
+              duration_ms Float32 CODEC(ZSTD(1)), status LowCardinality(String)
+            ) ENGINE = MergeTree PARTITION BY toDate(ts) ORDER BY (service, name, ts)
             TTL toDateTime(ts) + INTERVAL {s.RetentionDays} DAY DELETE
             {Engine}, ttl_only_drop_parts = 1
             """;
@@ -281,6 +304,10 @@ public static class Schema
             SELECT project, env, service, toString(l.version) AS version, min(toDateTime64(ts, 3, 'UTC')) AS first_seen, max(toDateTime64(ts, 3, 'UTC')) AS last_seen, max(toString(l.commit)) AS commit, count() AS total
             FROM {db}.logs AS l WHERE l.version != '' GROUP BY project, env, service, version
             """),
+        ("requests", $"""
+            SELECT project, service, env, name, kind, toDateTime64(ts, 3, 'UTC') AS ts, toFloat32(duration_ms) AS duration_ms, status
+            FROM {db}.spans WHERE parent_id = '' OR kind IN ('server', 'consumer')
+            """),
         .. Hosts.HostSql.Views(db),
     ];
 
@@ -373,6 +400,7 @@ public static class Schema
         }));
 
         await Pack(ch, s, ct);
+        await Split(ch, s.Database, ct);
         await Shared(ch, s, s.Database, ct);
 
         var saved = (await ch.Query($"SELECT value AS v FROM {s.Database}.meta FINAL WHERE kind = 'setting' AND key = 'retention' AND deleted = 0", null, ct)).FirstOrDefault();
@@ -393,6 +421,22 @@ public static class Schema
         }
     }
 
+    /// <summary>
+    /// 0.11'den önceki tek metin dizinini ikiye ayırır. Bir sütunda iki metin dizini olamadığı için değişim tek komuttur.
+    /// Eski satırların dizini arka planda kurulur; o sürede arama doğru ama daha yavaştır.
+    /// </summary>
+    private static async Task Split(ClickHouse ch, string db, CancellationToken ct)
+    {
+        for (var shard = 0; shard < ch.Shards; shard++)
+        {
+            var have = (await ch.Read(ch.Active(shard), "SELECT name FROM system.data_skipping_indices WHERE database = {db:String} AND table = 'logs'", new Dictionary<string, object> { ["db"] = db }, 20, ct)).Select(r => r.GetProperty("name").GetString()!).ToHashSet();
+            var missing = TextIndexes.Where(i => !have.Contains(i.Split(' ')[1])).ToArray();
+            if (missing.Length == 0) continue;
+            string[] steps = [.. new[] { "i_message", "i_exception", "i_attrs" }.Where(have.Contains).Select(i => "DROP INDEX " + i), .. missing.Select(i => "ADD " + i), .. missing.Select(i => "MATERIALIZE INDEX " + i.Split(' ')[1])];
+            await ch.Execute($"ALTER TABLE {db}.logs {string.Join(", ", steps)}", ct, "&alter_sync=0&mutations_sync=0", null, shard);
+        }
+    }
+
     /// <summary>Soğuk depo, veritabanında "tiered" adlı bir saklama düzeni tanımlıysa vardır.</summary>
     public static async Task<bool> HasCold(ClickHouse ch, CancellationToken ct) => (await ch.Query("SELECT 1 AS x FROM system.storage_policies WHERE policy_name = 'tiered' AND volume_name = 'cold' LIMIT 1", null, ct)).Count > 0;
 
@@ -407,7 +451,7 @@ public static class Schema
     private static async Task ApplyRetention(ClickHouse ch, DbHost h, Settings s, Retention r, bool cold, CancellationToken ct)
     {
         var derived = Math.Max(r.Longest, 90);
-        foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", r.Longest), ("metrics", "toDateTime(ts)", r.MetricDays), ("spans", "toDateTime(ts)", r.TraceDays), ("pattern_minutes", "minute", derived), ("durations", "minute", derived), ("call_minutes", "minute", derived), ("host_minutes", "minute", s.HostMinuteDays), ("host_tens", "minute", s.HostDays), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
+        foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", r.Longest), ("metrics", "toDateTime(ts)", r.MetricDays), ("spans", "toDateTime(ts)", r.TraceDays), ("requests", "toDateTime(ts)", r.TraceDays), ("pattern_minutes", "minute", derived), ("durations", "minute", derived), ("call_minutes", "minute", derived), ("host_minutes", "minute", s.HostMinuteDays), ("host_tens", "minute", s.HostDays), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
         {
             var def = (await ch.Read(h, "SELECT create_table_query AS q FROM system.tables WHERE database = {db:String} AND name = {t:String}", new Dictionary<string, object> { ["db"] = s.Database, ["t"] = table }, 20, ct))[0].GetProperty("q").GetString()!;
             var move = cold && r.ColdDays > 0 && r.ColdDays < days && Janitor.Daily.Contains(table);

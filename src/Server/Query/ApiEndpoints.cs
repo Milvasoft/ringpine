@@ -12,7 +12,7 @@ public static class ApiEndpoints
 {
     public sealed record DeployRequest(string? Service, string? Version, string? Env, string? Commit, string? PreviousVersion, string? PreviousCommit, DateTime? Time, string? Url, string? Message, string[]? Files, string? Project = null);
     public sealed record ResolutionRequest(string PatternId, string Cause, string Fix, string? Commit);
-    public sealed record KeyRequest(string? Name, string? Scope, int? Days = null, string? Project = null, string? Service = null, int PerMinute = 0, int DailyMb = 0);
+    public sealed record KeyRequest(string? Name, string? Scope, int? Days = null, string? Project = null, string? Service = null, int PerMinute = 0, int DailyMb = 0, string[]? Projects = null);
 
     public static void Map(WebApplication app)
     {
@@ -35,6 +35,21 @@ public static class ApiEndpoints
         {
             var (f, t) = TimeArg.Range(from, to);
             return Results.Json(await q.GroupBy(query, field, f, t, Math.Clamp(limit ?? 20, 1, 500), ct));
+        });
+        api.MapGet("/groups", async (LogQueries q, DiskQueue queue, string fields, string? query, string? from, string? to, int? limit, string? order, bool? settle, CancellationToken ct) =>
+        {
+            var names = fields.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (names.Length is 0 or > 8 || names.Any(n => n.Length > 200) || order is not (null or "count" or "last")) throw new ArgumentException("fields needs 1 to 8 names; order is count or last");
+            // Alınmış ama henüz veritabanına yazılmamış satırlar da sayılsın diye kuyruğun bu ana kadarki kısmı beklenir
+            var settled = settle != true || await queue.Settle(TimeSpan.FromSeconds(20), ct);
+            var (f, t) = TimeArg.Range(from, to);
+            var most = Math.Clamp(limit ?? 100, 1, 10_000);
+            var rows = await q.Groups(query, names, f, t, most + 1, order == "last", ct);
+            return Results.Json(new
+            {
+                settled, more = rows.Count > most,
+                groups = rows.Take(most).Select(r => new { values = names.Zip(r.GetProperty("v").EnumerateArray(), (k, v) => (k, v: v.GetString()!)).DistinctBy(x => x.k).ToDictionary(x => x.k, x => x.k == "project" ? Project.Shown(x.v) : x.v), count = (long)LogQueries.Num(r, "n"), first = LogQueries.Str(r, "a"), last = LogQueries.Str(r, "b"), lastNs = LogQueries.Str(r, "ns") }),
+            });
         });
         api.MapGet("/fields", async (LogQueries q, string? from, string? to, CancellationToken ct) => { var (f, t) = TimeArg.Range(from, to); return Results.Json(await q.AttributeKeys(f, t, ct)); });
         api.MapGet("/tail", Tail);
@@ -116,12 +131,19 @@ public static class ApiEndpoints
     }
 
     /// <summary>Anahtarın geçtiği yer. Kimse kendi kapsamından geniş anahtar oluşturamaz, göremez ve silemez.</summary>
-    private static Scope Of(ApiKey k) => k.Scope is "config" or "control" || k.Scope == "read" && k.Project is null && k.Service.Length == 0 ? Scope.All : new([new(k.Scope == "read" ? k.Project ?? "*" : k.Project ?? "", k.Service.Length > 0 ? [k.Service] : [])]);
+    private static Scope Of(ApiKey k) => k.Scope is "config" or "control" || k.Scope == "read" && k.Project is null && k.Service.Length == 0 ? Scope.All : k.Projects is { Length: > 0 } many ? new([new(k.Project ?? "", k.Service.Length > 0 ? [k.Service] : []), .. many.Select(p => new Limit(p, k.Service.Length > 0 ? [k.Service] : []))]) : new([new(k.Scope == "read" ? k.Project ?? "*" : k.Project ?? "", k.Service.Length > 0 ? [k.Service] : [])]);
 
     private static void Keys(RouteGroupBuilder free)
     {
-        static object View(ApiKey k, long today = 0, (long Lines, long Bytes) month = default, string? secret = null) => new { k.Id, k.Name, k.Scope, k.Hint, k.Created, k.By, k.Expires, project = k.Project is null ? k.Scope is "read" or "control" ? null : Project.DefaultName : Project.Shown(k.Project), k.Service, k.PerMinute, k.DailyMb, bytesToday = today, lines = month.Lines, bytes = month.Bytes, secret };
+        static object View(ApiKey k, long today = 0, (long Lines, long Bytes) month = default, string? secret = null) => new { k.Id, k.Name, k.Scope, k.Hint, k.Created, k.By, k.Expires, project = k.Project is null ? k.Scope is "read" or "control" ? null : Project.DefaultName : Project.Shown(k.Project), projects = k.Projects?.Select(Project.Shown), k.Service, k.PerMinute, k.DailyMb, bytesToday = today, lines = month.Lines, bytes = month.Bytes, secret };
         static (int, int) Quota(KeyRequest r) => r.PerMinute is < 0 or > 100_000_000 || r.DailyMb is < 0 or > 100_000_000 ? throw new ArgumentException("quota_invalid") : (r.PerMinute, r.DailyMb);
+        static string[]? Many(MetaStore m, string[]? ids)
+        {
+            if (ids is not { Length: > 0 }) return null;
+            if (ids.Contains("*")) return ["*"];
+            var l = ids.Select(Project.Stored).Distinct().ToArray();
+            return l.Length > 500 || l.Any(id => m.Projects.All(p => p.Id != id)) ? throw new ArgumentException("project_unknown") : l;
+        }
         free.MapGet("/keys", async (HttpContext c, MetaStore m, Usage u, CancellationToken ct) =>
         {
             var month = await u.Month(ct);
@@ -138,10 +160,10 @@ public static class ApiEndpoints
             var (perMinute, dailyMb) = r.Scope == "ingest" ? Quota(r) : (0, 0);
             var project = own || r.Scope == "read" && string.IsNullOrEmpty(r.Project) ? null : c.ProjectFor(Perm.Keys, r.Project);
             if (project is not null && m.Projects.All(p => p.Id != project)) throw new ArgumentException("project_unknown");
-            var k = new ApiKey("", r.Name.Trim(), r.Scope, "", "", default, c.Actor().Name, r.Days is { } d ? DateTime.UtcNow.AddDays(d) : null, project, own ? "" : AccessEndpoints.Text(r.Service, 200), perMinute, dailyMb, own ? c.Actor().User!.Id : "");
+            var k = new ApiKey("", r.Name.Trim(), r.Scope, "", "", default, c.Actor().Name, r.Days is { } d ? DateTime.UtcNow.AddDays(d) : null, project, own ? "" : AccessEndpoints.Text(r.Service, 200), perMinute, dailyMb, own ? c.Actor().User!.Id : "", r.Scope == "ingest" ? Many(m, r.Projects) : null);
             if (!own && !c.Actor().Scope(Perm.Keys).Covers(Of(k))) throw new ArgumentException("out_of_scope");
             var (made, secret) = await m.CreateKey(k, ct);
-            await log.Add(c, "key.create", made.Name, string.Join(" ", new[] { made.Scope, made.Project ?? "", made.Service }.Where(x => x.Length > 0)));
+            await log.Add(c, "key.create", made.Name, string.Join(" ", new[] { made.Scope, made.Project ?? "", made.Projects is { } more ? "projects: " + string.Join(",", more.Select(Project.Shown)) : "", made.Service }.Where(x => x.Length > 0)));
             return Results.Json(View(made, secret: secret), statusCode: 201);
         }).Need(Perm.Keys);
         ApiKey Mine(HttpContext c, MetaStore m, string id) => m.Keys.FirstOrDefault(x => x.Id == id && (c.Actor().Scope(Perm.Keys).Covers(Of(x)) || x.Scope == "control" && x.User == c.Actor().User?.Id)) ?? throw new KeyNotFoundException();
@@ -203,7 +225,7 @@ public static class ApiEndpoints
         return Results.Json(new
         {
             version = typeof(Settings).Assembly.GetName().Version!.ToString(3), database = b.DatabaseUp, started = st.Started, role = s.Role, retentionDays = m.Retention.Days, maskPersonal = s.MaskPersonal,
-            ingest = new { st.Accepted, st.AcceptedBytes, st.Shipped, st.Spans, st.RejectedBusy, st.RejectedBad, st.RejectedAuth, st.RejectedQuota, st.RejectedByDb, st.Truncated, st.ClockSkew, st.Repeated, st.ShipErrors, st.LastShipError, lastShipped = st.LastShipped == DateTime.MinValue ? (DateTime?)null : st.LastShipped, masked = p.Masked, patternOverflow = p.PatternOverflow },
+            ingest = new { st.Accepted, st.AcceptedBytes, st.Shipped, st.Spans, st.RejectedBusy, st.RejectedBad, st.RejectedAuth, st.RejectedQuota, st.RejectedSeries, st.RejectedByDb, st.Truncated, st.ClockSkew, st.Repeated, st.ShipErrors, st.LastShipError, lastShipped = st.LastShipped == DateTime.MinValue ? (DateTime?)null : st.LastShipped, masked = p.Masked, patternOverflow = p.PatternOverflow },
             hosts = ch.Cluster ? ch.Hosts.Select(h => new { h.Name, shard = h.Shard + 1, replica = h.Replica + 1, h.State, h.Error }) : null,
             queue = new { rows = dq.Rows, bytes = dq.Bytes, max = s.QueueMaxBytes, full = dq.Full(0) }, spanQueue = new { rows = sq.Queue.Rows, bytes = sq.Queue.Bytes }, storage,
         });

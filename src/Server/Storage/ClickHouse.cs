@@ -43,7 +43,7 @@ public sealed class DbHost(int shard, int replica, string url)
 public sealed class ClickHouse
 {
     /// <summary>Parçalara dağıtılan tablolar. Birden çok parça varsa okurken "_all" veritabanındaki ortak görünümleri kullanılır.</summary>
-    public static readonly string[] Spread = ["logs", "patterns", "pattern_minutes", "durations", "versions", "metrics", "spans", "host_minutes", "host_tens", "host_now"];
+    public static readonly string[] Spread = ["logs", "patterns", "pattern_minutes", "durations", "versions", "metrics", "spans", "requests", "host_minutes", "host_tens", "host_now"];
 
     private readonly Settings _s;
     private readonly DbHost[][] _shards;
@@ -61,6 +61,8 @@ public sealed class ClickHouse
     private static HttpClient Client(TimeSpan timeout) => new(new SocketsHttpHandler { MaxConnectionsPerServer = 64, PooledConnectionLifetime = TimeSpan.FromMinutes(5), AutomaticDecompression = DecompressionMethods.GZip, ConnectTimeout = TimeSpan.FromSeconds(5) }) { Timeout = timeout };
 
     public string Db => _s.Database;
+    /// <summary>İzlerin seyreltilmeye başladığı an; hiç başlamadıysa null.</summary>
+    public Func<DateTime?>? Thinned { get; set; }
     public DbHost[] Hosts { get; }
     public int Shards => _shards.Length;
     /// <summary>Birden çok adres varsa tablolar kopyalanır; bunun için veritabanı sunucularında Keeper gerekir.</summary>
@@ -234,6 +236,21 @@ public sealed class ClickHouse
         await before();
         await using var s = await r.Content.ReadAsStreamAsync(ct);
         await s.CopyToAsync(to, ct);
+    }
+
+    /// <summary>Sonucu RowBinary olarak verir; çok sayıda ölçüm JSON'a çevrilmeden okunur.</summary>
+    public async Task Binary(string sql, IReadOnlyDictionary<string, object> args, int seconds, Func<Stream, Task> read, CancellationToken ct)
+    {
+        if (Shards > 1) sql = _spread.Replace(sql, Db + "_all.$1");
+        using var r = await Try(0, true, async h =>
+        {
+            using var q = Request(h, $"readonly=2&wait_end_of_query=1&max_execution_time={seconds}&max_memory_usage=2000000000&max_bytes_before_external_group_by=800000000&priority=2&cancel_http_readonly_queries_on_client_close=1" + All + Args(args), new StringContent(sql + " FORMAT RowBinary"));
+            var x = await _http.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, ct);
+            try { await Check(x, ct); } catch { x.Dispose(); throw; }
+            return x;
+        }, ct);
+        await using var s = await r.Content.ReadAsStreamAsync(ct);
+        await read(s);
     }
 
     private static string Param(object v) => v switch

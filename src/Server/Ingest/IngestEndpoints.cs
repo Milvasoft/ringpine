@@ -10,7 +10,7 @@ namespace LogServer.Ingest;
 /// </summary>
 public static class IngestEndpoints
 {
-    private enum Format { Otlp, Clef, Metrics, Traces, Elastic, Loki, Gelf, Own }
+    private enum Format { Otlp, Clef, Metrics, Traces, Elastic, Loki, Gelf, Own, PromText, PromWrite }
 
     /// <summary>Kendi yetki başlığı ve cevabı olan girişler (<see cref="Inputs"/>). Weight, gövdenin açılınca kaç kat büyüyebileceğidir.</summary>
     internal sealed record Own(string? Key, string Batch, int Weight, Func<ReadOnlyMemory<byte>, Room, List<LogEvent>> Parse)
@@ -31,6 +31,10 @@ public static class IngestEndpoints
         app.MapPost("/opentelemetry.proto.collector.trace.v1.TraceService/Export", c => Grpc(c, Format.Traces));
         app.MapPost("/loki/api/v1/push", c => Handle(c, Format.Loki));
         app.MapPost("/gelf", c => Handle(c, Format.Gelf));
+        // Prometheus: remote write kendi yolunda, metin biçimi iki yolda (ikincisini başka depolara yazan toplayıcılar kullanır)
+        app.MapPost("/api/v1/write", c => Handle(c, Format.PromWrite)).WithMetadata(new LogServer.Sentry.OwnKey());
+        app.MapPost("/ingest/prometheus", c => Handle(c, Format.PromText));
+        app.MapPost("/api/v1/import/prometheus", c => Handle(c, Format.PromText)).WithMetadata(new LogServer.Sentry.OwnKey());
         Elastic(app);
         Inputs.Map(app);
         foreach (var p in new[] { "/ingest", "/ingest/clef", "/api/events/raw", "/api/events/raw/" }.Distinct()) if (!p.EndsWith('/')) app.MapPost(p, c => Handle(c, Format.Clef));
@@ -67,7 +71,7 @@ public static class IngestEndpoints
     internal static void Cors(HttpContext c)
     {
         c.Response.Headers.AccessControlAllowOrigin = "*";
-        c.Response.Headers.AccessControlAllowHeaders = "authorization, content-type, content-encoding, x-api-key, x-batch-id";
+        c.Response.Headers.AccessControlAllowHeaders = "authorization, content-type, content-encoding, x-api-key, x-batch-id, x-project";
         c.Response.Headers.AccessControlAllowMethods = "POST";
         c.Response.Headers.AccessControlMaxAge = "86400";
     }
@@ -80,7 +84,7 @@ public static class IngestEndpoints
         if (status is 429 or 503) c.Response.Headers.RetryAfter = c.Items["retry"] is int wait ? wait.ToString() : "2";
         if (format == Format.Elastic) c.Response.Headers["X-Elastic-Product"] = "Elasticsearch";
         if (error is not null) { await c.Response.WriteAsJsonAsync(format == Format.Elastic ? new { error = new { type = status == 401 ? "security_exception" : "log_server_exception", reason = error }, status } : (object)new { error }); return; }
-        if (format is Format.Loki) { c.Response.StatusCode = 204; return; }
+        if (format is Format.Loki or Format.PromText or Format.PromWrite) { c.Response.StatusCode = 204; return; }
         if (format is Format.Gelf) { c.Response.StatusCode = 202; return; }
         if (format is Format.Elastic)
         {
@@ -122,6 +126,13 @@ public static class IngestEndpoints
             key = own?.Key ?? Guard.Key(c.Request) ?? (c.Request.Query["apiKey"].ToString() is { Length: > 0 } q ? q : null);
             if (key is null || meta.Ingest(key) is not { } k) { Interlocked.Increment(ref stats.RejectedAuth); return (401, "missing or invalid ingest key"); }
             who = k;
+            // Birden çok projeye yazan anahtar: bütün istek için proje başlıkta ya da adreste de söylenebilir
+            var asked = c.Request.Headers["X-Project"].ToString() is { Length: > 0 } h ? h : c.Request.Query["project"].ToString();
+            if (k.Route is { } route && asked.Length > 0)
+            {
+                if (route(asked) is not { } project) { Interlocked.Increment(ref stats.RejectedBad); return (400, "unknown project, or this key may not write to it"); }
+                who = k with { Project = project };
+            }
         }
 
         if (sp.GetRequiredService<Usage>().Refuse(who) is { } full) { Interlocked.Increment(ref stats.RejectedQuota); c.Items["retry"] = full.Retry; return (429, "quota reached: " + full.Why); }
@@ -150,9 +161,11 @@ public static class IngestEndpoints
                     }
                 }
 
-                if (format == Format.Metrics)
+                if (format is Format.Metrics or Format.PromText or Format.PromWrite)
                 {
-                    var (rows, n) = IsJson(c) ? OtlpMetrics.ParseJson(data, who) : OtlpMetrics.Parse(data.Span, who);
+                    if (meta.Retention.MetricSeries > 0) who = who with { Admit = await sp.GetRequiredService<SeriesLimit>().Gate(meta.Retention.MetricSeries, c.RequestAborted) };
+                    var (rows, n) = format == Format.PromText ? Prometheus.Text(data.Span, who, c.Request.ContentType?.Contains("openmetrics", StringComparison.OrdinalIgnoreCase) == true)
+                        : format == Format.PromWrite ? Prometheus.RemoteWrite(data.Span, who, s.MaxBodyBytes * 4) : IsJson(c) ? OtlpMetrics.ParseJson(data, who) : OtlpMetrics.Parse(data.Span, who);
                     var ch = sp.GetRequiredService<ClickHouse>();
                     if (n > 0) await ch.Execute($"INSERT INTO {s.Database}.metrics (ts, name, service, env, host, kind, unit, value, count, attrs, project) FORMAT JSONEachRow\n{rows}", c.RequestAborted, "&async_insert=1&wait_for_async_insert=1", shard: ch.Pick(Guid.NewGuid().ToString()));
                     sp.GetRequiredService<Usage>().Add(who, n, data.Length);

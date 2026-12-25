@@ -9,8 +9,8 @@ namespace LogServer.Ingest;
 public static class OtlpMetrics
 {
     /// <param name="Tags">Yalnızca sunucu ve kapsayıcı kaynaklarında dolu: satırda da bulunması gereken kaynak bilgileri.</param>
-    private sealed record Res(string Service, string Env, string Host, string Project, Dictionary<string, string>? Tags);
-    private static Res Of(LogEvent e, IngestKey k) => new(k.Service.Length > 0 ? k.Service : e.Service, e.Env, e.Host, k.Project, LogServer.Hosts.HostSql.Tags(e.Attributes));
+    private sealed record Res(string Service, string Env, string Host, string Project, Dictionary<string, string>? Tags, SeriesGate? Admit);
+    private static Res Of(LogEvent e, IngestKey k) => new(k.Service.Length > 0 ? k.Service : e.Service, e.Env, e.Host, k.Place(e.Attributes), LogServer.Hosts.HostSql.Tags(e.Attributes), k.Admit);
 
     public static (string Rows, int Count) Parse(ReadOnlySpan<byte> body, IngestKey key)
     {
@@ -153,6 +153,7 @@ public static class OtlpMetrics
     {
         if (!double.IsFinite(value)) return false;
         if (res.Tags is not null) LogServer.Hosts.HostSql.Tag(name, res.Tags, attrs);
+        if (res.Admit?.Pass(res.Project, name, res.Service, res.Env, res.Host, attrs) == false) return false;
         var ts = time == 0 ? DateTime.UtcNow : DateTime.UnixEpoch.AddTicks((long)(time / 100));
         sb.Append(JsonSerializer.Serialize(new { ts = ts.ToString("yyyy-MM-dd HH:mm:ss.fff"), name, service = res.Service, env = res.Env, host = res.Host, kind, unit, value, count, attrs, project = res.Project }, Json.Relaxed)).Append('\n');
         return true;

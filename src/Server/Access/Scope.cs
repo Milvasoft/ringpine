@@ -28,6 +28,9 @@ public sealed class Scope(Limit[]? limits)
     /// <summary>Kapsamı tek projeye daraltır; genişletemez.</summary>
     public Scope Within(string project) => new(Limits is null ? [new(project, [])] : [.. Limits.Where(l => l.Project == "*" || l.Project == project).Select(l => l with { Project = project })]);
 
+    /// <summary>Verilen projelere daraltır.</summary>
+    public Scope Within(IReadOnlyCollection<string> projects) => new([.. projects.Distinct().SelectMany(p => Within(p).Limits!)]);
+
     public bool Allows(string project, string service) => Limits is null || Limits.Any(l => (l.Project == "*" || l.Project == project) && (l.Services.Length == 0 || l.Services.Any(s => Match(s, service))));
 
     /// <summary>Diğer kapsamın tamamı bunun içinde mi? Emin olunamayan durumda "hayır" der.</summary>

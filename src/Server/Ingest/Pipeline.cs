@@ -7,7 +7,7 @@ namespace LogServer.Ingest;
 /// <summary>Sayaçlar: kabul edilen, reddedilen, bozuk, maskelenen. Hepsi arayüzde görünür; sessiz kayıp olmaz.</summary>
 public sealed class IngestStats
 {
-    public long Accepted, AcceptedBytes, RejectedBusy, RejectedBad, RejectedAuth, RejectedQuota, Truncated, ClockSkew, Shipped, Spans, ShipErrors, RejectedByDb, Repeated;
+    public long Accepted, AcceptedBytes, RejectedBusy, RejectedBad, RejectedAuth, RejectedQuota, RejectedSeries, Truncated, ClockSkew, Shipped, Spans, ShipErrors, RejectedByDb, Repeated;
     public string LastShipError = "";
     public DateTime LastShipped = DateTime.MinValue;
     public readonly DateTime Started = DateTime.UtcNow;
@@ -60,7 +60,7 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
         var kept = events.Count;
         foreach (var e in events)
         {
-            e.Project = key.Project;
+            e.Project = key.Place(e.Attributes);
             if (key.Service.Length > 0) e.Service = key.Service;
             Clean(e, now);
             if (run is not null)
@@ -95,7 +95,7 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
         var run = _processor.Begin();
         foreach (var s in spans)
         {
-            s.E.Project = key.Project;
+            s.E.Project = key.Place(s.E.Attributes);
             if (key.Service.Length > 0) s.E.Service = key.Service;
             Clean(s.E, now);
             run?.Apply(s, Masker);
@@ -127,6 +127,7 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
         {
             e.Attributes.Add(new("original_timestamp", e.Timestamp.ToString("O")));
             e.Timestamp = now;
+            e.Nanos = 0;
             Interlocked.Increment(ref _stats.ClockSkew);
         }
 

@@ -162,9 +162,9 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
     public Task<List<JsonElement>> Operations(string? service, DateTime from, DateTime to, CancellationToken ct)
     {
         var a = Range(from, to);
-        var w = $"{InRange} AND {Mine(a)} AND {Entry}";
+        var w = $"{InRange} AND {Mine(a)}";
         if (!string.IsNullOrEmpty(service)) { a["s"] = service; w += " AND service = {s:String}"; }
-        return _ch.Query($"SELECT project, service, name, count() AS count, countIf(status = 'error') AS errors, quantilesTDigest(0.5, 0.95, 0.99)(duration_ms) AS q, max(duration_ms) AS slowest FROM {Db}.spans WHERE {w} GROUP BY project, service, name ORDER BY count * q[2] DESC LIMIT 300", a, ct);
+        return _ch.Query($"SELECT project, service, name, count() AS count, countIf(status = 'error') AS errors, quantilesTDigest(0.5, 0.95, 0.99)(duration_ms) AS q, max(duration_ms) AS slowest FROM {Thinning.Requests(_ch)} WHERE {w} GROUP BY project, service, name ORDER BY count * q[2] DESC LIMIT 300", a, ct);
     }
 
     public Task<List<JsonElement>> Histogram(string? query, DateTime from, DateTime to, int buckets, CancellationToken ct)
@@ -185,14 +185,25 @@ public sealed class LogQueries(ClickHouse ch, Scope scope)
     }
 
     /// <summary>Sütun veya öznitelik değerlerine göre sayım; arayüzdeki süzgeçler ve AI'nın toplama aracı kullanır.</summary>
+    private static readonly string[] Columns = ["level", "project", "service", "env", "host", "version", "exception_type", "source_file", "template", "trace_id"];
+
+    /// <summary>Birkaç alanın değerlerine göre satır sayısı, ilk ve son satırın zamanı.</summary>
+    public Task<List<JsonElement>> Groups(string? query, string[] fields, DateTime from, DateTime to, int limit, bool latest, CancellationToken ct)
+    {
+        var a = Range(from, to);
+        var c = QueryLang.Compile(query, a);
+        var by = string.Join(", ", fields.Select((f, i) => { if (Columns.Contains(f)) return $"toString({f})"; a["gf" + i] = f; return $"attrs[{{gf{i}:String}}]"; }));
+        const string Iso = "'%Y-%m-%dT%H:%i:%S', 'UTC'";
+        return _ch.Query($"SELECT [{by}] AS v, count() AS n, formatDateTime(min(ts), {Iso}) || '.' || leftPad(toString(toUnixTimestamp64Nano(min(ts)) % 1000000000), 9, '0') || 'Z' AS a, formatDateTime(max(ts), {Iso}) || '.' || leftPad(toString(toUnixTimestamp64Nano(max(ts)) % 1000000000), 9, '0') || 'Z' AS b, toString(toUnixTimestamp64Nano(max(ts))) AS ns FROM {Db}.logs WHERE {InRange} AND {Mine(a)} AND ({c.Sql}) GROUP BY v ORDER BY {(latest ? "max(ts)" : "n")} DESC, v LIMIT {limit}", a, ct);
+    }
+
     public Task<List<JsonElement>> GroupBy(string? query, string field, DateTime from, DateTime to, int limit, CancellationToken ct)
     {
         var a = Range(from, to);
         var c = QueryLang.Compile(query, a);
-        string[] columns = ["level", "project", "service", "env", "host", "version", "exception_type", "source_file", "template", "trace_id"];
         var summary = c.SummaryOnly && field is "level" or "project" or "service" or "env" or "version";
         a["field"] = field;
-        var x = columns.Contains(field) ? $"toString({field})" : "attrs[{field:String}]";
+        var x = Columns.Contains(field) ? $"toString({field})" : "attrs[{field:String}]";
         return summary && (to - from).TotalMinutes >= 5
             ? _ch.Query($"SELECT {x} AS v, sum(count) AS n FROM {Db}.pattern_minutes WHERE {InMinutes} AND {Mine(a)} AND ({c.Sql}) GROUP BY v ORDER BY n DESC LIMIT {limit}", a, ct)
             : _ch.Query($"SELECT {x} AS v, count() AS n FROM {Db}.logs WHERE {InRange} AND {Mine(a)} AND ({c.Sql}) GROUP BY v HAVING v != '' ORDER BY n DESC LIMIT {limit}", a, ct);

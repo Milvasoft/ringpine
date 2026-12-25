@@ -4,8 +4,10 @@ namespace LogServer.Ingest;
 public sealed class LogEvent
 {
     public DateTime Timestamp;
+    /// <summary>DateTime 100 nanosaniyeden küçüğünü tutamaz; kalanı burada, 0-99.</summary>
+    public byte Nanos;
     public string Level = "info";
-    /// <summary>Gönderenin anahtarından gelir; logun içindeki değer dikkate alınmaz.</summary>
+    /// <summary>Gönderenin anahtarından gelir. Logun içindeki değere yalnızca birden çok projeye yazabilen anahtarda bakılır.</summary>
     public string Project = "";
     public string Service = "unknown";
     public string Env = "";

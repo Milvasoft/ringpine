@@ -52,7 +52,12 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, LogServer.Ingest
             c.Items["actor"] = actor;
             var project = c.Request.Headers["X-Project"].ToString() is { Length: > 0 } h ? h : c.Request.Query["project"].ToString();
             var reads = actor.Scope(Perm.Logs);
-            if (project.Length > 0) { c.Items["project"] = project = Project.Stored(project); reads = reads.Within(project); }
+            // Virgülle birden çok proje: yalnızca okumayı daraltır, yazma işlerinde tek proje gerekir
+            var several = project.Contains(',');
+            // Proje yazılmayan silme ya da kayıt "hepsi" demektir; birkaç proje isteyen sessizce hepsine uygulanmasın
+            if (several && !HttpMethods.IsGet(c.Request.Method) && !c.Request.Path.StartsWithSegments("/api/v1")) { await Fail(c, 400, new { error = "one_project" }); return; }
+            if (several) reads = reads.Within([.. project.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(Project.Stored)]);
+            else if (project.Length > 0) { c.Items["project"] = project = Project.Stored(project); reads = reads.Within(project); }
             c.Items["scope"] = reads;
             _readers.Seen();
         }

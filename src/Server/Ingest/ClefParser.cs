@@ -44,7 +44,7 @@ public static class ClefParser
             reader.Read();
             switch (key)
             {
-                case "@t" or "timestamp" or "time" or "ts" or "@timestamp": e.Timestamp = ReadTime(ref reader); e.TimeKnown = true; break;
+                case "@t" or "timestamp" or "time" or "ts" or "@timestamp": (e.Timestamp, e.Nanos) = ReadTime(ref reader); e.TimeKnown = true; break;
                 case "@m" or "message" or "msg": e.Message = Text(ref reader); hasMessage = true; break;
                 case "@mt" or "messageTemplate" or "template": e.Template = Text(ref reader); break;
                 case "@l" or "level" or "severity" or "lvl": e.Level = LevelOf(ref reader); e.LevelKnown = true; break;
@@ -70,16 +70,27 @@ public static class ClefParser
         return LogEvent.NormalizeLevel(Text(ref r));
     }
 
-    private static DateTime ReadTime(ref Utf8JsonReader r)
+    private static (DateTime Time, byte Nanos) ReadTime(ref Utf8JsonReader r)
     {
+        if (r.TokenType == JsonTokenType.Number && r.TryGetInt64(out var ns) && ns > 100_000_000_000_000_000) return (DateTime.UnixEpoch.AddTicks(ns / 100), (byte)(ns % 100));
         if (r.TokenType == JsonTokenType.Number)
         {
             var n = r.GetDouble();
             var ticks = n > 1e17 ? n / 100 : n > 1e14 ? n * 10 : n > 1e11 ? n * 1e4 : n * 1e7; // ns, µs, ms, s
-            return DateTime.UnixEpoch.AddTicks((long)ticks);
+            return (DateTime.UnixEpoch.AddTicks((long)ticks), 0);
         }
 
-        return DateTimeOffset.Parse(r.GetString()!, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).UtcDateTime;
+        // Saniyenin 8. ve 9. basamağı DateTime'a sığmaz; ayrıştırıcı yuvarlamasın diye ayrılır
+        var s = r.GetString()!;
+        byte rest = 0;
+        var dot = s.LastIndexOf('.');
+        if (dot > 0)
+        {
+            var n = 0;
+            while (dot + 1 + n < s.Length && char.IsAsciiDigit(s[dot + 1 + n])) n++;
+            if (n > 7) { rest = (byte)((s[dot + 8] - '0') * 10 + (n > 8 ? s[dot + 9] - '0' : 0)); s = s.Remove(dot + 8, n - 7); }
+        }
+        return (DateTimeOffset.Parse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).UtcDateTime, rest);
     }
 
     private static List<string> ReadArray(ref Utf8JsonReader r)

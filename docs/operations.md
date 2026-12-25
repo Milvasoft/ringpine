@@ -8,6 +8,24 @@
 
 Two more limits delete the oldest days first: a total size, and how full the database disk may get. Patterns and their first-seen time stay longer than the lines (`RINGPINE_PATTERN_RETENTION_DAYS`, 400), so an old error is not reported as new.
 
+### Keeping a selection of traces
+
+By default every trace is kept. A rule under **Settings → Retention → Keep a selection of traces** keeps all traces with an error, all traces an error log belongs to, all that take longer than a limit you set, the first one of each operation every minute, and a share of the rest. The first rule that matches the project counts.
+
+- The choice is made half an hour after each hour ends, when all steps have arrived. A trace is kept whole or deleted whole, whichever server received it, and new traces are complete until then.
+- Request counts, error rates and duration charts stay exact: they are read from a small table with one row for each request.
+- A trace that passes through projects with different shares keeps the steps of each project by that project's rule.
+- Traces from before the rule are not touched. Space is given back once a day has ended.
+- If more than 5,000 unusual traces arrive in one minute, that minute is kept as it is.
+
+### Sharing the space between projects
+
+When the total size is reached, the oldest day of all projects is deleted. With **Share space between projects** the project that uses the most space loses its oldest data instead, so a noisy project does not push out the records of the others. On the same day, ordinary traces go first, then metrics and slow or failed traces, and logs last.
+
+**Largest size of logs** limits logs alone, so metrics that are kept much longer are not deleted to make room for logs.
+
+A **project limit** works on its own: a project that grows past it loses only its own oldest data. Data from today is never deleted, so a project can go past its limit during the day. The size of a project is an estimate, worked out from the length of its records.
+
 An administrator can also delete the lines that match a search. The page shows how many there are first, and the deletion is recorded.
 
 ## Processing
@@ -306,6 +324,49 @@ The service map is worked out from traces. Once a minute, one of the servers mat
 
 A dashboard opened with `?full=1` in the address starts in full-screen form; `&every=30` sets the refresh to 30 seconds (30, 60, 300 or 900).
 
+## One sender for many projects
+
+A **Send** key belongs to one project. For a collector that sends the logs of many projects, switch on **May write to other projects too** while creating the key, or create it with `"projects": ["shop", "billing"]` over the API.
+
+- A field named `project` on a line, metric or trace resource chooses the project, and is then removed. A line that names a project the key may not use, or one that does not exist, goes to the key's own project and keeps the field, so nothing is lost.
+- The header `X-Project` or `?project=` chooses for the whole request. Here an unknown project is an error (400).
+- Do not put such a key in a browser or mobile app.
+
+To read several projects in one call, separate them with commas: `?project=shop,billing`. Calls that change something need one project.
+
+A collector that keeps no position of its own can ask where it stopped:
+`GET /api/groups?fields=namespace,pod,container&order=last&settle=true&from=2d`. `settle` waits until the lines this server has accepted can be read; with several receiving servers, ask each of them or wait a few seconds more. Times are kept to the nanosecond for lines sent over OpenTelemetry or as JSON lines.
+
+## Prometheus and PromQL
+
+**Send metrics.** Ringpine takes the two formats Prometheus tools write. Use a **Send** key:
+
+- Remote write, from Prometheus, Grafana Alloy, vmagent or the OpenTelemetry Collector: `POST /api/v1/write`
+
+  ```yaml
+  remote_write:
+    - url: https://logs.example.com/api/v1/write
+      authorization:
+        credentials: YOUR_SEND_KEY
+  ```
+
+- Text format, for example from a script: `POST /api/v1/import/prometheus`
+
+  ```sh
+  echo 'jobs_done_total{service="worker"} 42' | curl --data-binary @- -H "Authorization: Bearer YOUR_SEND_KEY" https://logs.example.com/api/v1/import/prometheus
+  ```
+
+`service` or `job` becomes the service, `env` or `environment` the environment, `host` or `instance` the server. All labels are also kept as they were sent.
+
+**Ask with PromQL.** `/api/v1/query`, `/api/v1/query_range`, `/api/v1/labels`, `/api/v1/label/<name>/values`, `/api/v1/series` and `/api/v1/metadata` answer like Prometheus, for all metrics, also those that came over OpenTelemetry. In Grafana add a **Prometheus** data source with the address of Ringpine and the header `Authorization: Bearer YOUR_READ_KEY`.
+
+- A key sees only its own project. When a key may read several projects, series carry a `project` label.
+- `increase_exact(x[5m])` is an addition of Ringpine for counting events, for example in alerts. It does not stretch the result to the edges of the range as `increase` does, starts from the last sample before the range (up to an hour back), and counts a series that was just born from zero, so the first error is counted at once. A first value that is large compared to the next step is taken as a counter that was already running.
+- **Metric series a day for each project** under Settings → Retention stops labels with ever-changing values from slowing everything down. Known series go on when the limit is reached. Each receiving server counts what it sees.
+- Histograms from OpenTelemetry appear as `name_sum` and `name_count`. For `histogram_quantile` send histograms in the Prometheus format, with `_bucket` series.
+- One query returns at most 20,000 series and 11,000 points for each series, reads at most 10 million samples and runs for at most 30 seconds.
+- Rules and alerts written in PromQL are not run by Ringpine; use its own [alerts](#alerts-maintenance-and-reports).
+
 ## Readable JavaScript errors
 
 Minified JavaScript reports lines like `a.js:2:4512`. With the source maps of that version, Ringpine shows the original file, line, function and code. Upload them from CI after the build, with the same service and version as in the log lines:
@@ -487,5 +548,7 @@ What to know:
 ## Upgrade
 
 Make a backup, then `docker compose pull && docker compose up -d` (or `helm upgrade`). Tables are changed at the start; this takes seconds. Lines sent meanwhile are retried by the client libraries.
+
+**From 0.10 to 0.11:** the search index is rebuilt once in the background. Searches stay right meanwhile but take longer. With cold storage, old data is read once. Going back to 0.10 or older after that is not advised: those versions no longer find words that contain digits.
 
 **From 0.2 to 0.3:** everyone has to sign in once more.

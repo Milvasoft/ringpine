@@ -159,6 +159,7 @@ public static class OtlpParser
     {
         var ns = time != 0 ? time : observed;
         e.Timestamp = ns == 0 ? DateTime.UtcNow : DateTime.UnixEpoch.AddTicks((long)(ns / 100));
+        e.Nanos = (byte)(ns % 100);
         e.Level = severity switch { 0 => LogEvent.NormalizeLevel(severityText), <= 4 => "trace", <= 8 => "debug", <= 12 => "info", <= 16 => "warn", <= 20 => "error", _ => "fatal" };
         if (e.Attributes.Exists(a => a.Key is "log.iostream" or "log.file.path")) OwnName(e);
         if (scope.Length > 0) e.Attributes.Add(new("logger", scope));

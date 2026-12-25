@@ -12,8 +12,14 @@ public sealed record RetentionRule(string? Project, string Service, string Env, 
 
 /// <param name="MaxGb">Yerel diskteki log tablolarının toplam sınırı; aşılınca en eski günler silinir. 0: sınır yok.</param>
 /// <param name="DiskPercent">Veritabanı diski bu doluluğu geçince uyarı çıkar. 0: kapalı.</param>
+/// <param name="LogsGb">Yalnızca logların en çok tutacağı yer; 0: sınır yok. Ölçümler loglardan çok daha uzun saklanırken gerekir.</param>
+/// <param name="MetricSeries">Proje başına günde en çok kaç ölçüm serisi; 0: sınır yok.</param>
+/// <param name="ThinnedFrom">İzler ilk kez ne zaman seyreltilmeye başlandı. Kural kaldırılsa da durur: o zamandan sonraki istek sayıları özetten okunur.</param>
+/// <param name="TracesSince">Şimdiki iz kuralları ne zaman açıldı; daha eski izlere dokunulmaz.</param>
+/// <param name="Fair">Yer dolunca bütün projelerin en eski günü yerine en çok yer tutan projenin en eskisi silinir.</param>
 /// <param name="ColdDays">Bu kadar günden eski loglar soğuk depoya taşınır; soğuk depo kurulu değilse etkisizdir. 0: kapalı.</param>
-public sealed record Retention(int Days, int MetricDays, int TraceDays, double MaxGb, int DiskPercent, RetentionRule[] Rules, int ColdDays = 7)
+public sealed record Retention(int Days, int MetricDays, int TraceDays, double MaxGb, int DiskPercent, RetentionRule[] Rules, int ColdDays = 7,
+    TraceRule[]? Traces = null, DateTime? ThinnedFrom = null, DateTime? TracesSince = null, bool Fair = false, ProjectCap[]? Caps = null, double LogsGb = 0, int MetricSeries = 0)
 {
     public static Retention Default(Settings s) => new(s.RetentionDays, s.RetentionDays, Math.Min(s.RetentionDays, 14), 0, 85, []);
     /// <summary>Tablonun kendi süresi en uzun kurala göredir; kısalar ayrıca silinir.</summary>
@@ -25,6 +31,9 @@ public sealed record Retention(int Days, int MetricDays, int TraceDays, double M
         if (new[] { Days, MetricDays, TraceDays }.Concat(Rules.Select(r => r.Days)).Any(d => d is < 1 or > 3650)) return "days_invalid";
         if (MaxGb is not (>= 0 and <= 10_000_000) || DiskPercent is < 0 or > 99 || ColdDays is < 0 or > 3650) return "limit_invalid";
         if (Rules.Length > 50 || Rules.Any(r => r.Levels.Any(l => !LogLevels.Contains(l)))) return "rule_invalid";
+        if (Traces is { } t && (t.Length > 50 || t.Any(x => x.Percent is not (>= 0 and <= 100) || x.SlowMs is < 0 or > 86_400_000))) return "trace_rule_invalid";
+        if (Caps is { } c && (c.Length > 500 || c.Any(x => x.Gb is not (> 0 and <= 10_000_000)) || c.DistinctBy(x => x.Project).Count() != c.Length)) return "cap_invalid";
+        if (LogsGb is not (>= 0 and <= 10_000_000) || MetricSeries is < 0 or > 5_000_000) return "limit_invalid";
         return null;
     }
     private static readonly string[] LogLevels = ["trace", "debug", "info", "warn", "error", "fatal"];
@@ -64,7 +73,7 @@ public sealed class Janitor(ClickHouse ch, MetaStore meta, Bootstrap boot, Setti
     private DateTime _next;
 
     /// <summary>Günlük bölümlere ayrılmış, boyut sınırına giren tablolar.</summary>
-    public static readonly string[] Daily = ["logs", "metrics", "spans"];
+    public static readonly string[] Daily = ["logs", "metrics", "spans", "requests"];
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -79,6 +88,7 @@ public sealed class Janitor(ClickHouse ch, MetaStore meta, Bootstrap boot, Setti
                     {
                         await Purges(stop);
                         var r = _meta.Retention;
+                        await Thin(r, stop);
                         if (DateTime.UtcNow >= _next || _applied is null || JsonSerializer.Serialize(_applied) != JsonSerializer.Serialize(r))
                         {
                             await Schema.ApplyRetention(_ch, _s, r, stop);
@@ -118,21 +128,81 @@ public sealed class Janitor(ClickHouse ch, MetaStore meta, Bootstrap boot, Setti
     /// <summary>Yerel diskteki toplam boyut sınırı aşıyorsa en eski günler soğuk depoya taşınır, soğuk depo yoksa atılır. Bugün hiçbir zaman atılmaz.</summary>
     private async Task Shrink(Retention r, CancellationToken ct)
     {
-        if (r.MaxGb == 0) return;
+        if (r.LogsGb > 0) await Oldest(["logs"], r.LogsGb, r, ct);
+        if ((r.Fair && r.MaxGb > 0) || r.Caps is { Length: > 0 }) { await Share(r, ct); if (r.Fair) return; }
+        if (r.MaxGb > 0) await Oldest(Daily, r.MaxGb, r, ct);
+    }
+
+    /// <summary>Tablolar birlikte sınırı aşıyorsa en eski günleri atar.</summary>
+    private async Task Oldest(string[] tables, double most, Retention r, CancellationToken ct)
+    {
         var parts = new List<(string Table, DateTime Day, long Bytes)>();
-        foreach (var t in Daily) parts.AddRange((await Partitions(t, ct)).Select(p => (t, p.Day, p.Bytes)));
+        foreach (var t in tables) parts.AddRange((await Partitions(t, ct)).Select(p => (t, p.Day, p.Bytes)));
         var total = parts.Sum(p => p.Bytes);
         var cold = await Schema.HasCold(_ch, ct);
         foreach (var day in parts.Where(p => p.Bytes > 0 && p.Day < DateTime.UtcNow.Date).GroupBy(p => p.Day).OrderBy(g => g.Key))
         {
-            if (total <= r.MaxGb * (1L << 30)) return;
-            _log.LogWarning("Size limit of {Max} GB is exceeded; {What} {Day}", r.MaxGb, cold ? "moving to cold storage:" : "dropping", Day(day.Key));
+            if (total <= most * (1L << 30)) return;
+            _log.LogWarning("Size limit of {Max} GB is exceeded; {What} {Day}", most, cold ? "moving to cold storage:" : "dropping", Day(day.Key));
             foreach (var p in day)
             {
                 // Taşıma her sunucunun kendi diskindedir, atma ise kopyalara kendiliğinden geçer
                 if (cold) await Move(p.Table, Day(p.Day), ct); else await _ch.OnShards($"ALTER TABLE {_ch.Db}.{p.Table} DROP PARTITION '{Day(p.Day)}'", ct);
                 total -= p.Bytes;
             }
+        }
+    }
+
+    private sealed record Thinned(DateTime Hour);
+
+    /// <summary>Biten saatlerin izlerini seyreltir. Sunucu kapalı kaldıysa geride kalan saatler sırayla işlenir.</summary>
+    private async Task Thin(Retention r, CancellationToken ct)
+    {
+        if (r.Traces is not { Length: > 0 } rules || r.TracesSince is not { } from) return;
+        for (var i = 0; i < 6; i++)
+        {
+            var state = (await _meta.List("job", ct)).Where(x => x.Key == "thin").Select(x => x.Value.Deserialize<Thinned>()).FirstOrDefault();
+            if (Thinning.Due(from, state?.Hour, DateTime.UtcNow) is not { } hour) return;
+            foreach (var (where, args) in await Thinning.Plan(_ch, rules, hour, ct)) await _ch.OnShards($"DELETE FROM {_ch.Db}.spans WHERE {where}", ct, "&lightweight_deletes_sync=0", args);
+            while (await Busy("spans", ct)) { await _meta.Lease("janitor", TimeSpan.FromMinutes(5), ct); await Task.Delay(500, ct); }
+            // Silme satırı yalnızca işaretler. Gün bitince bölüm bir kez yeniden yazılır ve yer boşalır
+            if (hour.Hour == 23) await _ch.OnShards($"ALTER TABLE {_ch.Db}.spans APPLY DELETED MASK IN PARTITION '{Day(hour)}'", ct, "&mutations_sync=0");
+            await _meta.Put("job", "thin", JsonSerializer.Serialize(new Thinned(hour)), ct);
+        }
+    }
+
+    /// <summary>Yeri projeler arasında paylaştırır: sınır aşılınca en çok yer tutan, kendi sınırı aşılınca o proje en eskisini verir.</summary>
+    private async Task Share(Retention r, CancellationToken ct)
+    {
+        foreach (var t in Daily) if (await Busy(t, ct)) return; // önceki silme bitmeden boyutlar yanıltır
+        var today = DateTime.UtcNow.Date;
+        var pieces = new List<Thinning.Piece>();
+        foreach (var t in Daily)
+        {
+            var size = (await Partitions(t, ct)).ToDictionary(p => p.Day, p => p.Bytes);
+            // Satır başına yer projeden projeye değişir; metnin uzunluğu bunu yeterince yakın gösterir
+            var weigh = t switch { "logs" => "40 + length(message) + length(exception) + length(attrs) * 20", "spans" => "80 + length(attrs) * 20 + length(events)", _ => "1" };
+            var ordinary = t == "spans" ? $"if(status != 'error' AND duration_ms < {(r.Traces?.Where(x => x.SlowMs > 0).Select(x => x.SlowMs).DefaultIfEmpty(1000).Min() ?? 1000)}, 'spans-', 'spans')" : $"'{t}'";
+            foreach (var g in (await _ch.Query($"SELECT toDate(ts) AS d, project, {ordinary} AS k, sum({weigh}) AS w FROM {_ch.Db}.{t} GROUP BY d, project, k", null, ct, seconds: 120)).GroupBy(x => DateTime.Parse(LogQueries.Str(x, "d"), System.Globalization.CultureInfo.InvariantCulture)))
+            {
+                var sum = Math.Max(1, g.Sum(x => LogQueries.Num(x, "w")));
+                foreach (var x in g) pieces.Add(new(LogQueries.Str(x, "k"), g.Key, LogQueries.Str(x, "project"), size.GetValueOrDefault(g.Key) * LogQueries.Num(x, "w") / sum));
+            }
+        }
+
+        var gone = Thinning.Give(pieces, r.Fair && r.MaxGb > 0 ? pieces.Sum(p => p.Bytes) - r.MaxGb * (1L << 30) : 0, (r.Caps ?? []).ToDictionary(c => c.Project, c => c.Gb * (1L << 30)), today);
+        foreach (var g in gone.GroupBy(p => (Table: p.Table.TrimEnd('-'), p.Day)))
+        {
+            foreach (var p in g.GroupBy(p => p.Project)) _log.LogWarning("Space is shared between projects: {Project} gives up {Table} of {Day}", Project.Shown(p.Key), g.Key.Table, Day(g.Key.Day));
+            if (pieces.Count(p => p.Table.TrimEnd('-') == g.Key.Table && p.Day == g.Key.Day) == g.Count()) { await _ch.OnShards($"ALTER TABLE {_ch.Db}.{g.Key.Table} DROP PARTITION '{Day(g.Key.Day)}'", ct); continue; }
+            var a = new Dictionary<string, object>();
+            var which = g.GroupBy(p => p.Project).Select(p =>
+            {
+                var n = "gp" + a.Count; a[n] = p.Key;
+                var part = p.Select(x => x.Table).Distinct().ToArray();
+                return $"(project = {{{n}:String}}{(part is ["spans-"] ? $" AND status != 'error' AND duration_ms < {(r.Traces?.Where(x => x.SlowMs > 0).Select(x => x.SlowMs).DefaultIfEmpty(1000).Min() ?? 1000)}" : "")})";
+            });
+            await Mutate(g.Key.Table, $"DELETE IN PARTITION '{Day(g.Key.Day)}' WHERE {string.Join(" OR ", which)}", a, ct);
         }
     }
 
@@ -216,12 +286,18 @@ public static class RetentionEndpoints
 {
     public sealed record PurgeRequest(string? Query, string? From, string? To, string? Project, long? Expect);
     public sealed record RuleRequest(string? Project, string? Service, string? Env, string[]? Levels, int Days);
-    public sealed record PolicyRequest(int Days, int MetricDays, int TraceDays, double MaxGb, int DiskPercent, int ColdDays, RuleRequest[]? Rules);
+    public sealed record PolicyRequest(int Days, int MetricDays, int TraceDays, double MaxGb, int DiskPercent, int ColdDays, RuleRequest[]? Rules, TraceRuleRequest[]? Traces = null, bool Fair = false, CapRequest[]? Caps = null, double LogsGb = 0, int MetricSeries = 0);
+    public sealed record TraceRuleRequest(string? Project, double Percent, int SlowMs = 1000, bool First = true);
+    public sealed record CapRequest(string Project, double Gb);
 
     internal static Retention Build(MetaStore m, PolicyRequest r)
     {
-        var rules = (r.Rules ?? []).Select(x => new RetentionRule(string.IsNullOrEmpty(x.Project) ? null : m.Projects.FirstOrDefault(p => p.Id == Project.Stored(x.Project))?.Id ?? throw new ArgumentException("project_unknown"), AccessEndpoints.Text(x.Service, 200), AccessEndpoints.Text(x.Env, 100), [.. (x.Levels ?? []).Distinct()], x.Days)).ToArray();
-        var next = new Retention(r.Days, r.MetricDays, r.TraceDays, r.MaxGb, r.DiskPercent, rules, r.ColdDays);
+        string Known(string id) => m.Projects.FirstOrDefault(p => p.Id == Project.Stored(id))?.Id ?? throw new ArgumentException("project_unknown");
+        var rules = (r.Rules ?? []).Select(x => new RetentionRule(string.IsNullOrEmpty(x.Project) ? null : Known(x.Project), AccessEndpoints.Text(x.Service, 200), AccessEndpoints.Text(x.Env, 100), [.. (x.Levels ?? []).Distinct()], x.Days)).ToArray();
+        var next = new Retention(r.Days, r.MetricDays, r.TraceDays, r.MaxGb, r.DiskPercent, rules, r.ColdDays,
+            r.Traces is { Length: > 0 } t ? [.. t.Select(x => new TraceRule(string.IsNullOrEmpty(x.Project) ? null : Known(x.Project), x.Percent, x.SlowMs, x.First))] : null,
+            m.Retention.ThinnedFrom ?? (r.Traces is { Length: > 0 } ? DateTime.UtcNow : null),
+            r.Traces is not { Length: > 0 } ? null : m.Retention.Traces is { Length: > 0 } ? m.Retention.TracesSince : DateTime.UtcNow, r.Fair, r.Caps is { Length: > 0 } c ? [.. c.Select(x => new ProjectCap(Known(x.Project), x.Gb))] : null, r.LogsGb, r.MetricSeries);
         return next.Problem() is { } e ? throw new ArgumentException(e) : next;
     }
 
@@ -239,7 +315,7 @@ public static class RetentionEndpoints
                     var days = past.Select(x => LogQueries.Str(x, "day")).Distinct().Count();
                     return new { table = g.Key, bytes = g.Sum(x => LogQueries.Num(x, "bytes")), rows = g.Sum(x => LogQueries.Num(x, "n")), oldest = g.Min(x => LogQueries.Str(x, "day")), perDay = days > 0 ? past.Sum(x => LogQueries.Num(x, "bytes")) / days : g.Sum(x => LogQueries.Num(x, "bytes")) };
                 });
-            return Results.Json(new { r.Days, r.MetricDays, r.TraceDays, r.MaxGb, r.DiskPercent, r.ColdDays, rules = r.Rules.Select(x => new { project = x.Project is null ? null : Project.Shown(x.Project), x.Service, x.Env, x.Levels, x.Days }), fromSettings = m.RetentionSaved, use, disks = await Disks(ch, ct), cold = await Schema.HasCold(ch, ct) });
+            return Results.Json(new { r.Days, r.MetricDays, r.TraceDays, r.MaxGb, r.DiskPercent, r.ColdDays, r.LogsGb, r.MetricSeries, r.Fair, r.ThinnedFrom, traces = (r.Traces ?? []).Select(x => new { project = x.Project is null ? null : Project.Shown(x.Project), x.Percent, x.SlowMs, x.First }), caps = (r.Caps ?? []).Select(x => new { project = Project.Shown(x.Project), x.Gb }), rules = r.Rules.Select(x => new { project = x.Project is null ? null : Project.Shown(x.Project), x.Service, x.Env, x.Levels, x.Days }), fromSettings = m.RetentionSaved, use, disks = await Disks(ch, ct), cold = await Schema.HasCold(ch, ct) });
         }).Need(Perm.Settings);
         app.MapPut("/api/settings/retention", async (HttpContext c, MetaStore m, Activity log, PolicyRequest r, CancellationToken ct) =>
         {

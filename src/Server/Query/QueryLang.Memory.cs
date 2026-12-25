@@ -20,7 +20,7 @@ public sealed partial class QueryLang
         stack = false;
         if (string.IsNullOrWhiteSpace(query)) return null;
         if (query.Length > 4000) throw new QuerySyntaxException("query is too long", 4000);
-        var q = new QueryLang(query, []);
+        var q = new QueryLang(query, [], true);
         var f = q.MOr();
         if (q.Cur.Type != T.End) throw new QuerySyntaxException($"unexpected '{q.Cur.Text}'", q.Cur.Pos);
         stack = q._stack;

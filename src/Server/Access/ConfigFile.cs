@@ -144,7 +144,7 @@ public static class ConfigKinds
         ConfigKind.Of<SavedSearch, Workspace.SearchRequest>("searches", "search", Perm.Settings, async (c, ct) => (await Stored<SavedSearch>(c, "search", ct)).Where(x => x.Shared), x => x.Id, x => x.Name,
             (c, id, old, r) => Workspace.Build(old ?? new(id, "", "", "", true, c.Http.Actor().User?.Id ?? "", c.Http.Actor().Name, default), r with { Shared = true }), (_, v) => v.Remove("shared")),
         ConfigKind.Of<Retention, RetentionEndpoints.PolicyRequest>("retention", "setting", Perm.Settings, (c, _) => Now<Retention>([c.Meta.Retention]), _ => "retention", _ => "", (c, _, _, r) => RetentionEndpoints.Build(c.Meta, r),
-            (_, v) => { foreach (var l in v["rules"]?.AsArray() ?? []) Shown(l!.AsObject()); }, single: true),
+            (_, v) => { foreach (var k in new[] { "rules", "traces", "caps" }) foreach (var l in v[k]?.AsArray() ?? []) Shown(l!.AsObject()); }, single: true),
     ];
 }
 

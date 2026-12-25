@@ -48,6 +48,22 @@ try {
   }
   const tr = await until(async () => { const d = (await c.get('/traces?from=1h&errors=true')).d; return d.length === 1 && Number(d[0].spans) === 8 && d })
   ok('trace with steps on both shards', tr && tr[0].name === 'step 0' && Number(tr[0].errors) === 1 && (await c.get(`/traces/${T}/spans`)).d.length === 8, tr)
+  // Seyreltme: adımlar iki parçada, hata yalnızca ikinci parçadaki adımda. Karar yine izin bütününe göre verilir
+  const put = (k, p) => sql(`INSERT INTO logs.spans (ts, trace_id, span_id, parent_id, name, kind, service, duration_ms, status) SELECT toStartOfHour(now()) - INTERVAL 4 HOUR + INTERVAL number % 3600 SECOND, lower(hex(MD5(toString(number)))), '${k}', if(${k} = 0, '', '0'), 'GET /thin', if(${k} = 0, 'server', 'internal'), 'thin', 5, if(${k} = 1 AND number < 100, 'error', '') FROM numbers(4000)`, p)
+  await put(0, DB.a); await put(1, DB.b)
+  await c.put('/settings/retention', { days: 30, metricDays: 30, traceDays: 30, maxGb: 0, diskPercent: 0, coldDays: 0, rules: [], traces: [{ percent: 10, slowMs: 1000, first: false }] })
+  const policy = JSON.parse(await sql("SELECT value FROM logs.meta FINAL WHERE kind = 'setting' AND key = 'retention' FORMAT TSVRaw", DB.a))
+  policy.ThinnedFrom = policy.TracesSince = new Date(Date.now() - 6 * 3600e3).toISOString()
+  await sql(`INSERT INTO logs.meta (kind, key, value) VALUES ('setting', 'retention', '${JSON.stringify(policy)}')`, DB.a)
+  const left = async (w = '1') => Promise.all([DB.a, DB.a2, DB.b, DB.b2].map((p) => sql(`SELECT count() FROM logs.spans WHERE service = 'thin' AND ${w}`, p).then(Number)))
+  const whole = await until(async () => { const x = await left(); return x[0] < 900 && x.every((n) => n === x[0]) && x }, 60e3)
+  ok('traces are thinned as a whole on both shards', whole && whole[0] > 350 && whole[0] < 700, whole ?? (await left()))
+  ok('a trace that failed on the other shard stays', (await left("trace_id IN (SELECT lower(hex(MD5(toString(number)))) FROM numbers(100))")).every((n) => n === 100))
+  const day = new Date(Date.now() - 6 * 3600e3).toISOString(), thin = (await c.get(`/operations?from=${day}&service=thin`)).d
+  ok('request counts stay exact over both shards', thin.length === 1 && Number(thin[0].count) === 4000, thin)
+  const m = await fetch(s.base + '/api/v1/import/prometheus', { method: 'POST', headers: { 'x-api-key': 'test-ingest' }, body: Array.from({ length: 40 }, (_, i) => `queue_depth{service="w${i}"} ${i}`).join('\n') })
+  const prom = async (q) => (await c.get('/v1/query?query=' + encodeURIComponent(q))).d
+  ok('PromQL over both shards', m.status === 204 && await until(async () => (await prom('sum(queue_depth)')).data.result[0]?.value[1] === '780'), await prom('sum(queue_depth)'))
   const packet = (await c.get('/incident?from=1h')).d
   ok('incident packet', packet.text?.includes('order') && !packet.error, packet)
   const key = (await c.post('/keys', { name: 'agent', scope: 'read' })).d.secret, mcp = s.client(key)
