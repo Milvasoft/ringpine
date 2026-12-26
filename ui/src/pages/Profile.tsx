@@ -4,6 +4,7 @@ import { t, tErr, tf } from '../i18n'
 import { setParams, useLocation } from '../lib'
 import { roleName, send, useAct, useMe } from '../me'
 import { Code, Confirm, Drawer, Err, Field, Head, Icon, Switch, useToast } from '../ui'
+import { ConnectedApps } from './Authorize'
 import { Pass } from './Login'
 import { Passkeys } from './Passkeys'
 import { Sessions } from './Sessions'
@@ -34,6 +35,7 @@ export function Profile() {
           <Switch label={t('showAlerts')} tour="profile-show-alerts" on={!me.hide.includes('alert')} onChange={(on) => save({ hide: on ? me.hide.filter((x) => x !== 'alert') : [...me.hide, 'alert'] })} />
           {me.permissions.includes('system.read') && <Switch label={t('showSystem')} tour="profile-show-system" on={!me.hide.includes('system')} onChange={(on) => save({ hide: on ? me.hide.filter((x) => x !== 'system') : [...me.hide, 'system'] })} />}</div></div>
         <div className="card"><header><h2>{t('sessions')}</h2></header><div className="body"><Sessions key={version} path="/me/sessions" /></div></div>
+        {me.permissions.includes('logs.read') && <div className="card"><header><h2>{t('apps2')}</h2></header><div className="body"><ConnectedApps /></div></div>}
       </div>
       {open === 'password' && <ChangePassword onClose={() => setOpen(null)} />}
       {open === 'on' && <TwoStep onClose={() => { setOpen(null); reload() }} />}

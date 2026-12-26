@@ -26,6 +26,8 @@ claude mcp add --transport http ringpine https://logs.example.com/mcp --header "
 
 The key acts in the name of the person who made it. "This key lacks the permission …" means that this person does not have the permission either; do not look for a way around it.
 
+A client that can sign in (OAuth) needs no key: the user adds `https://logs.example.com/mcp` and picks **Manage** on the page that opens. If they picked **Only look**, they disconnect it in their profile and connect again.
+
 ## How to work
 
 1. **Look first.** Read what exists before you create: a second rule for the same thing means two messages for every problem.

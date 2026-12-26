@@ -117,7 +117,9 @@ if (s.Queries)
     LogServer.Status.StatusEndpoints.Map(app);
     LogServer.Hosts.HostEndpoints.Map(app);
     Explain.Map(app);
+    Apps.Map(app);
     app.MapMcp("/mcp").Need(Perm.Logs);
+    app.MapMcp("/").Need(Perm.Logs); // adresin sonuna /mcp yazmayan da bağlanır
     app.MapFallback("/api/{**path}", () => Results.StatusCode(404)).Need(null);
     app.MapFallbackToFile("index.html");
     app.MapFallbackToFile("/hosts/{**name}", "index.html"); // makine adında nokta olabilir; üstteki satır onu dosya sanır

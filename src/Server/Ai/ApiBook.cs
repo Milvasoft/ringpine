@@ -144,6 +144,7 @@ public sealed class ApiBook(EndpointDataSource routes, IServiceScopeFactory scop
         await using var scope = _scopes.CreateAsyncScope();
         using var answer = new Bounded(Most);
         var c = new DefaultHttpContext { RequestServices = scope.ServiceProvider, RequestAborted = ct };
+        c.Items[Guard.Inside] = true;
         c.Request.Method = method;
         c.Request.Scheme = scheme;
         c.Request.Host = host;

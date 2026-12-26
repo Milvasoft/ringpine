@@ -54,6 +54,8 @@ public sealed record Actor(string Id, string Name, IReadOnlySet<string> Permissi
 {
     /// <summary>Kişinin kendisi değil, onun adına çalışan yönetim anahtarı.</summary>
     public bool Key { get; init; }
+    /// <summary>Bağlı uygulama kimin adına çalışıyor? Ağ ve iki adımlı giriş kuralları onun için de geçerlidir.</summary>
+    public User? Owner { get; init; }
     public bool Can(string p) => Permissions.Contains(p);
     /// <summary>Yetkinin geçerli olduğu projeler ve servisler: onu veren rollerin toplamı.</summary>
     public Scope Scope(string p)

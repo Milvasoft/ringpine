@@ -9,6 +9,7 @@ import { useGlide } from './motion'
 import { Empty, Icon, Link, Logo, Select, Toasts } from './ui'
 import { AppPage, Apps } from './pages/Apps'
 import { AlertsPage } from './pages/Notify'
+import { Authorize } from './pages/Authorize'
 import { Connect } from './pages/Connect'
 import { DashboardPage, Dashboards } from './pages/Dashboards'
 import { Deploys, Fixes, System } from './pages/Small'
@@ -68,6 +69,7 @@ function App() {
   const me = auth.data!.user!, out = () => api('/auth/logout', { method: 'POST' }).then(reload)
   if (me.mustChange) return <MustChange min={auth.data!.minPassword} onDone={reload} onSignOut={out} />
   if (me.secondStepMissing) return <SecondStep onDone={reload} onSignOut={out} />
+  if (path === '/oauth/authorize') return <Authorize user={me} onSignOut={out} />
   const nav = NAV.filter((n) => !n.need.length || n.need.some((p) => me.permissions.includes(p))), logs = me.permissions.includes('logs.read')
   if (path === '/') { queueMicrotask(() => go(nav[0].to, true)); return null }
   const seg = path.split('/')[1], id = decodeURIComponent(path.split('/')[2] ?? '')

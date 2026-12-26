@@ -294,6 +294,73 @@ try {
   const down = await until(() => hooks.map(named('Çok hata')).find((b) => b && b.status === 'resolved'), 80e3)
   ok('alert: tells when it is over', !!down && hooks.map(named('Çok hata')).filter(Boolean).length === 2)
 
+  // ---- girişle bağlanan uygulama (OAuth)
+  {
+    const { createHash } = await import('node:crypto'), b64 = (x) => x.toString('base64url'), CB = 'https://agent.example/cb'
+    const raw = (path, init) => fetch(B + path, { redirect: 'manual', ...init }), post = async (path, body) => { const r = await raw(path, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) }), x = await r.text(); return { s: r.status, d: x ? JSON.parse(x) : null } }
+    const reg = async (body) => { const r = await raw('/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { s: r.status, d: await r.json() } }
+    const mcp = async (token, method, params = {}, path = '/mcp') => { const r = await raw(path, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token && { authorization: 'Bearer ' + token }) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }), x = await r.text(); return { s: r.status, h: r.headers.get('www-authenticate') ?? '', d: r.ok ? JSON.parse(x.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? x) : x } }
+    const tools = async (token) => (await mcp(token, 'tools/list')).d.result?.tools.map((x) => x.name) ?? []
+
+    const no = await mcp('', 'tools/list'), root = await mcp('', 'tools/list', {}, '/'), meta = no.h.match(/resource_metadata="([^"]+)"/)?.[1], res = await (await fetch(meta)).json(), as = await (await fetch(res.authorization_servers[0] + '/.well-known/oauth-authorization-server')).json()
+    ok('app: 401 leads to the sign-in address', no.s === 401 && res.resource === B + '/mcp' && as.issuer === B && as.code_challenge_methods_supported.join() === 'S256', { no, res, as })
+    ok('app: the bare address works too', root.s === 401 && (await (await fetch(root.h.match(/resource_metadata="([^"]+)"/)[1])).json()).resource === B, root)
+    ok('app: an unknown well-known file is 404, not a page', (await raw('/.well-known/openid-configuration')).status === 404)
+    const client = (await reg({ client_name: 'Agent\u202e', redirect_uris: [CB, 'http://127.0.0.1/cb'] })).d
+    ok('app: registers', !!client.client_id && client.client_name === 'Agent' && client.token_endpoint_auth_method === 'none', client)
+    for (const u of ['javascript:alert(1)', 'data:text/html,x', 'http://agent.example/cb', 'https://a@agent.example/cb', 'https://agent.example/cb#x', '']) ok(`app: address refused: ${u || 'empty'}`, (await reg({ redirect_uris: [u] })).s === 400)
+
+    const who = new Browser(), pass = rnd() + 'aA1'
+    await admin.api('/users', 'POST', { userName: 'linker', name: 'Linker', email: '', roles: ['admin'], password: pass })
+    await who.login('linker', pass); if ((await who.api('/keys')).s === 403) { await who.api('/me/password', 'POST', { current: pass, password: pass + 'x' }) }
+    const verifier = b64(randomBytes(32)), ask = { clientId: client.client_id, redirectUri: CB, responseType: 'code', challenge: b64(createHash('sha256').update(verifier).digest()), method: 'S256', state: 'a b&c', resource: B + '/mcp' }
+    const check = async (x) => (await who.api('/oauth/check', 'POST', { ...ask, ...x })), allow = async (access = 'read', x = {}) => { const r = await who.api('/oauth/answer', 'POST', { ...ask, access, allow: true, ...x }); return r.d.to ? new URL(r.d.to).searchParams : r }
+    const trade = (code, x = {}) => post('/oauth/token', { grant_type: 'authorization_code', code, client_id: client.client_id, redirect_uri: CB, code_verifier: verifier, resource: B + '/mcp', ...x }), renew = (t, x = {}) => post('/oauth/token', { grant_type: 'refresh_token', refresh_token: t, client_id: client.client_id, ...x })
+    ok('app: the page learns who asks', (await check({})).d.host === 'agent.example' && (await check({ redirectUri: 'http://127.0.0.1:5123/cb' })).d.local === true, await check({}))
+    ok('app: another return address is refused', (await check({ redirectUri: 'https://evil.example/cb' })).s === 400 && (await check({ redirectUri: CB + '/x' })).s === 400)
+    ok('app: a changed client is refused', (await check({ clientId: b64(Buffer.from(JSON.stringify({ N: 'x', R: ['https://evil.example/cb'] }))) + '.' + client.client_id.split('.')[1] })).s === 400)
+    ok('app: PKCE is required', (await check({ challenge: null })).s === 400 && (await check({ method: 'plain' })).s === 400)
+    ok('app: another server as target is refused', (await check({ resource: 'https://other.example/mcp' })).s === 400)
+    ok('app: only a signed-in person can allow', (await new Browser().api('/oauth/answer', 'POST', { ...ask, access: 'read', allow: true })).s === 401)
+    const refused = new URL((await who.api('/oauth/answer', 'POST', { ...ask, access: 'read', allow: false })).d.to).searchParams
+    ok('app: refusing gives no code', refused.get('error') === 'access_denied' && !refused.get('code') && refused.get('state') === 'a b&c')
+
+    const back = await allow(), got = await trade(back.get('code')), t1 = got.d
+    ok('app: code becomes tokens', got.s === 200 && t1.scope === 'read' && back.get('state') === 'a b&c' && back.get('iss') === B, got)
+    ok('app: a code works once', (await trade(back.get('code'))).d.error === 'invalid_grant')
+    ok('app: a wrong verifier spends the code', await (async () => { const c = (await allow()).get('code'); return (await trade(c, { code_verifier: b64(randomBytes(32)) })).s === 400 && (await trade(c)).s === 400 })())
+    ok('app: a code is bound to its address and client', (await trade((await allow()).get('code'), { redirect_uri: 'http://127.0.0.1/cb' })).s === 400 && (await trade((await allow()).get('code'), { client_id: (await reg({ redirect_uris: [CB] })).d.client_id })).s === 400)
+    const seen1 = await tools(t1.access_token), read = await mcp(t1.access_token, 'tools/call', { name: 'call_read', arguments: { path: '/api/services' } })
+    ok('app: a looking app reads', seen1.includes('call_read') && !read.d.result?.isError, { seen1, read })
+    ok('app: a looking app has no changing tool', !seen1.includes('call_change') && !seen1.includes('call_delete'))
+    ok('app: the bare address answers with a token', (await mcp(t1.access_token, 'tools/list', {}, '/')).s === 200)
+    ok('app: the token is only for MCP', (await raw('/api/keys', { headers: { authorization: 'Bearer ' + t1.access_token } })).status === 401 && (await raw('/api/services', { headers: { authorization: 'Bearer ' + t1.access_token } })).status === 401)
+    ok('app: a refresh token is not an access token', (await mcp(t1.refresh_token, 'tools/list')).s === 401 && (await renew(t1.access_token)).s === 400)
+
+    const t2 = (await renew(t1.refresh_token)).d, again = (await renew(t1.refresh_token)).d
+    ok('app: renews, also when the answer was lost', (await tools(t2.access_token)).length > 0 && again.refresh_token === t2.refresh_token, { t2, again })
+    ok('app: another client cannot renew', (await renew(t2.refresh_token, { client_id: 'x' })).s === 400)
+    const t3 = (await renew(t2.refresh_token)).d
+    ok('app: an old refresh token closes the connection', !!t3.access_token && (await renew(t1.refresh_token)).s === 400 && (await mcp(t3.access_token, 'tools/list')).s === 401 && (await renew(t3.refresh_token)).s === 400)
+
+    const c1 = (await trade((await allow('control')).get('code'))).d, seen2 = await tools(c1.access_token)
+    const made = await mcp(c1.access_token, 'tools/call', { name: 'call_change', arguments: { method: 'POST', path: '/api/rules', body: { name: 'from the app', kind: 'above', enabled: false, query: 'service = app', threshold: 5, minutes: 5 } } })
+    ok('app: a managing app changes things in the name of the person', c1.scope === 'control' && seen2.includes('call_change') && !made.d.result?.isError && (await admin.api('/activity?limit=20')).d.some((a) => a.action === 'rule.create' && a.actor_name === 'Linker (Agent)'), made)
+    ok('app: it cannot allow another app', (await mcp(c1.access_token, 'tools/call', { name: 'call_change', arguments: { method: 'POST', path: '/api/oauth/answer', body: { ...ask, access: 'control', allow: true } } })).d.result?.isError === true)
+    const list = (await who.api('/me/apps')).d
+    ok('app: the person sees it, others do not', list.some((x) => x.access === 'control' && x.host === 'agent.example') && (await admin.api('/me/apps')).d.length === 0 && (await admin.api('/me/apps/' + list[0].id, 'DELETE')).s === 404, list)
+    for (const x of list) await who.api('/me/apps/' + x.id, 'DELETE')
+    ok('app: disconnecting ends it at once', (await mcp(c1.access_token, 'tools/list')).s === 401 && (await renew(c1.refresh_token)).s === 400)
+    const r1 = (await trade((await allow()).get('code'))).d; await post('/oauth/revoke', { token: r1.refresh_token })
+    ok('app: the application can end it itself', (await mcp(r1.access_token, 'tools/list')).s === 401)
+    const s1 = (await trade((await allow('control')).get('code'))).d; await who.api('/me/sign-out-everywhere', 'POST')
+    ok('app: signing out everywhere ends it', (await mcp(s1.access_token, 'tools/list')).s === 401)
+    const l1 = (await trade((await allow('control')).get('code'))).d, me = (await admin.api('/users')).d.find((x) => x.userName === 'linker')
+    await admin.api('/users/' + me.id, 'PUT', { ...me, active: false })
+    ok('app: it ends with the account', (await mcp(l1.access_token, 'tools/list')).s === 401 && (await renew(l1.refresh_token)).s === 400)
+    ok('app: stored without tokens', !(await sql("SELECT value FROM main.meta WHERE kind IN ('app', 'app_code')")).includes('ri_ap_') && ![t1, c1].some((x) => out.includes(x.access_token) || out.includes(x.refresh_token)))
+  }
+
   // ---- yeniden başlatma, kilit, kayıt
   await stop(); hooks.length = 0; await start('main')
   ok('restart: session goes on, no alert is repeated', (await admin.api('/users')).s === 200 && (await sleep(9000), hooks.filter((x) => JSON.parse(x.body).data.rule === 'Sessiz servis').length === 0), hooks.map((x) => x.body))

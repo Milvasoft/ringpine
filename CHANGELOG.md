@@ -2,6 +2,10 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- MCP: Claude and other clients connect by signing in (OAuth), without a key. Enter `https://your-address/mcp` as a custom connector, sign in, and choose whether it may only look or also manage. Connected applications are listed in your profile and can be disconnected there. [How](docs/operations.md#connecting-applications-by-signing-in).
+
 ## 0.12.4
 
 - Storage: data the server has accepted now survives a sudden power loss of the database machine. Before, up to the last 30 seconds could be lost. Existing tables get the setting on the next start. A database that no longer opens after a power loss: [how to recover](docs/operations.md#after-a-sudden-power-loss).

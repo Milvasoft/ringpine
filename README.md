@@ -109,7 +109,9 @@ Send the `version` of your application with its logs. A new version is recorded 
 
 ## Connect an AI agent
 
-Create a read key under **Connect → AI agents**, then:
+**Claude, by signing in:** under Settings → Connectors → Add custom connector enter `https://your-address/mcp`. Your server asks you to sign in and to choose what Claude may do. No key is needed; the server has to be reachable from the internet over https.
+
+**With a key:** create a read key under **Connect → AI agents**, then:
 
 ```bash
 claude mcp add --transport http ringpine http://localhost:8080/mcp --header "Authorization: Bearer YOUR_READ_KEY"

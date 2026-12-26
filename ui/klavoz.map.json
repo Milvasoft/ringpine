@@ -55,6 +55,7 @@
     { "tour": "key-new", "label": "New key", "route": "/connect", "open": ["nav-connect"], "does": "Create an API key (token) for an application or an AI agent" },
     { "tour": "connect-tab-send", "label": "Send logs", "route": "/connect", "open": ["nav-connect"], "does": "Samples for .NET Serilog, Node, Python, Java, Go, PHP, Ruby, Rust, browser, OpenTelemetry; log shippers Fluent Bit, Filebeat, Logstash, Vector, Promtail, GELF, Splunk HEC; syslog, Docker and AWS CloudWatch; traces" },
     { "tour": "connect-tab-agents", "label": "AI agents (MCP)", "route": "/connect", "open": ["nav-connect"], "does": "Give Claude Code or another agent access to the logs" },
+    { "tour": "connect-app-url", "label": "Connect by signing in", "route": "/connect", "open": ["nav-connect", "connect-tab-agents"], "does": "The MCP address for Claude connectors (OAuth, no key): add Ringpine as a custom connector in Claude" },
     { "tour": "connect-tab-keys", "label": "Keys", "route": "/connect", "open": ["nav-connect"], "does": "List and delete (revoke) API keys" },
     { "tour": "nav-alerts", "label": "Alerts", "does": "Alert rules and their history: be told about new errors, too many lines, silence, a high or low metric, or log server trouble; mute a rule" },
     { "tour": "nav-monitors", "label": "Monitors", "does": "Watch scheduled jobs (cron, heartbeat, dead man's switch), check websites, APIs and ports (uptime), and service targets (SLO, error budget)" },
@@ -227,6 +228,7 @@
     { "tour": "backup-now", "label": "Back up now", "route": "/settings/backups", "open": ["nav-settings", "settings-backups"], "does": "Take a backup right away", "needs": "a place for backups set on the server" },
     { "tour": "backup-plan", "label": "Schedule", "route": "/settings/backups", "open": ["nav-settings", "settings-backups"], "does": "Daily backup: hour, how many to keep, how often a full one", "needs": "a place for backups set on the server" },
     { "tour": "backup-restore", "label": "Restore", "route": "/settings/backups", "open": ["nav-settings", "settings-backups"], "does": "Bring logs or settings back from a backup", "needs": "at least one backup" },
+    { "tour": "app-disconnect", "label": "Disconnect", "route": "/profile", "open": ["nav-account", "nav-profile"], "does": "Take away the access of a connected application such as Claude (revoke a connector)", "needs": "a connected application" },
     { "tour": "session-close", "label": "Sign out", "route": "/profile", "open": ["nav-account", "nav-profile"], "does": "End one session on another device or browser", "needs": "a session on another device" }
   ]
 }

@@ -8,7 +8,7 @@ namespace LogServer;
 /// <summary>Yetki ve ortak hata cevapları. Giriş uçları kendi anahtar denetimini yapar. Yetkisi yazılmamış uç kapalıdır.</summary>
 public sealed class Guard(RequestDelegate next, MetaStore meta, LogServer.Ingest.Readers readers, ILogger<Guard> log)
 {
-    public const string Cookie = "session";
+    public const string Cookie = "session", Inside = "inside";
     private readonly RequestDelegate _next = next;
     private readonly MetaStore _meta = meta;
     private readonly LogServer.Ingest.Readers _readers = readers;
@@ -22,24 +22,27 @@ public sealed class Guard(RequestDelegate next, MetaStore meta, LogServer.Ingest
         c.Response.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'";
         var path = c.Request.Path;
         var api = c.GetEndpoint()?.Metadata.GetMetadata<LogServer.Sentry.OwnKey>() is null && path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/events") && !path.StartsWithSegments("/api/auth");
-        var mcp = path.StartsWithSegments("/mcp");
+        var mcp = path.StartsWithSegments("/mcp") || path == "/" && HttpMethods.IsPost(c.Request.Method);
         // İzinli ağ kuralı kişileri ilgilendirir; anahtarla gelen istekler (log gönderen sunucular, betikler) her yerden gelebilir
         if (path.StartsWithSegments("/api/auth") && !_meta.NetworkAllowed(c.Connection.RemoteIpAddress)) { await Fail(c, 403, new { error = "network_not_allowed" }); return; }
         if (api || mcp)
         {
             var key = Key(c.Request);
             var actor = key is null ? null : _meta.KeyActor(key) ?? (c.GetEndpoint()?.Metadata.GetMetadata<ConfigKeyAllowed>() is null ? null : _meta.ConfigActor(key));
+            // Uygulamanın jetonu yalnızca MCP'de geçer; MCP araçlarının içeriden çağırdığı uçlar da onun parçasıdır
+            if (actor is null && key is not null && (mcp || c.Items.ContainsKey(Inside))) actor = await _meta.AppActor(key, c.RequestAborted);
             if (actor is null && !mcp && _meta.SessionUser(c.Request.Cookies[Cookie]) is { } u) actor = _meta.ActorOf(u);
             if (actor is null)
             {
+                if (mcp) Apps.Challenge(c, _meta, key is not null);
                 await Fail(c, 401, new { error = mcp ? "Send an API key with 'read' or 'control' scope as 'Authorization: Bearer <key>'. Create one in the UI under Connect." : "Sign in or send an API key." });
                 return;
             }
 
             // Çerezle gelen yazma isteği aynı siteden olmalı
             if (actor.User is not null && !HttpMethods.IsGet(c.Request.Method) && c.Request.Headers["Sec-Fetch-Site"].ToString() is not ("" or "same-origin" or "none")) { c.Response.StatusCode = 403; return; }
-            if (actor.User is { MustChange: true } && !path.StartsWithSegments("/api/me")) { await Fail(c, 403, new { error = "must_change" }); return; }
-            if (actor.User is { } person)
+            if ((actor.User ?? actor.Owner) is { MustChange: true } && !path.StartsWithSegments("/api/me")) { await Fail(c, 403, new { error = "must_change" }); return; }
+            if ((actor.User ?? actor.Owner) is { } person)
             {
                 if (!_meta.NetworkAllowed(c.Connection.RemoteIpAddress)) { await Fail(c, 403, new { error = "network_not_allowed" }); return; }
                 if (_meta.MissesSecondStep(person) && !path.StartsWithSegments("/api/me")) { await Fail(c, 403, new { error = "second_step_missing" }); return; }

@@ -51,7 +51,7 @@ public sealed record General(string PublicUrl = "", bool PasswordLogin = true, s
 /// </summary>
 public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStore> log)
 {
-    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null, Retention? Retention = null, List<Session>? Sessions = null, SecurityPolicy? Security = null, List<ScimProvider>? Scim = null, List<LogServer.Processing.ProcessingRule>? Processing = null, List<Running>? Running = null);
+    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null, Retention? Retention = null, List<Session>? Sessions = null, SecurityPolicy? Security = null, List<ScimProvider>? Scim = null, List<LogServer.Processing.ProcessingRule>? Processing = null, List<Running>? Running = null, List<ConnectedApp>? Apps = null);
     /// <summary>Kurulumdaki ilk hesap. Parolası ortam değişkeninden verilebilir ve silinemez; böylece SSO bozulsa da içeri girilir.</summary>
     public const string FirstUser = "admin";
 
@@ -123,13 +123,13 @@ public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<
     private async Task Read(CancellationToken ct)
     {
         await SaveSessions(ct);
-        var rows = (await _ch.Query($"SELECT kind, key, value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind IN ('key', 'secret', 'user', 'role', 'sso', 'setting', 'channel', 'rule', 'project', 'session', 'processing', 'scim', 'running') ORDER BY kind, key", null, ct))
+        var rows = (await _ch.Query($"SELECT kind, key, value FROM {_ch.Db}.meta FINAL WHERE deleted = 0 AND kind IN ('key', 'secret', 'user', 'role', 'sso', 'setting', 'channel', 'rule', 'project', 'session', 'processing', 'scim', 'running', 'app') ORDER BY kind, key", null, ct))
             .Select(r => (Kind: r.GetProperty("kind").GetString()!, Key: r.GetProperty("key").GetString()!, Value: r.GetProperty("value").GetString()!)).ToList();
         _pause = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "pause").Value is { } p ? JsonSerializer.Deserialize<DateTime>(p).ToUniversalTime() : default;
         string Secret(string name) => rows.FirstOrDefault(r => r.Kind == "secret" && r.Key == name).Value ?? "";
         List<T> All<T>(string kind) => rows.Where(r => r.Kind == kind).Select(r => JsonSerializer.Deserialize<T>(r.Value)!).ToList();
         var general = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "general").Value;
-        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"), rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "retention").Value is { } ret ? JsonSerializer.Deserialize<Retention>(ret) : null, Sessions: All<Session>("session"), Security: rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "security").Value is { } sec ? JsonSerializer.Deserialize<SecurityPolicy>(sec) : null, Scim: All<ScimProvider>("scim"), Processing: All<LogServer.Processing.ProcessingRule>("processing"), Running: All<Running>("running"));
+        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"), rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "retention").Value is { } ret ? JsonSerializer.Deserialize<Retention>(ret) : null, Sessions: All<Session>("session"), Security: rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "security").Value is { } sec ? JsonSerializer.Deserialize<SecurityPolicy>(sec) : null, Scim: All<ScimProvider>("scim"), Processing: All<LogServer.Processing.ProcessingRule>("processing"), Running: All<Running>("running"), Apps: All<ConnectedApp>("app"));
         if (snap.SigningKey.Length == 0 || snap.MaskKey.Length == 0)
         {
             if (snap.SigningKey.Length == 0) await Put("secret", "signing", Schema.NewSecret(), ct);

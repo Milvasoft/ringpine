@@ -5,7 +5,7 @@ import { send, type AuthState } from '../me'
 import { Field, Icon, Logo } from '../ui'
 import { hasPasskeys, signInWithPasskey } from './Passkeys'
 
-const Shell = ({ onSubmit, scope, children }: { onSubmit?: (e: React.FormEvent) => void; scope: string; children: ReactNode }) => <div className="login"><form className="card" onSubmit={onSubmit} data-tour-scope={scope}><div className="brand" translate="no"><Logo />{brand.name}</div>{children}</form></div>
+export const Shell = ({ onSubmit, scope, children }: { onSubmit?: (e: React.FormEvent) => void; scope: string; children: ReactNode }) => <div className="login"><form className="card" onSubmit={onSubmit} data-tour-scope={scope}><div className="brand" translate="no"><Logo />{brand.name}</div>{children}</form></div>
 export const Pass = ({ id, value, set, tour, fresh = false, auto = false }: { id: string; value: string; set: (v: string) => void; tour?: string; fresh?: boolean; auto?: boolean }) => <input id={id} name={id} className="input" type="password" data-tour={tour} autoFocus={auto} autoComplete={fresh ? 'new-password' : 'current-password'} maxLength={200} value={value} onChange={(e) => set(e.target.value)} />
 
 /** SSO dönüşündeki hata kodu adresten okunur ve temizlenir. */

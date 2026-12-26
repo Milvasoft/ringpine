@@ -557,6 +557,16 @@ A line the server has answered with 200 is on the disk, in the queue or in the d
 
 Damaged parts are set aside in the `detached` folder of their table; everything else is readable. What was in them is lost. That can include recent changes to users and settings, so check those.
 
+## Connecting applications by signing in
+
+Claude and other MCP clients can connect with OAuth instead of a key. The address is `https://your-address/mcp`. Set the public address under **Settings → General** first; behind a proxy it is what the client compares its address with.
+
+- You choose on the page that opens: **Only look** reads the logs, errors, traces and metrics you can see. **Manage** works in your name like a control key. Neither has more rights than you.
+- The tokens work only for `/mcp`. An access token lasts an hour and is renewed by the application. A connection that is not used for 90 days ends.
+- **Profile → Connected applications** lists them and disconnects them at once. Changing your password, signing out everywhere or a disabled account ends them too.
+- Clients that run in a cloud, such as Claude on the web, reach your server from their own network. If you limit sign-in to certain networks, allow theirs or use a client on your own computer.
+- The name on the page is what the application says about itself. The return address is checked, so go by that.
+
 ## Sign-in rules
 
 **Settings → Security policy** applies to people, not to API keys. Changing these rules also needs the permission to manage users; sending the activity log to a new address needs the permission to read it.

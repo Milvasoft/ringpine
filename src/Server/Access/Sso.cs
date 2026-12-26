@@ -52,7 +52,7 @@ public sealed class Sso(MetaStore meta, Protector protector, ILogger<Sso> log)
     }
 
     /// <summary>Yalnızca kendi sitemizdeki yola dönülür.</summary>
-    internal static string Local(string? back) => back is null || !back.StartsWith('/') || back.StartsWith("//", StringComparison.Ordinal) || back.Contains('\\') || back.Any(char.IsControl) || back.Length > 500 ? "/" : back;
+    internal static string Local(string? back) => back is null || !back.StartsWith('/') || back.StartsWith("//", StringComparison.Ordinal) || back.Contains('\\') || back.Any(char.IsControl) || back.Length > 2500 ? "/" : back;
 
     private static string Scopes(SsoProvider p) => string.Join(' ', ("openid " + (p.Scopes.Length > 0 ? p.Scopes : "profile email")).Split(' ', StringSplitOptions.RemoveEmptyEntries).Distinct());
 

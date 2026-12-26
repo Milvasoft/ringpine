@@ -258,6 +258,10 @@ POST /api/me/password | Change your own password
 POST /api/me/sign-out-everywhere | Sign out on all devices
 GET /api/me/sessions | Your open sessions
 DELETE /api/me/sessions/{id} | Sign out on one device
+GET /api/me/apps | Applications you connected over MCP
+DELETE /api/me/apps/{id} | Disconnect an application
+POST /api/oauth/check | Check the request of an application that wants to connect
+POST /api/oauth/answer | Allow or refuse an application that wants to connect
 POST /api/me/two-step | Start two-step sign-in
 POST /api/me/two-step/confirm | Finish turning on two-step sign-in
 POST /api/me/two-step/off | Turn off two-step sign-in
