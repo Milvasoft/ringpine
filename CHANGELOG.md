@@ -2,7 +2,7 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.13.0
 
 - MCP: Claude and other clients connect by signing in (OAuth), without a key. Enter `https://your-address/mcp` as a custom connector, sign in, and choose whether it may only look or also manage. Connected applications are listed in your profile and can be disconnected there. [How](docs/operations.md#connecting-applications-by-signing-in).
 
