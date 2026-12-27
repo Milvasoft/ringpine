@@ -6,6 +6,7 @@ import { send, useAct, useCan } from '../me'
 import { Count } from '../motion'
 import { RangePicker } from '../range'
 import { Bar, Confirm, Drawer, Empty, Err, Field, Head, Icon, Link, Menu, Segments, Select, useToast } from '../ui'
+import { Waiting } from '../Waiting'
 import { unitOf, withUnit, type Metric } from '../units'
 import { FullBar, TextBlock, useFull, withPlace } from './DashboardExtras'
 import { ServiceFilter } from './Patterns'
@@ -108,7 +109,7 @@ export function DashboardPage({ id }: { id: string }) {
       <Head title={b?.name ?? t('dashboards')} tip={b?.description || undefined} extra={draft && <span className="tag">{t('editing')}</span>}>
         {draft ? <><button className="btn" data-tour="dashboard-add" aria-haspopup="dialog" onClick={() => setEdit('new')}><Icon n="plus" />{t('addChart')}</button><button className="btn icon" data-tour="dashboard-settings" aria-label={t('dashboardSettings')} title={t('dashboardSettings')} onClick={() => setSettings(true)}><Icon n="gear" /></button><button className="btn" onClick={() => (changed ? setAsk(true) : setDraft(null))}>{t('cancel')}</button><button className="btn primary" data-tour="dashboard-done" disabled={act.busy || !changed} onClick={save}>{t('save')}</button></>
           : full ? <FullBar /> : <><ServiceFilter /><RangePicker fallback="24h" tour="dashboard-range" /><button className="btn icon" aria-label={t('refresh')} title={t('refresh')} onClick={() => setTick(tick + 1)}><Icon n="refresh" /></button>{write && r.data && <button className="btn" data-tour="dashboard-edit" onClick={() => setDraft(r.data!)}><Icon n="edit" />{t('edit')}</button>}{r.data && <Menu className="btn icon" label={t('apmMore')} icon="dots" tour="dashboard-more" hide items={[{ label: t('apmFull'), note: t('apmFullNote'), icon: 'fit', tour: 'dashboard-full', run: openFull }, ...(write ? [{ label: t('apmDuplicate'), icon: 'copy', tour: 'dashboard-duplicate', run: () => { void copy() } }] : [])]} />}</>}</Head>
-      {act.err && <Err e={act.err} retry={act.err.message === 'dashboard_changed' ? () => { act.setErr(undefined); setDraft(null); r.reload() } : undefined} />}{r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} />
+      {act.err && <Err e={act.err} retry={act.err.message === 'dashboard_changed' ? () => { act.setErr(undefined); setDraft(null); r.reload() } : undefined} />}{r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} /><Waiting on={r.loading && !b} />
       {b && (list.length ? <div className={'board' + (draft ? ' editing' : '')}>{list.map((w, i) => (
         <section key={w.id} className={`card widget${held === w.id ? ' held' : ''}`} style={{ '--w': w.w } as React.CSSProperties} data-kind={w.kind} aria-label={w.title || t('chart')}
           draggable={!!draft && held === w.id} onDragStart={(e) => { drag.current = w.id; e.dataTransfer.effectAllowed = 'move' }} onDragEnd={() => { drag.current = null; setHeld('') }} onDragOver={(e) => { if (!drag.current) return; e.preventDefault(); const from = list.findIndex((x) => x.id === drag.current); if (from >= 0 && from !== i) move(from, i) }}>

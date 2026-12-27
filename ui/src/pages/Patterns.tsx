@@ -6,6 +6,7 @@ import { api, qs, setParams, useApi, useLocation, useProjects, useRange, useScop
 import { useCan, useMe } from '../me'
 import { RangePicker } from '../range'
 import { Bar, Drawer, Empty, Err, Field, Head, Icon, InfoTip, Link, Lv, Select, Tabs, levelOptions, useToast } from '../ui'
+import { Waiting } from '../Waiting'
 import { IssueActions, IssueTags } from './Issue'
 import { IssueDetail, MergeButton } from './IssueDetail'
 import { LogRows, WithLog, codeOf } from './LogDrawer'
@@ -73,7 +74,7 @@ export function PatternPage({ id }: { id: string }) {
     <div className="page">
       <Head title={<span className="mono" style={{ fontSize: 16 }}>{p?.template ?? t('patterns')}</span>}><RangePicker fallback="24h" tour="pattern-range" /><Link className="btn" data-tour="pattern-logs" to={'/logs' + qs({ q: `pattern = ${id}`, from: range.from, to: range.to })}>{t('seeLogs')}</Link>{p && <IssueActions rows={[...new Map(r.data!.patterns.map((x) => [keyOf(x), x])).values()]} onDone={r.reload} />}{can('fixes.write') && <button className="btn" data-tour="pattern-add-fix" onClick={() => setForm(true)}>{t('addFix')}</button>}{p && <DiagnoseButton tour="pattern-diagnose" subject={{ pattern: id, service: p.service, project: p.project || 'default' }} />}</Head>
       {p && <p className="row wrap soft" style={{ marginTop: -6 }}><Lv l={p.level} />{r.data!.patterns.map((x) => <span className="tag" key={x.project + x.service + x.env}>{many && <><ProjectName id={x.project} />{' · '}</>}{x.service}{x.env && ` · ${x.env}`}</span>)}<IssueTags p={p} /><span className="mono any">{codeOf(p)}</span></p>}
-      {r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} />
+      {r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} /><Waiting on={r.loading && !r.data} />
       {p && r.data && <WithLog log={sel} onPick={setSel}><div className="col">
         <div className="grid4">{([['total', num(r.data.patterns.reduce((s, x) => s + Number(x.total), 0)), ''], ['firstSeen', ago(p.first_seen), when(p.first_seen)], ['lastSeen', ago(p.last_seen), when(p.last_seen)], ['version', p.first_version || '–', p.first_commit.slice(0, 12)]] as const).map(([k, v, s]) => <div className="card stat" key={k}><span className="soft">{t(k as Key)}</span><b>{v}</b><span className="faint">{s}</span></div>)}</div>
         <div className="card body"><LogHistogram h={{ from: r.data.from, to: r.data.to, step: r.data.step, rows: r.data.histogram }} /></div>

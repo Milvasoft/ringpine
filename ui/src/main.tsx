@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState, type ReactNode } from 'react'
+import { StrictMode, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './app.css'
 import { AccountMenu, Bell, BellHost } from './Account'
@@ -7,6 +7,7 @@ import { api, brand, go, ProjectsCtx, scope, setParams, useApi, useLocation, use
 import { MeCtx, type AuthState } from './me'
 import { useGlide } from './motion'
 import { Empty, Icon, Link, Logo, Select, Toasts } from './ui'
+import { Waiting } from './Waiting'
 import { AppPage, Apps } from './pages/Apps'
 import { AlertsPage } from './pages/Notify'
 import { Authorize } from './pages/Authorize'
@@ -55,7 +56,8 @@ function App() {
   const auth = useApi<AuthState>('/auth')
   const { reload } = auth
   const projects = useApi<Project[]>(auth.data?.signedIn && !auth.data.user?.mustChange && !auth.data.user?.secondStepMissing ? '/projects' : null), all = projects.data ?? []
-  useEffect(() => {
+  // Bekleme ekranı da doğru renkle açılsın diye ilk boyamadan önce
+  useLayoutEffect(() => {
     const m = matchMedia('(prefers-color-scheme: dark)')
     const f = () => { document.documentElement.dataset.theme = theme === 'auto' ? (m.matches ? 'dark' : 'light') : theme; document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()) }
     f(); m.addEventListener('change', f)
@@ -64,8 +66,13 @@ function App() {
   useEffect(() => { addEventListener('signed-out', reload); return () => removeEventListener('signed-out', reload) }, [reload])
   useEffect(() => { if (auth.data?.ready !== false && !auth.error) return; const x = setInterval(reload, 2000); return () => clearInterval(x) }, [auth.data?.ready, auth.error, reload])
   const mark = <><Logo /><span translate="no">{brand.name}</span></>
-  if (!auth.data && !auth.error) return null
-  if (auth.error || !auth.data!.ready || !auth.data!.signedIn) return <Login state={auth.data} error={auth.error} onDone={reload} />
+  // Yeniden denerken hata yerinde kalır, ekran yanıp sönmez
+  const down = useRef(auth.error), [spoken, setSpoken] = useState(false), error = auth.error ?? (auth.loading ? down.current : undefined)
+  useEffect(() => { down.current = error })
+  useEffect(() => { void loadLang().then(() => setSpoken(true)) }, [])
+  if (!spoken || (!auth.data && !error)) return <Waiting now full />
+  if (!error && !auth.data!.ready) return <Waiting now full text={t('starting')} />
+  if (error || !auth.data!.signedIn) return <Login state={auth.data} error={error} onDone={reload} />
   const me = auth.data!.user!, out = () => api('/auth/logout', { method: 'POST' }).then(reload)
   if (me.mustChange) return <MustChange min={auth.data!.minPassword} onDone={reload} onSignOut={out} />
   if (me.secondStepMissing) return <SecondStep onDone={reload} onSignOut={out} />
@@ -94,4 +101,4 @@ function App() {
   )
 }
 
-loadLang().then(() => createRoot(document.getElementById('root')!).render(<StrictMode><Toasts><App /></Toasts></StrictMode>))
+createRoot(document.getElementById('root')!).render(<StrictMode><Toasts><App /></Toasts></StrictMode>)

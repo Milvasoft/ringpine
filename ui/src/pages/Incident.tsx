@@ -4,6 +4,7 @@ import { clock, day, lasting, num, t, tf, when, type Key } from '../i18n'
 import { copy, qs, setParams, useApi, useLocation, type Deploy, type Log, type Pattern, type Resolution } from '../lib'
 import { RangePicker } from '../range'
 import { Bar, Code, Err, Head, Icon, InfoTip, Link, Lv, ProjectTag, Tabs, useToast } from '../ui'
+import { Waiting } from '../Waiting'
 import { WithLog, codeOf } from './LogDrawer'
 import { AskButton } from './Ask'
 import { DiagnoseButton } from './Diagnose'
@@ -27,7 +28,7 @@ export function Incident() {
       <Head title={t('incident')} tip={t('incidentText')}><button className="btn" data-tour="incident-copy" disabled={!r.data} onClick={() => copy(r.data!.text).then(() => toast(t('copied')))}><Icon n="copy" />{t('copyForAi')}</button><ShareButton tour="incident-share" disabled={!r.data} body={{ kind: 'incident', from: d?.from, to: d?.to, service: q.service, env: q.env, version: q.version }} /><AskButton tour="incident-ask" place={{ page: 'incident', from: q.from ?? d?.from, to: q.to ?? d?.to, service: q.service, env: q.env }} /><DiagnoseButton tour="incident-diagnose" disabled={!r.data} subject={{ from: d?.from, to: d?.to, service: q.service, env: q.env }} /></Head>
       <div className="row wrap"><button className="btn" data-tour="incident-since-deploy" aria-pressed={!q.from && !q.version} onClick={() => setParams({ from: null, to: null, version: null })}>{t('sinceDeploy')}</button><RangePicker fallback="" tour="incident-range" /><ServiceFilter />{d && <span className="faint">{spanLabel(d.from, d.to)}</span>}<span className="grow" />
         {d && <Tabs value={tab} onChange={setTab} items={[{ id: 'evidence', label: t('evidence'), tour: 'incident-tab-evidence' }, { id: 'text', label: t('packetText'), note: `${num(d.tokens)} ${t('tokens')}`, tour: 'incident-tab-text' }]} />}</div>
-      {r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} />
+      {r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} /><Waiting on={r.loading && !r.data} />
       {d && r.data && (tab === 'text' ? <Code text={r.data.text} /> : <WithLog log={sel} onPick={setSel} min={1600}><div className="col">
         <Finding d={d} />
         {!!d.hosts?.length && <HostStates list={d.hosts} range={{ from: new Date(Date.parse(d.from) - 30 * 60e3).toISOString(), to: d.to }} />}

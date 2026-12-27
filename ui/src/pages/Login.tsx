@@ -36,7 +36,7 @@ export function Login({ state, error, onDone }: { state?: AuthState; error?: Api
     setBusy(true); setErr('')
     try { if (await signInWithPasskey()) onDone() } catch (x) { setErr((x as ApiError).status === 429 ? t('tooMany') : tErr(x as Error)) } finally { setBusy(false) }
   }
-  if (error || !state?.ready) return <Shell scope="login-form">{error ? <p className="note bad" role="alert">{tErr(error)}</p> : <p className="note" role="status">{t('starting')}</p>}</Shell>
+  if (error || !state) return <Shell scope="login-form">{error && <p className="note bad" role="alert">{tErr(error)}</p>}</Shell>
   const to = location.pathname + location.search
   return (
     <Shell onSubmit={submit} scope="login-form">

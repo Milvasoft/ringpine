@@ -2,6 +2,11 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- The logo is drawn in motion while the interface opens and while a whole page loads. Short waits do not show it, and it stays still when your system asks for less motion.
+- When the server cannot be reached, the message stays on the screen between retries.
+
 ## 0.13.0
 
 - MCP: Claude and other clients connect by signing in (OAuth), without a key. Enter `https://your-address/mcp` as a custom connector, sign in, and choose whether it may only look or also manage. Connected applications are listed in your profile and can be disconnected there. [How](docs/operations.md#connecting-applications-by-signing-in).
