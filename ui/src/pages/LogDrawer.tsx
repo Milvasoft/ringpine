@@ -90,11 +90,13 @@ export function LogRows({ rows, live = false, sel, onPick, cols = [], view = '' 
 }
 
 function Body({ log, onFilter, hides, onPick, close }: Props & { close?: ReactNode }) {
-  const [tab, setTab] = useState('details')
+  const [tab, setTab] = useState('details'), tabs = useRef<HTMLDivElement>(null)
+  // Tıklanan satır ekrandan kalkar; odak kartta kalsın diye sekmeye geçer
+  const open = onPick && ((l: Log) => { onPick(l); setTab('details'); tabs.current?.querySelector<HTMLElement>('[data-tour="log-tab-details"]')?.focus() })
   return <>
-    <div className="row logtabs"><div className="grow"><Tabs value={tab} onChange={setTab} items={[{ id: 'details', label: t('detail'), tour: 'log-tab-details' }, { id: 'json', label: 'JSON', tour: 'log-tab-json' }, { id: 'trace', label: 'Trace', tour: 'log-tab-trace' }, { id: 'context', label: t('context'), tour: 'log-tab-context' }]} /></div>{close}</div>
+    <div className="row logtabs"><div className="grow" ref={tabs}><Tabs value={tab} onChange={setTab} items={[{ id: 'details', label: t('detail'), tour: 'log-tab-details' }, { id: 'json', label: 'JSON', tour: 'log-tab-json' }, { id: 'trace', label: 'Trace', tour: 'log-tab-trace' }, { id: 'context', label: t('context'), tour: 'log-tab-context' }]} /></div>{close}</div>
     <div className="logbody" key={log.id + tab}>
-      {tab === 'details' ? <Details log={log} onFilter={onFilter} hides={hides} /> : tab === 'json' ? <JsonBox value={record(log)} tour="log-copy-json" /> : tab === 'trace' ? <Chain log={log} onPick={onPick} /> : <Context log={log} onPick={onPick} />}
+      {tab === 'details' ? <Details log={log} onFilter={onFilter} hides={hides} /> : tab === 'json' ? <JsonBox value={record(log)} tour="log-copy-json" /> : tab === 'trace' ? <Chain log={log} onPick={onPick} /> : <Context log={log} onPick={open} />}
     </div>
   </>
 }

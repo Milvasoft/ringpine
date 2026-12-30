@@ -5,6 +5,7 @@ The client libraries have their own versions; see [sdks](sdks).
 ## Unreleased
 
 - The logo is drawn in motion while the interface opens and while a whole page loads. Short waits do not show it, and it stays still when your system asks for less motion.
+- Clicking a line under **Around this line** opens its details.
 - When the server cannot be reached, the message stays on the screen between retries.
 
 ## 0.13.0
