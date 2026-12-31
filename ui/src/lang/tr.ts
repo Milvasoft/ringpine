@@ -829,6 +829,8 @@ const tr: Dict = {
   samlAcsTip: 'Bunu sağlayıcındaki uygulamaya ekle. Genel altındaki sunucu adresinden gelir.',
   samlEntity: 'Entity ID',
   samlEntityTip: 'Aynı zamanda bu sunucunun kendi metadata adresidir.',
+  samlCertificate: 'Şifreleme sertifikası',
+  samlCertificateTip: 'Yalnızca sağlayıcın kimlik bildirimini şifreliyor ve metadata okumuyorsa gerekir. Bu adresten indirip oraya ekle.',
   metadata: 'Sağlayıcı metadatası',
   metadataTip: 'Adres kendiliğinden yeniden okunur; sertifika yenilenince burada bir şey yapman gerekmez.',
   byAddress: 'Adresle',

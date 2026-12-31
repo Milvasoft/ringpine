@@ -828,6 +828,8 @@ const zh: Dict = {
   samlAcsTip: '请将其添加到身份提供商处的应用中。该地址取自“常规”中的服务器地址。',
   samlEntity: '实体 ID',
   samlEntityTip: '同时也是本服务器元数据的地址。',
+  samlCertificate: '加密证书',
+  samlCertificateTip: '仅当身份提供方加密断言且不读取元数据时才需要。从此地址下载并添加到提供方。',
   metadata: '身份提供商元数据',
   metadataTip: '使用地址时会自动重新读取，因此更换证书后无需在此操作。',
   byAddress: '通过地址',

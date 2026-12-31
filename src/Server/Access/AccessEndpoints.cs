@@ -146,7 +146,8 @@ public static class AccessEndpoints
         });
         app.MapGet(Sso.CallbackPath, (HttpContext c, MetaStore m, Sso sso, Activity log, ILogger<Sso> trace, CancellationToken ct) => Finish(c, m, log, trace, sso.Finish, ct));
         app.MapGet(Saml.FinishPath, (HttpContext c, MetaStore m, Saml saml, Activity log, ILogger<Sso> trace, CancellationToken ct) => Finish(c, m, log, trace, saml.Finish, ct));
-        app.MapGet(Saml.MetadataPath, (HttpContext c, Saml saml) => Results.Text(saml.Metadata(c), "application/samlmetadata+xml"));
+        app.MapGet(Saml.MetadataPath, async (HttpContext c, Saml saml, CancellationToken ct) => Results.Text(await saml.Metadata(c, ct), "application/samlmetadata+xml"));
+        app.MapGet(Saml.CertificatePath, async (Saml saml, CancellationToken ct) => Results.File(System.Text.Encoding.ASCII.GetBytes(await saml.Certificate(ct)), "application/x-pem-file", "ringpine-saml-encryption.crt"));
         app.MapPost(Saml.AcsPath, async (HttpContext c, Saml saml, Activity log, ILogger<Sso> trace, CancellationToken ct) =>
         {
             c.Response.Headers.CacheControl = "no-store";
@@ -410,7 +411,7 @@ public static class AccessEndpoints
     private static void Providers(WebApplication app)
     {
         var api = app.MapGroup("/api/sso").Need(Perm.Users);
-        api.MapGet("", (HttpContext c, MetaStore m, Sso sso) => Results.Json(new { callback = sso.PublicUrl(c) + Sso.CallbackPath, samlEntity = sso.PublicUrl(c) + Saml.MetadataPath, samlAcs = sso.PublicUrl(c) + Saml.AcsPath, providers = m.Sso.Select(p => new { p.Id, p.Kind, p.Name, p.Enabled, p.Authority, p.ClientId, hasSecret = p.Secret.Length > 0, p.Scopes, p.GroupsClaim, p.AutoCreate, p.DefaultRole, p.Domains, p.Map, p.BaseDn, p.UserFilter, hasMetadata = p.Metadata.Length > 0, users = m.Users.Count(u => u.Links.Any(l => l.StartsWith(p.Id + "|", StringComparison.Ordinal))) }) }));
+        api.MapGet("", (HttpContext c, MetaStore m, Sso sso) => Results.Json(new { callback = sso.PublicUrl(c) + Sso.CallbackPath, samlEntity = sso.PublicUrl(c) + Saml.MetadataPath, samlAcs = sso.PublicUrl(c) + Saml.AcsPath, samlCertificate = sso.PublicUrl(c) + Saml.CertificatePath, providers = m.Sso.Select(p => new { p.Id, p.Kind, p.Name, p.Enabled, p.Authority, p.ClientId, hasSecret = p.Secret.Length > 0, p.Scopes, p.GroupsClaim, p.AutoCreate, p.DefaultRole, p.Domains, p.Map, p.BaseDn, p.UserFilter, hasMetadata = p.Metadata.Length > 0, users = m.Users.Count(u => u.Links.Any(l => l.StartsWith(p.Id + "|", StringComparison.Ordinal))) }) }));
         api.MapPost("", async (HttpContext c, MetaStore m, Protector prot, Activity log, SsoRequest r, CancellationToken ct) => { var p = Build(c, m, prot, null, r); await m.Save("sso", p.Id, p, ct); await log.Add(c, "sso.create", p.Name, p.Kind); return Results.Json(new { p.Id }, statusCode: 201); });
         api.MapPut("/{id}", async (HttpContext c, MetaStore m, Protector prot, Activity log, string id, SsoRequest r, CancellationToken ct) =>
         {

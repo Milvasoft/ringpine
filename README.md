@@ -139,7 +139,7 @@ Add people under **Settings → Users**. A new user gets a temporary password an
 **Settings → Single sign-on** connects Google, Microsoft Entra ID, Keycloak, any other OpenID Connect or SAML 2.0 provider, or LDAP / Active Directory:
 
 1. Set the address people use under **Settings → General**.
-2. Add the provider. Register the redirect address shown there (`https://logs.example.com/api/auth/sso/callback`) with it, and paste the client ID and secret. For SAML, give it the metadata address shown there and paste its metadata. Assertions must be signed; encrypted ones are not supported.
+2. Add the provider. Register the redirect address shown there (`https://logs.example.com/api/auth/sso/callback`) with it, and paste the client ID and secret. For SAML, give it the metadata address shown there and paste its metadata. Assertions must be signed; they may also be [encrypted](docs/operations.md#encrypted-saml-assertions).
 3. Press **Test**, then choose who gets in: e-mail domains, a role for new accounts, and roles by group.
 
 With a group list, roles are set again at every sign-in, so removing someone from the group is enough. Once single sign-on works you can switch password sign-in off. If that locks you out, start the server with `ADMIN_PASSWORD`: the first account can always sign in with it.

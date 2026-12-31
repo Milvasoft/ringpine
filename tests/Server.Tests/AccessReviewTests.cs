@@ -16,7 +16,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Server.Tests;
 
 /// <summary>Güvenlik gözden geçirmesinde bulunan hatalar. Uçlar gerçek hâlleriyle, meta tablosunu taklit eden küçük bir veritabanına karşı çağrılır.</summary>
-public sealed class AccessReviewTests : IDisposable
+public sealed partial class AccessReviewTests : IDisposable
 {
     private readonly FakeDb _db = new();
     private readonly List<string> _dirs = [];
@@ -93,6 +93,8 @@ public sealed class AccessReviewTests : IDisposable
         public MetaStore Meta => app.Services.GetRequiredService<MetaStore>();
         public Sso Sso => app.Services.GetRequiredService<Sso>();
         public Protector Keys => app.Services.GetRequiredService<Protector>();
+        public Saml Saml => app.Services.GetRequiredService<Saml>();
+        public HttpContext Request() { var c = new DefaultHttpContext { RequestServices = app.Services }; c.Request.Scheme = "http"; c.Request.Host = new("localhost", 5000); return c; }
         public async Task<(int Status, string Error, HttpContext Http)> Call(string method, string route, object? body, Actor? actor, string id = "", string cookie = "")
         {
             var c = new DefaultHttpContext { RequestServices = app.Services };
@@ -118,7 +120,7 @@ public sealed class AccessReviewTests : IDisposable
         var s = new Settings { SecretKey = "test", DataDir = dir, ClickHouseUrl = _db.Url };
         var b = WebApplication.CreateBuilder();
         foreach (var t in typeof(Program).Assembly.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false, IsGenericType: false, IsNested: false } && t.GetMethod("<Clone>$") is null && t.GetConstructors().Length > 0)) b.Services.AddSingleton(t, _ => throw new InvalidOperationException(t.Name));
-        b.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaStore>().AddSingleton<Protector>().AddSingleton<Activity>().AddSingleton<Passkeys>().AddSingleton<Sso>().AddSingleton<Saml>().AddSingleton<Watches>();
+        b.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaStore>().AddSingleton<Protector>().AddSingleton<Activity>().AddSingleton<Passkeys>().AddSingleton<Sso>().AddSingleton<SamlKey>().AddSingleton<Saml>().AddSingleton<Watches>();
         var app = b.Build(); _apps.Add(app);
         AccessEndpoints.Map(app); PolicyEndpoints.Map(app); Passkeys.Map(app); Scim.Map(app); ConfigFile.Map(app);
         var x = new Copy(app);

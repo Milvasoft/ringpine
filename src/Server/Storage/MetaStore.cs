@@ -51,7 +51,7 @@ public sealed record General(string PublicUrl = "", bool PasswordLogin = true, s
 /// </summary>
 public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<MetaStore> log)
 {
-    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null, Retention? Retention = null, List<Session>? Sessions = null, SecurityPolicy? Security = null, List<ScimProvider>? Scim = null, List<LogServer.Processing.ProcessingRule>? Processing = null, List<Running>? Running = null, List<ConnectedApp>? Apps = null);
+    private sealed record Snapshot(List<ApiKey> Keys, string SigningKey, string MaskKey, string PasswordHash, List<User>? Users, List<Role>? Roles, List<SsoProvider>? Sso, General? General, List<Channel>? Channels, List<Rule>? Rules, List<Project>? Projects = null, Retention? Retention = null, List<Session>? Sessions = null, SecurityPolicy? Security = null, List<ScimProvider>? Scim = null, List<LogServer.Processing.ProcessingRule>? Processing = null, List<Running>? Running = null, List<ConnectedApp>? Apps = null, string? SamlKey = null);
     /// <summary>Kurulumdaki ilk hesap. Parolası ortam değişkeninden verilebilir ve silinemez; böylece SSO bozulsa da içeri girilir.</summary>
     public const string FirstUser = "admin";
 
@@ -68,6 +68,8 @@ public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<
 
     public bool Ready => _snap is not null;
     public string SigningKey => _snap!.SigningKey;
+    /// <summary>Şifreli SAML bildirimlerini açan anahtar çifti (PFX); ilk istenene kadar boştur.</summary>
+    public string SamlKey => _snap?.SamlKey ?? "";
     public byte[] MaskKeyBytes => Encoding.UTF8.GetBytes(_s.MaskKey.Length > 0 ? _s.MaskKey : _snap!.MaskKey);
     public bool HasUsers => _snap?.Users is { Count: > 0 } || _snap?.PasswordHash.Length > 0 || FixedPassword;
     public bool FixedPassword => _s.AdminPassword.Length > 0;
@@ -129,7 +131,7 @@ public sealed partial class MetaStore(ClickHouse ch, Settings settings, ILogger<
         string Secret(string name) => rows.FirstOrDefault(r => r.Kind == "secret" && r.Key == name).Value ?? "";
         List<T> All<T>(string kind) => rows.Where(r => r.Kind == kind).Select(r => JsonSerializer.Deserialize<T>(r.Value)!).ToList();
         var general = rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "general").Value;
-        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"), rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "retention").Value is { } ret ? JsonSerializer.Deserialize<Retention>(ret) : null, Sessions: All<Session>("session"), Security: rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "security").Value is { } sec ? JsonSerializer.Deserialize<SecurityPolicy>(sec) : null, Scim: All<ScimProvider>("scim"), Processing: All<LogServer.Processing.ProcessingRule>("processing"), Running: All<Running>("running"), Apps: All<ConnectedApp>("app"));
+        var snap = new Snapshot(All<ApiKey>("key"), Secret("signing"), Secret("mask"), Secret("password"), All<User>("user"), All<Role>("role"), All<SsoProvider>("sso"), general is null ? null : JsonSerializer.Deserialize<General>(general), All<Channel>("channel"), All<Rule>("rule"), All<Project>("project"), rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "retention").Value is { } ret ? JsonSerializer.Deserialize<Retention>(ret) : null, Sessions: All<Session>("session"), Security: rows.FirstOrDefault(r => r.Kind == "setting" && r.Key == "security").Value is { } sec ? JsonSerializer.Deserialize<SecurityPolicy>(sec) : null, Scim: All<ScimProvider>("scim"), Processing: All<LogServer.Processing.ProcessingRule>("processing"), Running: All<Running>("running"), Apps: All<ConnectedApp>("app"), SamlKey: Secret("saml"));
         if (snap.SigningKey.Length == 0 || snap.MaskKey.Length == 0)
         {
             if (snap.SigningKey.Length == 0) await Put("secret", "signing", Schema.NewSecret(), ct);

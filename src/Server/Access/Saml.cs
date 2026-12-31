@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.Security.Claims;
+using System.Text;
 using System.ServiceModel.Security;
 using System.Text.Json;
 using System.Xml;
@@ -15,16 +16,19 @@ namespace LogServer.Access;
 /// SAML 2.0 ile giriş. Yalnızca buradan başlatılan giriş kabul edilir: cevap, tarayıcıdaki imzalı çerezde duran istek numarasına ait olmalıdır.
 /// Sağlayıcı cevabı başka siteden POST ettiği için o istekte çerezler gelmez; doğrulanan kimlik kısa ömürlü bir çereze konup aynı siteden ikinci adımda alınır.
 /// </summary>
-public sealed class Saml(MetaStore meta, Sso sso)
+public sealed class Saml(MetaStore meta, Sso sso, SamlKey key, ILogger<Saml> log)
 {
     private sealed record State(string Provider, string Request, string Return, string Link, DateTime Until);
     private sealed record Answer(string Provider, string Request, External Who, DateTime Until);
     private sealed record Idp(string Issuer, Uri SignOn, System.Security.Cryptography.X509Certificates.X509Certificate2[] Certificates, DateTime Read);
 
-    public const string Root = "/api/auth/saml", MetadataPath = Root + "/metadata", AcsPath = Root + "/acs", FinishPath = Root + "/finish";
+    public const string Root = "/api/auth/saml", MetadataPath = Root + "/metadata", AcsPath = Root + "/acs", FinishPath = Root + "/finish", CertificatePath = Root + "/certificate";
     private const string StateCookie = "saml", AnswerCookie = "saml-answer";
     private readonly MetaStore _meta = meta;
     private readonly Sso _sso = sso;
+    private readonly SamlKey _key = key;
+    internal SamlKey Key => _key;
+    private readonly ILogger<Saml> _log = log;
     private readonly ConcurrentDictionary<string, Idp> _idps = new();
 
     private static CookieOptions Options(HttpContext c, int minutes) => new() { HttpOnly = true, SameSite = SameSiteMode.Lax, Secure = c.Request.IsHttps, Path = Root, MaxAge = TimeSpan.FromMinutes(minutes) };
@@ -89,15 +93,22 @@ public sealed class Saml(MetaStore meta, Sso sso)
     }
 
     /// <summary>Sağlayıcıya verilecek bilgi dosyası.</summary>
-    public string Metadata(HttpContext c)
+    public async Task<string> Metadata(HttpContext c, CancellationToken ct)
     {
+        // Veritabanı kapalıysa dosya yine verilir; içinde sertifika görmeyen sağlayıcı şifrelemeden gönderir
+        var key = "";
+        try { key = SamlKey.Descriptor(await _key.Get(ct)); }
+        catch (Exception e) when (e is HttpRequestException or ClickHouseException or InvalidOperationException) { _log.LogWarning("SAML metadata has no encryption certificate: {Error}", e.Message.Split('\n')[0]); }
         var id = System.Security.SecurityElement.Escape(Me(c));
         var acs = System.Security.SecurityElement.Escape(_sso.PublicUrl(c) + AcsPath);
         return $"""
             <?xml version="1.0" encoding="UTF-8"?>
-            <md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="{id}"><md:SPSSODescriptor AuthnRequestsSigned="false" WantAssertionsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:NameIDFormat>urn:oasis:names:tc:SAML:2.0:nameid-format:persistent</md:NameIDFormat><md:NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</md:NameIDFormat><md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="{acs}" index="0" isDefault="true"/></md:SPSSODescriptor></md:EntityDescriptor>
+            <md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="{id}"><md:SPSSODescriptor AuthnRequestsSigned="false" WantAssertionsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">{key}<md:NameIDFormat>urn:oasis:names:tc:SAML:2.0:nameid-format:persistent</md:NameIDFormat><md:NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</md:NameIDFormat><md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="{acs}" index="0" isDefault="true"/></md:SPSSODescriptor></md:EntityDescriptor>
             """;
     }
+
+    /// <summary>Şifreleme sertifikası, bilgi dosyasını okumayan sağlayıcılar için.</summary>
+    public async Task<string> Certificate(CancellationToken ct) => (await _key.Get(ct)).ExportCertificatePem() + "\n";
 
     // ---- giriş
 
@@ -131,16 +142,21 @@ public sealed class Saml(MetaStore meta, Sso sso)
     private Saml2AuthnResponse Verify(HttpContext c, Idp idp, NameValueCollection form)
     {
         var q = new ITfoxtec.Identity.Saml2.Http.HttpRequest { Method = "POST", Form = form, QueryString = "", Query = [] };
+        var secret = false;
         try
         {
             var b = new Saml2PostBinding();
-            var r = new Saml2AuthnResponse(Config(c, idp));
+            var g = Config(c, idp);
+            if (secret = SamlKey.Check(Encoding.UTF8.GetString(Convert.FromBase64String(form["SAMLResponse"]!)))) g.DecryptionCertificates.Add(_key.Current ?? throw new SsoException("sso_failed", "this server has no key for encrypted assertions yet; its metadata creates one"));
+            var r = new Saml2AuthnResponse(g);
             b.ReadSamlResponse(q, r);
             if (r.Status != Saml2StatusCodes.Success) throw new SsoException("sso_refused", $"{r.Status} {r.StatusMessage}");
             b.Unbind(q, r); // imza, yayıncı, hedef kitle ve süre burada denetlenir
             if (r.Destination is { } d && d.OriginalString != _sso.PublicUrl(c) + AcsPath) throw new SsoException("sso_failed", "the response was meant for another address");
             return r;
         }
+        // Neden açılamadığı söylenmez: yanlış anahtar, bozuk dolgu ve bozuk içerik ayırt edilirse şifreli metin denenerek çözülebilir
+        catch (Exception e) when (secret && e is AggregateException or System.Security.Cryptography.CryptographicException) { throw new SsoException("sso_failed", "the encrypted assertion could not be opened"); }
         catch (Exception e) when (e is not (SsoException or OutOfMemoryException)) { throw new SsoException("sso_failed", e.GetType().Name + ": " + e.Message.Split('\n')[0]); } // kitaplık bozuk içerikte türlü hatalar verir; hiçbiri giriş sayılmaz
     }
 

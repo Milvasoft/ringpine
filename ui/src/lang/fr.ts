@@ -828,6 +828,8 @@ const fr: Dict = {
   samlAcsTip: 'Ajoutez-la à l’application chez votre fournisseur. Elle découle de l’adresse du serveur définie dans « Général ».',
   samlEntity: 'ID d’entité',
   samlEntityTip: 'C’est aussi l’adresse des métadonnées de ce serveur.',
+  samlCertificate: 'Certificat de chiffrement',
+  samlCertificateTip: 'Nécessaire seulement si votre fournisseur chiffre les assertions sans lire les métadonnées. Téléchargez-le à cette adresse et ajoutez-le chez lui.',
   metadata: 'Métadonnées du fournisseur',
   metadataTip: 'Une adresse est relue automatiquement : un nouveau certificat ne demande aucune intervention ici.',
   byAddress: 'Par adresse',

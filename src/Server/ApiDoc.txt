@@ -280,6 +280,7 @@ GET /api/auth/sso/{id} | Start single sign-on
 GET /api/auth/sso/callback | Return address of OpenID Connect
 GET /api/auth/saml/finish | Last step of SAML sign-in
 GET /api/auth/saml/metadata | SAML details for the identity provider
+GET /api/auth/saml/certificate | Certificate for encrypting SAML assertions, as a PEM file
 POST /api/auth/saml/acs | Return address of SAML
 POST /api/auth/passkey/options | Values the browser needs to sign in with a passkey
 POST /api/auth/passkey | Sign in with a passkey

@@ -580,6 +580,15 @@ Claude and other MCP clients can connect with OAuth instead of a key. The addres
 
 **Activity log:** download it under **Settings → Activity**, or send new entries to a webhook, for example of a SIEM, under **Security policy**. The body is `{ "type": "activity", "entries": [ … ] }`. With a signing key it carries `X-Ringpine-Timestamp` and `X-Ringpine-Signature` like the alert webhook. Entries are sent again until the receiver answers with 2xx, so one can arrive twice.
 
+### Encrypted SAML assertions
+
+Nothing has to be switched on. The metadata of the server (**Settings → Single sign-on**, *Entity ID*) carries a certificate for encryption, and a provider that reads it can encrypt. If yours wants the certificate as a file, download it from the address under *Encryption certificate* in the same form.
+
+- Accepted: AES-128 and AES-256, GCM or CBC, with the key wrapped by RSA-OAEP. RSA 1.5 is refused.
+- Encryption does not replace the signature: the assertion or the response around it must still be signed by the provider.
+- The private key is made the first time it is needed, is kept in the database like the other secrets (encrypted when `RINGPINE_SECRET_KEY` is set) and is never shown. If you change `RINGPINE_SECRET_KEY`, a new key is made and the provider needs the new certificate.
+- A provider that was set up before this version has no certificate and goes on sending unencrypted assertions until it reads the metadata again.
+
 ## User directory (SCIM)
 
 With SCIM 2.0 a directory creates, changes and switches off accounts here. Connect it under **Settings → User directory**; the page gives the address (`https://logs.example.com/scim/v2`) and a token that is shown once. The address must be reachable from the directory.

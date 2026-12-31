@@ -827,6 +827,8 @@ const en = {
   samlAcsTip: 'Add this to the application at your provider. It comes from the server address under General.',
   samlEntity: 'Entity ID',
   samlEntityTip: 'Also the address of this server’s own metadata.',
+  samlCertificate: 'Encryption certificate',
+  samlCertificateTip: 'Only needed when your provider encrypts assertions and does not read the metadata. Download it from this address and add it there.',
   metadata: 'Provider metadata',
   metadataTip: 'An address is read again by itself, so a new certificate needs no work here.',
   byAddress: 'By address',

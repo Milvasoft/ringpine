@@ -4,6 +4,7 @@ The client libraries have their own versions; see [sdks](sdks).
 
 ## Unreleased
 
+- SAML: encrypted assertions are accepted. The server makes its own key for this, and its metadata carries the certificate. [How](docs/operations.md#encrypted-saml-assertions)
 - After an upgrade the browser shows the new interface at once. Before, it could keep opening the old one for a while.
 
 ## 0.13.1

@@ -78,7 +78,7 @@ try {
     users: [kcUser('ayse', 'ayse@example.com', ['/log-admins']), kcUser('mehmet', 'mehmet@example.com', ['/others']), kcUser('dis', 'dis@elsewhere.test', []), kcUser('deniz', 'deniz@example.com', []), kcUser('sahte', 'kurban@example.com', [], false)],
   }))
   docker('run', '-d', '--name', `${N}-ch`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${pw.db}`, '--ulimit', 'nofile=262144', 'clickhouse/clickhouse-server:26.8')
-  docker('run', '-d', '--name', `${N}-kc`, '-p', `${KC}:8080`, '-v', `${tmp.replaceAll('\\', '/')}/realm.json:/opt/keycloak/data/import/realm.json:ro`, 'quay.io/keycloak/keycloak:26.8.4', 'start-dev', '--import-realm')
+  docker('run', '-d', '--name', `${N}-kc`, '-p', `${KC}:8080`, '-e', 'KC_BOOTSTRAP_ADMIN_USERNAME=admin', '-e', `KC_BOOTSTRAP_ADMIN_PASSWORD=${pw.first}`, '-v', `${tmp.replaceAll('\\', '/')}/realm.json:/opt/keycloak/data/import/realm.json:ro`, 'quay.io/keycloak/keycloak:26.8.4', 'start-dev', '--import-realm')
   docker('run', '-d', '--name', `${N}-ld`, '-p', `${LD}:389`, '-e', 'LDAP_DOMAIN=example.org', '-e', `LDAP_ADMIN_PASSWORD=${pw.ldapAdmin}`, '-e', 'LDAP_TLS=false', 'osixia/openldap:1.5.0')
   docker('run', '-d', '--name', `${N}-mp`, '-p', `${MP}:8025`, '-p', `${SMTP}:1025`, 'axllent/mailpit:latest')
   if (!(await until(async () => (await sql('SELECT 1')).trim() === '1'))) throw new Error('database did not start')
@@ -218,6 +218,15 @@ try {
   ok('saml: broken input is refused', (await post(new Browser(), forge('<a/>'))) === '/?sso=sso_failed' && (await post(new Browser(), new URLSearchParams({ SAMLResponse: '%%%', RelayState: smId }))) === '/?sso=sso_failed' && (await post(new Browser(), new URLSearchParams({ RelayState: 'x' }))) === '/?sso=sso_expired')
   ok('saml: the file can be given instead of the address', (await admin.api(`/sso/${smId}`, 'PUT', { ...sm, authority: '', metadata: await (await fetch(meta)).text() })).s === 204 && (await new Browser().sso(smId, 'ayse', pw.ayse)) === '/')
   ok('saml: the file stays when it is not sent again', (await admin.api(`/sso/${smId}`, 'PUT', { ...sm, authority: '', name: 'SAML 2' })).s === 204 && (await admin.api('/sso')).d.providers.find((x) => x.id === smId).hasMetadata === true && (await new Browser().sso(smId, 'ayse', pw.ayse)) === '/')
+  // Sağlayıcı bildirimi, sunucunun kendi sertifikasıyla şifreler
+  const cert = spec.match(/use="encryption"[\s\S]*?<ds:X509Certificate>([^<]+)/)?.[1], pem = await (await new Browser().go('/api/auth/saml/certificate')).text()
+  ok('saml: metadata carries the encryption certificate', cert && pem.replace(/-----[^-]+-----|\s/g, '') === cert, spec.slice(0, 300))
+  const kcToken = (await (await fetch(`http://localhost:${KC}/realms/master/protocol/openid-connect/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'password', client_id: 'admin-cli', username: 'admin', password: pw.first }) })).json()).access_token
+  const kc = (path, method = 'GET', body) => fetch(`http://localhost:${KC}/admin/realms/test${path}`, { method, headers: { authorization: `Bearer ${kcToken}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) })
+  const client = (await (await kc('/clients?clientId=' + encodeURIComponent(`${B}/api/auth/saml/metadata`))).json())[0]
+  ok('saml: encryption is switched on at the provider', (await kc('/clients/' + client.id, 'PUT', { ...client, attributes: { ...client.attributes, 'saml.encrypt': 'true', 'saml.encryption.certificate': cert } })).status === 204)
+  const s2 = new Browser(), eBack = await s2.sso(smId, 'ayse', pw.ayse), eXml = Buffer.from(s2.saml.body.get('SAMLResponse'), 'base64').toString()
+  ok('saml: an encrypted assertion signs in', eXml.includes('EncryptedAssertion') && !eXml.includes('ayse@example.com') && eBack === '/' && (await s2.api('/auth')).d.user?.email === 'ayse@example.com', { eBack, methods: eXml.match(/Algorithm="[^"]+"/g), out: out.slice(-600) })
   await admin.api(`/sso/${smId}`, 'DELETE')
 
   // ---- açık oturumlar
