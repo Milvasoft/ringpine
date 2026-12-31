@@ -515,7 +515,7 @@ const en = {
   'n.dbDown': 'The log database is not reachable',
   'n.queue': 'The log queue is filling up',
   'n.queueOk': 'The log queue is back to normal',
-  'n.replica': 'A database server is down; the others go on',
+  'n.replica': 'A database server is down or behind; the others go on',
   'n.replicaOk': 'All database servers are running again',
   'n.rejected': 'The database refused some lines',
   'n.channel': 'A notification could not be sent:',

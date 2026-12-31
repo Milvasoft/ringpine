@@ -95,12 +95,12 @@ try {
   ok('an empty replica gets its tables and data back', await until(async () => { const [, , b, b2] = await each('SELECT count() FROM logs.logs'); return b2 > 0 && Math.abs(b - b2) < 200 && (await states()) === '2222' }, 90e3), [await each('SELECT count() FROM logs.logs'), await hosts()])
 
   // ---- onarımı yarım kalmış kopya: tablolar var, sayaçları besleyen görünüm yok. Diğer kopya kapanınca satır oraya sayaçsız yazılmamalı
-  const summed = async () => Number(await sql('SELECT sum(count) FROM logs_all.pattern_minutes', DB.a))
+  const summed = async () => { const q = 'SELECT sum(count) FROM logs_all.pattern_minutes'; return Number(await sql(q, DB.a).catch(() => sql(q, DB.a2))) }
   stop = true; await flow; stop = false
   await until(async () => (await total()) === sent)
   await sql('DROP TABLE logs.pattern_minutes_mv SYNC', DB.b2)
   const views = async () => Number(await sql("SELECT count() FROM system.tables WHERE database = 'logs' AND engine = 'MaterializedView'", DB.b2)), all4 = Number(await sql("SELECT count() FROM system.tables WHERE database = 'logs' AND engine = 'MaterializedView'", DB.b))
-  ok('a missing view is put back', await until(async () => (await views()) === all4 && (await states()) === '2222', 30e3), [await views(), all4, await hosts()])
+  ok('a missing view is put back', await until(async () => (await views()) === all4 && (await states()) === '2222', 90e3), [await views(), all4, await hosts()])
   compose('stop', '-t', '2', name.b)
   for (let i = 0; i < 20; i++) { await batch(20); await sleep(50) }
   ok('the counts have every line', await until(async () => (await summed()) === sent && (await total()) === sent, 60e3), [await summed(), await total(), sent])
@@ -116,6 +116,53 @@ try {
   stop = true; await flow2
   ok('nothing is lost and nothing is written twice', await until(async () => (await total()) === sent, 120e3), [await total(), sent, lost])
   ok('replicas are equal again', await until(async () => { const [a, a2, b, b2] = await each('SELECT count() FROM logs.logs'); return a === a2 && b === b2 && a + b === sent }, 60e3), await each('SELECT count() FROM logs.logs'))
+
+  // ---- iki kopya: satır ikisine de ulaşmadan yazılmış sayılmaz, biri geç kalınca yazma durmaz
+  const load = (n = 20) => { let on = true; const run = (async () => { while (on) { await batch(n); await sleep(100) } })(); return async () => { on = false; await run } }
+  const destroy = (k, volume) => { execFileSync('docker', ['rm', '-f', compose('ps', '-aq', name[k]).trim()]); execFileSync('docker', ['volume', 'rm', env.COMPOSE_PROJECT_NAME + '_' + volume]) }
+  const healthy = (ms = 120e3) => until(async () => (await states()) === '2222', ms)
+  const exact = (ms = 120e3) => until(async () => (await total()) === sent && (await summed()) === sent, ms), counts = async () => [await total(), await summed(), sent, await each('SELECT count() FROM logs.logs'), await states()]
+  const waiting = async () => (await c.get('/system')).d.queue.rows
+
+  // Kopya açık ama satır almıyor (ağı kopuk, diski yavaş)
+  await sql('SYSTEM STOP FETCHES', DB.a2)
+  const halt = load(), slow = Date.now()
+  ok('a replica that takes no lines is left out', await until(async () => (await states())[1] === '1', 40e3), await hosts()); console.log(`     left out after ${Date.now() - slow} ms`)
+  ok('writing goes on with one copy', await until(async () => (await total()) > sent - 100 && (await total()) > 0, 20e3), await counts())
+  const t1 = Date.now(), saved = (await c.post('/users', { userName: 'bob', name: 'Bob', roles: ['viewer'], password: 'long-password-1' })).s
+  ok('settings are saved without a wait', saved < 300 && Date.now() - t1 < 4000, [saved, Date.now() - t1])
+  // Son satırlar yalnızca ilk kopyada. O kapanıp öteki açılır, sonra o döner: yazılmış satır geri alınmamalı, çiftlenmemeli
+  await halt(); await until(async () => (await total()) === sent)
+  compose('stop', '-t', '5', name.a); await sql('SYSTEM START FETCHES', DB.a2)
+  const halt2 = load(); await sleep(45e3); compose('start', name.a)
+  ok('both copies are used again once they are equal', await healthy(), await hosts())
+  await halt2()
+  ok('nothing is lost or doubled when the only copy with the last lines restarts', await exact(), await counts())
+  ok('no file is kept back', await until(async () => (await waiting()) === 0, 60e3), await waiting())
+
+  // Bir kopya durur, döner; sonra öteki diskiyle birlikte yok olur
+  const halt3 = load(50)
+  compose('stop', '-t', '2', name.a2); await sleep(8000); compose('start', name.a2)
+  ok('the returned copy counts again', await healthy(), await hosts())
+  destroy('a', 'logs'); await sleep(8000); compose('up', '-d', name.a)
+  ok('the destroyed copy is filled again', await healthy(240e3), await hosts())
+  await halt3()
+  ok('every line survives the loss of one copy under load', await exact(), await counts())
+
+  // Satırlar yalnızca ilk kopyadayken o kopya yok olur: henüz yazılmış sayılmadıkları için kuyruktan yeniden yazılırlar
+  await sql('SYSTEM STOP FETCHES', DB.a2)
+  for (let i = 0; i < 6; i++) { await batch(20); await sleep(200) }
+  ok('the lines are on the first copy only', await until(async () => { const [a, a2] = await each('SELECT count() FROM logs.logs'); return a > a2 }, 5000, 50), await each('SELECT count() FROM logs.logs'))
+  destroy('a', 'logs'); await sql('SYSTEM START FETCHES', DB.a2)
+  const before = await until(total)
+  for (let i = 0; i < 10; i++) { await batch(20); await sleep(100) }
+  ok('new lines are written while the others wait', await until(async () => (await total()) >= before + 200, 60e3), await counts())
+  ok('the files of the missing lines are kept', (await total()) < sent && (await waiting()) >= sent - (await total()), [await waiting(), await counts()])
+  compose('up', '-d', name.a)
+  ok('the cluster is whole again', await healthy(240e3), await hosts())
+  ok('lines that only the destroyed copy had are written again, once', await exact(), await counts())
+  ok('the queue is empty', await until(async () => (await waiting()) === 0, 60e3), await waiting())
+  ok('both shards have equal copies', await until(async () => { const [a, a2, b, b2] = await each('SELECT count() FROM logs.logs'); return a === a2 && b === b2 && a + b === sent }, 60e3), await counts())
 
   // ---- silme ve saklama
   const from = new Date(Date.now() - 6 * 3600e3).toISOString(), to = new Date().toISOString(), q = 'service = api and what = packed'

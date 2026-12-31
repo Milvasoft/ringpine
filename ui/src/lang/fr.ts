@@ -516,7 +516,7 @@ const fr: Dict = {
   'n.dbDown': 'La base de données des logs est injoignable',
   'n.queue': 'La file d’attente des logs se remplit',
   'n.queueOk': 'La file d’attente des logs est revenue à la normale',
-  'n.replica': 'Un serveur de base de données est arrêté ; les autres continuent',
+  'n.replica': 'Un serveur de base de données est arrêté ou en retard ; les autres continuent',
   'n.replicaOk': 'Tous les serveurs de base de données fonctionnent à nouveau',
   'n.rejected': 'La base de données a refusé des lignes',
   'n.channel': 'Une notification n’a pas pu être envoyée :',

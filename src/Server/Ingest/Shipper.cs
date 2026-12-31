@@ -35,9 +35,13 @@ public sealed class Shipper(DiskQueue queue, SpanQueue spans, ClickHouse ch, Set
             while (_boot.Paused) await Task.Delay(500, stop);
             try
             {
-                await _ch.Insert(table, columns, () => new SegmentContent(seg.Path), queue.NodeId + ":" + seg.Name, shard, stop);
-                queue.Complete(seg);
-                if (queue == _queue) Interlocked.Add(ref _stats.Shipped, seg.Rows);
+                if (await Write() is { } held) _ = Task.Run(() => Hold(held), CancellationToken.None);
+                else
+                {
+                    queue.Complete(seg);
+                    if (queue == _queue) Interlocked.Add(ref _stats.Shipped, seg.Rows);
+                }
+
                 _stats.LastShipped = DateTime.UtcNow;
                 return;
             }
@@ -59,6 +63,30 @@ public sealed class Shipper(DiskQueue queue, SpanQueue spans, ClickHouse ch, Set
                 await Task.Delay(Math.Min(15_000, 250 << Math.Min(attempt, 6)) + Random.Shared.Next(250), stop);
             }
         }
+
+        // Dosya adı belirteçtir: aynı parti yeniden gönderilince tanınır
+        string Token() => queue.NodeId + ":" + seg.Name;
+        SegmentContent Rows() => new(seg.Path);
+        FirstRow First() => RowWriter.Find(DiskQueue.Read(seg.Path).First().Data, table == "spans");
+        Task<Held?> Write() => _ch.Insert(table, columns, Rows, Token(), shard, stop, tried: maybe || seg.Recovered, First);
+
+        // Satırlar yalnızca şu an ulaşılamayan sunucuda: o dönene ya da yerine boş bir sunucu gelene kadar dosya durur. Yeni partiler bunu beklemez.
+        async Task Hold(Held held)
+        {
+            _log.LogWarning("{Rows} rows may be only on a database server of shard {Shard} that is not reachable; their file is kept until it is back", seg.Rows, held.Shard + 1);
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(2000, stop);
+                    if (_boot.Paused || !await _ch.Finish(table, columns, Rows, Token(), shard, First(), held, stop)) continue;
+                    queue.Complete(seg);
+                    if (queue == _queue) Interlocked.Add(ref _stats.Shipped, seg.Rows);
+                    return;
+                }
+                catch (Exception e) when (e is HttpRequestException or ClickHouseException or IOException or OperationCanceledException) { _log.LogInformation("{Rows} kept rows were not settled, will retry: {Error}", seg.Rows, e.Message.Split('\n')[0]); }
+            }
+        }
     }
 
     private sealed class SegmentContent(string path) : HttpContent
@@ -76,6 +104,8 @@ public sealed class Bootstrap(ClickHouse ch, MetaStore meta, Settings settings, 
     private readonly MetaStore _meta = meta;
     private readonly Settings _s = settings;
     private readonly ILogger<Bootstrap> _log = log;
+
+    private readonly int[] _told = [.. ch.Hosts.Select(h => h.State)];
 
     public Task SchemaReady => _ready.Task;
     public bool DatabaseUp { get; private set; }
@@ -95,6 +125,7 @@ public sealed class Bootstrap(ClickHouse ch, MetaStore meta, Settings settings, 
                 // Boş diskle geri gelen bir kopyanın tabloları yeniden kurulur, verisini diğer kopyadan alır
                 // Onarım yarıda kalırsa bitene kadar yinelenir; geri yükleme sürerken tablolara dokunulmaz
                 repair |= await _ch.Watch(() => Paused, stop);
+                foreach (var (h, i) in _ch.Hosts.Select((h, i) => (h, i))) if (_told[i] != h.State) { _told[i] = h.State; if (h.State == 2) _log.LogInformation("Database server {Name} has everything again", h.Name); else _log.LogWarning("Database server {Name}: {Error}", h.Name, h.Error); }
                 if (repair && !Paused) { await Schema.Apply(_ch, _s, stop); repair = false; }
                 await _meta.Refresh(stop);
                 DatabaseUp = true;

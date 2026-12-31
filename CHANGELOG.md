@@ -5,6 +5,7 @@ The client libraries have their own versions; see [sdks](sdks).
 ## Unreleased
 
 - After an upgrade the browser shows the new interface at once. Before, it could keep opening the old one for a while.
+- Database cluster with two replicas: a line now counts as written when both have it, so losing one server no longer loses the newest lines. When one replica is down or late, writing goes on with the other, and **System** says so. [What to know](docs/operations.md#database-cluster).
 
 ## 0.13.1
 
