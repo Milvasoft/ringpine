@@ -25,5 +25,7 @@ USER app
 VOLUME /data
 EXPOSE 8080 4317
 ENV ASPNETCORE_HTTP_PORTS= RINGPINE_DATA_DIR=/data DOTNET_gcServer=1 DOTNET_TieredPGO=1
+# The MCP Registry checks this name before it lists the image
+LABEL io.modelcontextprotocol.server.name="io.github.Milvasoft/ringpine"
 HEALTHCHECK --interval=10s --timeout=4s --start-period=20s CMD ["/entrypoint.sh", "--health"]
 ENTRYPOINT ["/entrypoint.sh"]
