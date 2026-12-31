@@ -34,7 +34,7 @@ drop()
 try {
   run('kind', ['create', 'cluster', '--name', K, '--wait', '120s'])
   // Hazır imajlar kümeye elden verilir; kind'in kendi yükleyicisi çok mimarili imajlarda takılıyor
-  for (const i of [`ghcr.io/milvasoft/ringpine:${version}`, 'clickhouse/clickhouse-server:26.8', 'clickhouse/clickhouse-keeper:26.8'])
+  for (const i of [`ghcr.io/milvasoft/ringpine:${version}`, 'clickhouse/clickhouse-server:26.12.13.5-alpine', 'clickhouse/clickhouse-keeper:26.12.13.5-alpine'])
     execFileSync('docker', ['exec', '-i', `${K}-control-plane`, 'ctr', '-n=k8s.io', 'images', 'import', '--local', '--platform', 'linux/' + (process.arch === 'arm64' ? 'arm64' : 'amd64'), '-'], { input: execFileSync('docker', ['save', i], { maxBuffer: 2 ** 31 - 1 }), stdio: ['pipe', 'ignore', 'pipe'], maxBuffer: 1 << 26 })
 
   helm('install', 'ringpine', '/chart', '-n', 'one', '--create-namespace', '--wait', '--timeout', '5m', ...small)

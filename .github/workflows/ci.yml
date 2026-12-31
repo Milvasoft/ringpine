@@ -65,5 +65,5 @@ jobs:
         with: { node-version: 22 }
       - run: |
           docker build -t ghcr.io/milvasoft/ringpine:$(sed -n 's/^appVersion: "\(.*\)"/\1/p' deploy/helm/ringpine/Chart.yaml) .
-      - run: docker pull -q clickhouse/clickhouse-server:26.8 && docker pull -q clickhouse/clickhouse-keeper:26.8
+      - run: docker pull -q clickhouse/clickhouse-server:26.12.13.5-alpine && docker pull -q clickhouse/clickhouse-keeper:26.12.13.5-alpine
       - run: node tests/chart/run.mjs

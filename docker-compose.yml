@@ -43,7 +43,7 @@ services:
       RINGPINE_BACKUP_S3_REGION: ${BACKUP_S3_REGION:-us-east-1}
     volumes: [queue:/data]
   database:
-    image: clickhouse/clickhouse-server:26.8
+    image: clickhouse/clickhouse-server:26.12.13.5-alpine
     restart: unless-stopped
     # No published port: only the server can reach the database.
     environment:

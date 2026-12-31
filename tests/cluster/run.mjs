@@ -151,8 +151,10 @@ try {
 
   // Satırlar yalnızca ilk kopyadayken o kopya yok olur: henüz yazılmış sayılmadıkları için kuyruktan yeniden yazılırlar
   await sql('SYSTEM STOP FETCHES', DB.a2)
-  for (let i = 0; i < 6; i++) { await batch(20); await sleep(200) }
-  ok('the lines are on the first copy only', await until(async () => { const [a, a2] = await each('SELECT count() FROM logs.logs'); return a > a2 }, 5000, 50), await each('SELECT count() FROM logs.logs'))
+  // Parti hangi parçaya gideceğini adından alır: bu parçaya biri düşene kadar gönderilir
+  const alone = async () => { const [a, a2] = await each('SELECT count() FROM logs.logs'); return a > a2 }
+  for (let i = 0; i < 12 && !(await alone()); i++) { await batch(20); await until(alone, 600, 50) }
+  ok('the lines are on the first copy only', await alone(), await each('SELECT count() FROM logs.logs'))
   destroy('a', 'logs'); await sql('SYSTEM START FETCHES', DB.a2)
   const before = await until(total)
   for (let i = 0; i < 10; i++) { await batch(20); await sleep(100) }

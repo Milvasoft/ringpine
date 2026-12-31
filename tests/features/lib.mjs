@@ -18,7 +18,7 @@ export const cleanup = () => { try { rmSync(tmp, { recursive: true, force: true 
 
 /** Soğuk depolu ayrı veritabanı: depo adresi açılışta gerektiği için ortak olanla karışmaz. */
 export const COLD = 18145
-export const cold = () => docker('run', '-d', '--name', `${N}-cold`, '-p', `${COLD}:8123`, '--add-host', 'host.docker.internal:host-gateway', '-v', `${join(root, 'deploy/clickhouse-cold.xml')}:/etc/clickhouse-server/config.d/cold.xml:ro`, '-e', `COLD_S3_URL=${s3('cold')}/logs/`, '-e', `COLD_S3_KEY=${s3Key}`, '-e', `COLD_S3_SECRET=${s3Secret}`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, process.env.CLICKHOUSE_IMAGE ?? 'clickhouse/clickhouse-server:26.8')
+export const cold = () => docker('run', '-d', '--name', `${N}-cold`, '-p', `${COLD}:8123`, '--add-host', 'host.docker.internal:host-gateway', '-v', `${join(root, 'deploy/clickhouse-cold.xml')}:/etc/clickhouse-server/config.d/cold.xml:ro`, '-e', `COLD_S3_URL=${s3('cold')}/logs/`, '-e', `COLD_S3_KEY=${s3Key}`, '-e', `COLD_S3_SECRET=${s3Secret}`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, process.env.CLICKHOUSE_IMAGE ?? 'clickhouse/clickhouse-server:26.12.13.5-alpine')
 /** Kovayı imzalı istekle oluşturur. İçine bir dosya da yazar: yeni açılan depo ilk yazmada yer ayırırken veritabanının süre sınırını aşabiliyor. */
 export async function bucket(name, port = S3) {
   await put(name, port)

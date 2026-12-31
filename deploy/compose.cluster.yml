@@ -2,7 +2,7 @@
 #   docker compose -f docker-compose.yml -f deploy/compose.cluster.yml up -d
 # On one machine this only shows how it works. For real use put every database on its own machine.
 x-database: &database
-  image: clickhouse/clickhouse-server:26.8
+  image: clickhouse/clickhouse-server:26.12.13.5-alpine
   restart: unless-stopped
   depends_on: [keeper-1, keeper-2, keeper-3]
   ulimits: { nofile: { soft: 262144, hard: 262144 } }
@@ -12,7 +12,7 @@ x-environment: &environment
   CLICKHOUSE_PASSWORD: ${DB_PASSWORD:-logs}
   CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
 x-keeper: &keeper
-  image: clickhouse/clickhouse-keeper:26.8
+  image: clickhouse/clickhouse-keeper:26.12.13.5-alpine
   restart: unless-stopped
 services:
   server:

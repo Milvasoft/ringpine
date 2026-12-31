@@ -122,7 +122,7 @@ public class ClusterTests
         w.Clear();
         var step = new LogServer.Ingest.Span();
         (step.E.Timestamp, step.E.TraceId, step.E.SpanId) = (e.Timestamp, e.TraceId, e.SpanId);
-        LogServer.Ingest.RowWriter.Write(w, step);
+        LogServer.Ingest.RowWriter.Write(w, step, e.Timestamp);
         var span = LogServer.Ingest.RowWriter.Find(w.WrittenSpan, spans: true);
         Assert.Equal((e.TraceId, "b1", 1767323045000000000L), ((string)span.Args["t"], (string)span.Args["s"], (long)span.Args["ts"]));
     }

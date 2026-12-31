@@ -60,7 +60,7 @@ cold:
 
 database:
   enabled: true           # false: use your own ClickHouse, with url, user and name below
-  image: { repository: clickhouse/clickhouse-server, tag: "26.8" }
+  image: { repository: clickhouse/clickhouse-server, tag: "26.12.13.5-alpine" }
   shards: 1               # each shard holds a part of the lines
   replicas: 1             # each replica holds the same lines; 2 or more survive the loss of a server
   persistence: { size: 100Gi, storageClass: "" }
@@ -75,7 +75,7 @@ database:
 
 # Used when there is more than one database server.
 keeper:
-  image: { repository: clickhouse/clickhouse-keeper, tag: "26.8" }
+  image: { repository: clickhouse/clickhouse-keeper, tag: "26.12.13.5-alpine" }
   replicas: 3
   persistence: { size: 5Gi, storageClass: "" }
   resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
