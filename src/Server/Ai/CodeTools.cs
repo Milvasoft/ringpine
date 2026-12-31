@@ -17,7 +17,7 @@ public sealed partial class McpTools
     private Evidence Evidence => _http.RequestServices.GetRequiredService<Evidence>();
     private CodeReader Reader => _http.RequestServices.GetRequiredService<CodeReader>();
 
-    [McpServerTool(Name = "get_full_evidence", ReadOnly = true), Description("Everything known about one problem in one text: logs, the failing request, calls between services, CPU/memory/disk of the servers and containers, uptime checks, alerts, deploys and commits, changed metrics and the source code at the failing line. Give one of pattern_id, trace_id, log_id, or a time window. Larger than get_incident_packet; use it to find a root cause.")]
+    [McpServerTool(Name = "get_full_evidence", ReadOnly = true), Description("Everything known about one problem in one text: logs, the failing request, calls between services, CPU/memory/disk and wrong clocks of the servers and containers, uptime checks, alerts, deploys and commits, changed metrics and the source code at the failing line. Give one of pattern_id, trace_id, log_id, or a time window. Larger than get_incident_packet; use it to find a root cause.")]
     public Task<string> FullEvidence(string? pattern_id = null, string? trace_id = null, string? log_id = null, [Description("e.g. 2h, 1d or ISO UTC; only without an id")] string? from = null, string? to = null, string? service = null, string? env = null, int max_tokens = 10_000, [Description(InProject)] string? project = null, CancellationToken ct = default) =>
         Run(async () =>
         {

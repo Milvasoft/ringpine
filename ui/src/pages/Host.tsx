@@ -5,6 +5,7 @@ import { go, qs, quote, setParams, useApi, useLocation, useRange, type Deploy } 
 import { send, useAct, useCan } from '../me'
 import { RangePicker } from '../range'
 import { Bar, Confirm, Drawer, Empty, Err, Head, InfoTip, Link, Menu, ProjectTag } from '../ui'
+import { ClockNote } from './HostLine'
 import { degrees, Meter, rate, Up, type Host } from './Hosts'
 
 interface Curve { metric: string; item: string; part: string; points: [number, number | null, number | null][] }
@@ -76,6 +77,7 @@ export function HostPage({ name }: { name: string }) {
         {can('settings.manage') && d && !d.up && <Menu className="btn icon" label={t('hostMore')} icon="settings" tour="host-more" hide items={[{ label: t('hostRemove'), icon: 'trash', danger: true, tour: 'host-remove', run: () => setDel(true) }]} />}
       </Head>
       {(h.error ?? s.error ?? act.err) && <Err e={(h.error ?? s.error ?? act.err)!} retry={() => { h.reload(); s.reload() }} />}<Bar on={h.loading || s.loading} />
+      {d?.clock && <ClockNote list={[d.clock]} />}
       {d && <dl className="hostfacts card">{([[t('hostOs'), d.os || d.osType], [t('hostCores'), d.cores !== null && `${num(d.cores)}${d.arch ? ` (${d.arch})` : ''}`], [t('hostMemory'), d.memoryLimit !== null && ram(d.memoryLimit)], [t('hostUptime'), d.up && d.uptime !== null && lasting(d.uptime * 1000)], [t('hostAgent'), d.agent]] as [string, string | false][]).filter((x) => x[1]).map(([k, v]) => <div key={k}><dt>{k}</dt><dd className="any">{v}</dd></div>)}</dl>}
       {s.data && <div className="card body stack">{lanes.length ? <Lanes times={times} step={s.data.step} lanes={lanes} marks={marks} onRange={zoom} onPick={setPick} /> : <Empty title={t('hostNoData')} text={t('hostNoDataText')} />}{pick !== null ? <Moment at={pick} step={s.data.step} q={q} onClose={() => setPick(null)} /> : lanes.length > 0 && <p className="faint small">{t('hostPickHint')}</p>}</div>}
       <div className="half">

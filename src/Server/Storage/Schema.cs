@@ -5,6 +5,8 @@ namespace LogServer.Storage;
 /// <summary>Tabloları kurar ve saklama süresini uygular. Her açılışta güvenle yeniden çalışır.</summary>
 public static class Schema
 {
+    /// <summary>Adımın sunucuya varış anı. Sütun eklenmeden önce yazılan adımlarda sıfırdır.</summary>
+    private const string Received = "received DateTime64(3, 'UTC') DEFAULT toDateTime64(0, 3, 'UTC') CODEC(Delta(8), ZSTD(1))";
     private const string Engine = "SETTINGS non_replicated_deduplication_window = 10000";
 
     /// <summary>
@@ -120,7 +122,7 @@ public static class Schema
               ts DateTime64(9, 'UTC') CODEC(Delta(8), ZSTD(1)), trace_id String CODEC(ZSTD(1)), span_id String CODEC(ZSTD(1)), parent_id String CODEC(ZSTD(1)),
               name LowCardinality(String), kind LowCardinality(String), service LowCardinality(String), env LowCardinality(String), host LowCardinality(String), version LowCardinality(String),
               duration_ms Float64 CODEC(ZSTD(1)), status LowCardinality(String), status_message String CODEC(ZSTD(1)),
-              attrs Map(LowCardinality(String), String) CODEC(ZSTD(1)), events String CODEC(ZSTD(1)), project LowCardinality(String),
+              attrs Map(LowCardinality(String), String) CODEC(ZSTD(1)), events String CODEC(ZSTD(1)), project LowCardinality(String), {Received},
               INDEX i_trace trace_id TYPE bloom_filter(0.001) GRANULARITY 1
             ) ENGINE = MergeTree PARTITION BY toDate(ts) ORDER BY (service, toStartOfFiveMinutes(ts), name, ts)
             TTL toDateTime(ts) + INTERVAL {Math.Min(s.RetentionDays, 14)} DAY DELETE
@@ -155,6 +157,16 @@ public static class Schema
             TTL toDateTime(seen) + INTERVAL 30 DAY DELETE
             {Engine}
             """;
+        // Gönderen başına dakikalık gecikme: satırın zamanı ile varış anı arasındaki en küçük fark (ms). Eksiyse gönderenin saati ileridir. Dakika varış anınındır
+        foreach (var table in new[] { "clock_logs", "clock_spans" })
+            yield return $"""
+                CREATE TABLE IF NOT EXISTS {db}.{table} (
+                  project LowCardinality(String), service LowCardinality(String), host LowCardinality(String), minute DateTime('UTC') CODEC(Delta(4), ZSTD(1)),
+                  n SimpleAggregateFunction(sum, UInt64) CODEC(ZSTD(1)), early SimpleAggregateFunction(sum, UInt64) CODEC(ZSTD(1)), low SimpleAggregateFunction(min, Int64) CODEC(ZSTD(1))
+                ) ENGINE = AggregatingMergeTree PARTITION BY toDate(minute) ORDER BY (toStartOfHour(minute), project, host, service, minute)
+                TTL minute + INTERVAL {Math.Max(s.RetentionDays, 90)} DAY DELETE
+                {Engine}, ttl_only_drop_parts = 1
+                """;
         // Deploy, çözüm, anahtar, ayar: az sayıda kayıt, son yazılan geçerli
         yield return $"""
             CREATE TABLE IF NOT EXISTS {db}.meta (
@@ -309,6 +321,7 @@ public static class Schema
             FROM {db}.spans WHERE parent_id = '' OR kind IN ('server', 'consumer')
             """),
         .. Hosts.HostSql.Views(db),
+        .. Hosts.Clocks.Views(db),
     ];
 
     /// <summary>0.3'ten önce kurulmuş tablolara proje sütunu eklenir. Toplayan tablolarda sıralama anahtarına da girmelidir, yoksa iki projenin aynı kalıbı birleşir.</summary>
@@ -385,6 +398,7 @@ public static class Schema
         await Task.WhenAll(ch.Hosts.Where(h => !ch.Cluster || h.State > 0).Select(async h =>
         {
             var views = (await ch.Read(h, "SELECT name, as_select AS q FROM system.tables WHERE database = {db:String} AND engine = 'MaterializedView'", new Dictionary<string, object> { ["db"] = s.Database }, 20, ct)).ToDictionary(r => r.GetProperty("name").GetString()!, r => r.GetProperty("q").GetString()!);
+            if (!views.ContainsKey("clock_spans_mv")) await ch.Run(h, $"ALTER TABLE {s.Database}.spans ADD COLUMN IF NOT EXISTS {Received}", ct);
             foreach (var (table, query) in Views(s.Database))
             {
                 if (!views.TryGetValue(table + "_mv", out var old)) await ch.Run(h, $"CREATE MATERIALIZED VIEW IF NOT EXISTS {s.Database}.{table}_mv TO {s.Database}.{table} AS\n{query}", ct);
@@ -465,7 +479,7 @@ public static class Schema
     private static async Task ApplyRetention(ClickHouse ch, DbHost h, Settings s, Retention r, bool cold, CancellationToken ct)
     {
         var derived = Math.Max(r.Longest, 90);
-        foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", r.Longest), ("metrics", "toDateTime(ts)", r.MetricDays), ("spans", "toDateTime(ts)", r.TraceDays), ("requests", "toDateTime(ts)", r.TraceDays), ("pattern_minutes", "minute", derived), ("durations", "minute", derived), ("call_minutes", "minute", derived), ("host_minutes", "minute", s.HostMinuteDays), ("host_tens", "minute", s.HostDays), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
+        foreach (var (table, column, days) in new[] { ("logs", "toDateTime(ts)", r.Longest), ("metrics", "toDateTime(ts)", r.MetricDays), ("spans", "toDateTime(ts)", r.TraceDays), ("requests", "toDateTime(ts)", r.TraceDays), ("pattern_minutes", "minute", derived), ("durations", "minute", derived), ("call_minutes", "minute", derived), ("host_minutes", "minute", s.HostMinuteDays), ("host_tens", "minute", s.HostDays), ("clock_logs", "minute", derived), ("clock_spans", "minute", derived), ("patterns", "toDateTime(last_seen)", s.PatternRetentionDays) })
         {
             var def = (await ch.Read(h, "SELECT create_table_query AS q FROM system.tables WHERE database = {db:String} AND name = {t:String}", new Dictionary<string, object> { ["db"] = s.Database, ["t"] = table }, 20, ct))[0].GetProperty("q").GetString()!;
             var move = cold && r.ColdDays > 0 && r.ColdDays < days && Janitor.Daily.Contains(table);

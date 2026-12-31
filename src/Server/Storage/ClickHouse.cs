@@ -43,7 +43,7 @@ public sealed class DbHost(int shard, int replica, string url)
 public sealed class ClickHouse
 {
     /// <summary>Parçalara dağıtılan tablolar. Birden çok parça varsa okurken "_all" veritabanındaki ortak görünümleri kullanılır.</summary>
-    public static readonly string[] Spread = ["logs", "patterns", "pattern_minutes", "durations", "versions", "metrics", "spans", "requests", "host_minutes", "host_tens", "host_now"];
+    public static readonly string[] Spread = ["logs", "patterns", "pattern_minutes", "durations", "versions", "metrics", "spans", "requests", "host_minutes", "host_tens", "host_now", "clock_logs", "clock_spans"];
 
     private readonly Settings _s;
     private readonly DbHost[][] _shards;

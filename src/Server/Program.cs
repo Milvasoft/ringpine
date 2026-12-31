@@ -35,7 +35,7 @@ builder.Services.AddSingleton(s).AddSingleton<ClickHouse>().AddSingleton<MetaSto
 builder.Services.AddHttpContextAccessor().AddSingleton<ApiBook>().AddScoped<IncidentPacketBuilder>().AddScoped<Evidence>().AddScoped(p => new LogQueries(p.GetRequiredService<ClickHouse>(), p.GetRequiredService<IHttpContextAccessor>().HttpContext?.Items["scope"] as Scope ?? throw new InvalidOperationException("log queries need a scope")));
 builder.Services.AddSingleton<Bootstrap>().AddHostedService(p => p.GetRequiredService<Bootstrap>());
 if (s.Ingests) builder.Services.AddHostedService<Shipper>().AddHostedService<GelfListener>().AddHostedService<SyslogListener>().AddHostedService<ForwardListener>().AddHostedService(p => p.GetRequiredService<Usage>());
-builder.Services.AddSingleton<LogServer.Hosts.HostStore>().AddSingleton<LogServer.Hosts.HostWatch>();
+builder.Services.AddSingleton<LogServer.Hosts.HostStore>().AddSingleton<LogServer.Hosts.Clocks>().AddSingleton<LogServer.Hosts.HostWatch>();
 builder.Services.AddSingleton<AlertWorker>().AddHostedService(p => p.GetRequiredService<AlertWorker>());
 ApiDoc.Add(builder.Services);
 builder.Services.AddSingleton<Passkeys>();

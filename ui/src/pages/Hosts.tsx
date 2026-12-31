@@ -3,11 +3,12 @@ import { ago, bytes, lasting, low, memory, num, percent, t, tf, type Key } from 
 import { qs, useApi, useLocation, setParams, useMedia, useProjects, useScope, useStored } from '../lib'
 import { Bar, Empty, Err, Head, Icon, Link, ProjectTag, Segments, Select } from '../ui'
 import { AddHost } from './HostAdd'
+import { clockText, type ClockOff } from './HostLine'
 
 export interface Fill { item: string; used: number; usedBytes: number | null; freeBytes: number | null }
 export interface Host {
   project: string; name: string; seen: string; up: boolean; cpu: number | null; memory: number | null; memoryBytes: number | null; memoryLimit: number | null; swap: number | null; load: number | null; cores: number | null
-  receive: number | null; transmit: number | null; temperature: number | null; uptime: number | null; disks: Fill[]; diskCount: number; containers: number; stopped: number; agent: string; os: string; osType: string; arch: string
+  receive: number | null; transmit: number | null; temperature: number | null; uptime: number | null; disks: Fill[]; diskCount: number; containers: number; stopped: number; agent: string; os: string; osType: string; arch: string; clock: ClockOff | null
 }
 export const NEARLY = 0.9
 export const rate = (v: number | null) => (v === null ? '–' : tf('hostPerSecond', { v: bytes(Math.round(v)) }))
@@ -56,7 +57,7 @@ export function Hosts() {
       </div>}
       <div className="card"><Bar on={r.loading} />{r.data && (all.length === 0 ? <Empty title={t('hostNone')} text={t('hostNoneText')}><button className="btn primary" onClick={() => open(true)}><Icon n="plus" />{t('hostAdd')}</button></Empty> : rows.length === 0 ? <Empty title={t('hostNoMatch')} /> :
         <div className="scroll"><table className="hosttable"><thead><tr>{th('name', t('name'))}{COLS.map((c) => th(c.k, t(c.label), c.k !== 'agent'))}</tr></thead><tbody>{rows.map((h) => <tr key={h.project + '|' + h.name}>
-          <td><span className="row wrap" style={{ gap: '2px 8px' }}><Link to={`/hosts/${encodeURIComponent(h.name)}` + qs(cross ? { in: h.project } : {})}><b className="any">{h.name}</b></Link><Up up={h.up} />{cross && <ProjectTag id={h.project} />}</span>{!h.up && <small className="faint">{tf('hostLastSeen', { ago: ago(h.seen) })}</small>}</td>
+          <td><span className="row wrap" style={{ gap: '2px 8px' }}><Link to={`/hosts/${encodeURIComponent(h.name)}` + qs(cross ? { in: h.project } : {})}><b className="any">{h.name}</b></Link><Up up={h.up} />{h.clock && <span className="tag grew" title={clockText(h.clock)}>{t('clockTag')}</span>}{cross && <ProjectTag id={h.project} />}</span>{!h.up && <small className="faint">{tf('hostLastSeen', { ago: ago(h.seen) })}</small>}</td>
           {COLS.map((c) => <td key={c.k} className={c.k === 'agent' ? '' : 'num'} data-label={t(c.label)}>{c.cell(h)}</td>)}
         </tr>)}</tbody></table></div>)}</div>
       {add && <AddHost known={r.data} reload={r.reload} onClose={() => open(false)} />}

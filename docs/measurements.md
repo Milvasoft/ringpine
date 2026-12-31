@@ -28,7 +28,7 @@ The four scenarios were written by a separate agent that did not see the code of
 The product used **7.7 times fewer tokens** with the same accuracy. The goal was 5 times. The difference in money is smaller, 5.6 times, because most tokens of the raw search are cheap cache reads.
 
 Wrong answers:
-- Clock drift of a server (`skew`): the packet shows the symptom but not which server's clock is ahead. C missed it three times, D once. **A known weakness.**
+- Clock drift of a server (`skew`): the packet shows the symptom but not which server's clock is ahead. C missed it three times, D once. Newer versions name the server in the packet, with the direction and size of the error; these numbers were measured before that.
 - Price file (`import`): A blamed an unrelated deploy once.
 
 ### Development scenarios

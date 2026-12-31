@@ -6,6 +6,7 @@ The client libraries have their own versions; see [sdks](sdks).
 
 - SAML: encrypted assertions are accepted. The server makes its own key for this, and its metadata carries the certificate. [How](docs/operations.md#encrypted-saml-assertions)
 - After an upgrade the browser shows the new interface at once. Before, it could keep opening the old one for a while.
+- Servers with a wrong clock are found and named: the incident page, the text for an AI agent and the Servers page say which clock is ahead or behind and by how much. [How](docs/operations.md#servers-with-a-wrong-clock).
 
 ## 0.13.1
 

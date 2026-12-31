@@ -32,7 +32,7 @@ public sealed record EvidenceSet(DateTime From, DateTime To, DateTime Start, str
 /// Bir sorun için eldeki bütün verileri sabit kurallarla tek metinde toplar: loglar, istek, servisler arası çağrılar, sunucular,
 /// yoklamalar, uyarılar, deploy'lar, metrikler ve kaynak kod. Bir kaynağın okunamaması öbürlerini durdurmaz; eksik olan da yazılır.
 /// </summary>
-public sealed class Evidence(LogQueries logs, IncidentPacketBuilder packets, ClickHouse ch, MetaStore meta, HostStore hosts, Watches watches, CheckStore checks, CodeLinks links, CodeReader reader, Stacks stacks, Commits commits, ILogger<Evidence> log, IHttpContextAccessor http)
+public sealed class Evidence(LogQueries logs, IncidentPacketBuilder packets, ClickHouse ch, MetaStore meta, HostStore hosts, Clocks clocks, Watches watches, CheckStore checks, CodeLinks links, CodeReader reader, Stacks stacks, Commits commits, ILogger<Evidence> log, IHttpContextAccessor http)
 {
     private const int Around = 30;
     private readonly LogQueries _logs = logs;
@@ -40,6 +40,7 @@ public sealed class Evidence(LogQueries logs, IncidentPacketBuilder packets, Cli
     private readonly ClickHouse _ch = ch;
     private readonly MetaStore _meta = meta;
     private readonly HostStore _hosts = hosts;
+    private readonly Clocks _clocks = clocks;
     private readonly Watches _watches = watches;
     private readonly CheckStore _checks = checks;
     private readonly CodeLinks _links = links;
@@ -232,7 +233,9 @@ public sealed class Evidence(LogQueries logs, IncidentPacketBuilder packets, Cli
         var used = f.Service.Length == 0 ? [] : (await _ch.Query($"SELECT host, count() AS n FROM {_ch.Db}.logs WHERE ts >= {{from:DateTime64(9, 'UTC')}} AND ts < {{to:DateTime64(9, 'UTC')}} AND project = {{p:String}} AND service = {{s:String}} AND host != '' AND {_logs.Scope.Sql(a)} GROUP BY host ORDER BY n DESC LIMIT 10", a, ct)).Select(r => Str(r, "host")).ToList();
         if (f.Sample is { } x && Str(x, "host") is { Length: > 0 } h && !used.Contains(h)) used.Insert(0, h);
         var (all, boxes) = (await _hosts.Hosts(_logs.Scope, ct), await _hosts.Containers(_logs.Scope, null, n.Before, ct));
-        if (all.Count == 0) return new("servers", "missing", Head + "\nNo server sends its CPU, memory and disk, so the state of the machines is unknown.", "no_agent");
+        // Paket yanlış saatleri zaten yazar; burada bu servisin makineleri, geç gönderdiği kesinleşenler de dahil
+        var clocks = (await _clocks.Read(_logs.Scope, n.From, n.To, ct)).Where(c => c.Kind == "all" || used.Contains(c.Host) || c.Host.Length == 0 && c.Service == f.Service).Take(3).Select(c => "- CLOCK " + HostText.Clock(c)).ToList();
+        if (all.Count == 0) return clocks.Count > 0 ? new("servers", "found", $"{Head}\n{string.Join('\n', clocks)}\nNo server sends its CPU, memory and disk, so the rest of their state is unknown.") : new("servers", "missing", Head + "\nNo server sends its CPU, memory and disk, so the state of the machines is unknown.", "no_agent");
         // Kapsayıcıdaki uygulama loguna makine adı olarak kapsayıcının kimliğini yazar
         var mine = boxes.Where(b => used.Any(u => b.HostName == u || b.Id.Length > 0 && u.StartsWith(b.Id, StringComparison.Ordinal)) || f.Service.Length > 0 && (b.Service == f.Service || b.Name == f.Service)).Take(4).ToList();
         var on = all.Where(m => used.Contains(m.Name) || mine.Any(b => b.Host == m.Name && b.Project == m.Project)).ToList();
@@ -242,6 +245,7 @@ public sealed class Evidence(LogQueries logs, IncidentPacketBuilder packets, Cli
         var w = new PacketWriter(budget);
         w.Line(Head + $" ({At(n.From)} .. {At(n.To)} UTC against {At(n.Before)} .. {At(n.From)})");
         if (guess) w.Line(f.Service.Length > 0 ? $"Which machine runs {f.Service} is not known; only machines with something unusual are listed." : "Only machines with something unusual are listed.");
+        foreach (var c in clocks) w.Try(c);
         foreach (var o in odd) w.Try("- UNUSUAL " + HostText.Line(o));
         var rows = guess ? on.Where(m => !m.Up || odd.Any(o => o.Host == m.Name && o.Project == m.Project)).Take(3).ToList() : on.Take(3).ToList();
         foreach (var m in rows)
@@ -262,7 +266,7 @@ public sealed class Evidence(LogQueries logs, IncidentPacketBuilder packets, Cli
         }
 
         if (odd.Count == 0) w.Try("Nothing unusual was found on these machines (disk, memory and CPU under 90%, no restart).");
-        return new("servers", odd.Count > 0 || rows.Any(m => !m.Up) ? "found" : "none", w.ToString());
+        return new("servers", odd.Count + clocks.Count > 0 || rows.Any(m => !m.Up) ? "found" : "none", w.ToString());
     }
 
     private static List<(DateTime T, double V, double High)> Line(List<HostStore.Curve> all, string metric, string part = "") => all.Where(c => c.Metric == metric && c.Part == part).SelectMany(c => c.Points).Where(p => p[0] is not null && p[1] is not null).Select(p => (DateTimeOffset.FromUnixTimeMilliseconds((long)p[0]!.Value).UtcDateTime, p[1]!.Value, p[2] ?? p[1]!.Value)).OrderBy(p => p.UtcDateTime).ToList();

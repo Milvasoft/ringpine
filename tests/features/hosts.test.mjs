@@ -1,4 +1,4 @@
-// Sunucular: ajanın ölçümleri, liste, grafikler, loglardan makineye geçiş, uyarılar, rol sınırı.
+// Sunucular: ajanın ölçümleri, liste, grafikler, loglardan makineye geçiş, uyarılar, rol sınırı, yanlış saat.
 import { server, sql, until } from './lib.mjs'
 
 export default async function (ok, { port, opened }) {
@@ -100,4 +100,40 @@ export default async function (ok, { port, opened }) {
   ok('remove a machine that is gone', (await c.get('/hosts')).d.some((h) => h.name === 'old-1' && !h.up) && (await c.del('/hosts?host=old-1')).s === 204 && !(await c.get('/hosts')).d.some((h) => h.name === 'old-1'))
   ok('it comes back when it reports', !!(await until(async () => (await alive('old-1')) && (await c.get('/hosts')).d.some((h) => h.name === 'old-1' && h.up))))
   ok('removal is in the activity log', JSON.stringify((await c.get('/activity')).d).includes('host.remove'))
+
+  // ---- yanlış saat. fast-1 üç dakika ileri; slow-1 iki dakika geri, izler kanıtlar; far-1 dört dakika geride ama izi yok; queue-1 geç yollar, izler saatinin doğru olduğunu söyler; old-files eski dosya aktarır
+  const iso = (ms) => new Date(ms).toISOString(), log = (host, off, i, more = {}) => ({ '@t': iso(Date.now() + off), '@mt': 'Worked', service: 'shop-' + host.split('-')[0], 'host.name': host, i, ...more })
+  const before = Number(await sql(`SELECT count() FROM ${s.db}.logs`))
+  await s.send(Array.from({ length: 20 }, (_, i) => log('fast-1', 180e3, i)))
+  await s.send(Array.from({ length: 20 }, (_, i) => log('right-1', 0, i)))
+  await s.send(Array.from({ length: 300 }, (_, i) => log('files-1', -i * 600e3, i)))
+  await s.send(Array.from({ length: 10 }, (_, i) => log('zone-1', 3 * 3600e3, i)))
+  await s.send(Array.from({ length: 10 }, (_, i) => log('step-1', 1500, i)))
+  // Uygulama yeniden bağlanınca birikenleri yollar: çoğu eski, sonuncusu yeni
+  await s.send(Array.from({ length: 50 }, (_, i) => log('retry-1', -(49 - i) * 10e3, i)))
+  await s.rows(before + 410)
+  // Son on dakikada gelmiş gibi: varış anı kimliğin içindedir
+  for (const [host, late] of [['slow-1', 120], ['far-1', 240], ['queue-1', 300]]) await sql(`INSERT INTO ${s.db}.logs (id, ts, level, service, host, message) SELECT bitShiftLeft(toUInt64(toUnixTimestamp64Milli(at) - 1700000000000), 24) + number, at - INTERVAL ${late} SECOND, 'info', 'shop-${host.split('-')[0]}', '${host}', 'Worked' FROM (SELECT number, now64(3) - INTERVAL 30 + number * 10 SECOND AS at FROM numbers(60))`)
+  const span = (host, trace, id, parent, kind, start, ms) => ({ resource: { attributes: attrs({ 'service.name': 'shop-' + host.split('-')[0], 'host.name': host }) }, scopeSpans: [{ spans: [{ traceId: trace, spanId: id, parentSpanId: parent, name: 'call', kind, startTimeUnixNano: String(BigInt(start) * 1_000_000n), endTimeUnixNano: String(BigInt(start + ms) * 1_000_000n) }] }] })
+  const calls = (host, off, k) => Array.from({ length: 12 }, (_, i) => { const trace = `${k}${i.toString(16)}`.padEnd(32, 'c'), start = Date.now() - 60e3 - i * 1000; return [span('right-1', trace, 'a'.repeat(16), '', 3, start, 100), span(host, trace, 'b'.repeat(16), 'a'.repeat(16), 2, start + 20 + off, 60)] }).flat()
+  ok('traces accepted', (await fetch(s.base + '/v1/traces', { method: 'POST', headers: { 'x-api-key': 'test-ingest', 'content-type': 'application/json' }, body: JSON.stringify({ resourceSpans: [...calls('slow-1', -120e3, 1), ...calls('queue-1', 0, 2), ...calls('skewed-1', 7000, 3)] }) })).status === 200)
+  const told = await until(async () => { const d = (await c.get('/incident?from=1h')).d; return d.data.clocks.some((x) => x.host === 'skewed-1') && d }), clock = (host) => told?.data.clocks.find((x) => x.host === host)
+  const is = (host, kind, seconds, by = 3) => { const x = clock(host); return x?.kind === kind && Math.abs(x.seconds - seconds) <= by }
+  ok('clock: ahead', is('fast-1', 'ahead', 180), told?.data.clocks)
+  ok('clock: behind, decided by traces', is('slow-1', 'behind', 120), clock('slow-1'))
+  ok('clock: a small difference through traces', is('skewed-1', 'ahead', 7), clock('skewed-1'))
+  ok('clock: behind or sent late when nothing decides', is('far-1', 'unsure', 240), clock('far-1'))
+  ok('clock: late delivery is not a wrong clock', is('queue-1', 'late', 300) && !told.text.includes('queue-1'), clock('queue-1'))
+  ok('clock: hours ahead, stored with the time of arrival', is('zone-1', 'ahead', 10800) && clock('zone-1').zone && clock('zone-1').moved, clock('zone-1'))
+  ok('clock: old files, a retry, a second and a right clock raise nothing', told && !['files-1', 'retry-1', 'step-1', 'right-1', 'web-1'].some(clock), told?.data.clocks)
+  ok('clock: the packet says it in one sentence', /^- fast-1: its clock is about 3 min ahead, so its lines really happened about 3 min earlier than their time stamps say;.*\.$/m.test(told?.text), told?.text)
+  // project=… ayrı kapsamdır: bir dakikalık bellekten eski cevap gelmez
+  await alive('fast-1'); await metrics(machine('right-1'), [gauge('system.uptime', 60)])
+  const list = await until(async () => { const d = (await c.get('/hosts?project=default')).d; return d.some((h) => h.name === 'fast-1') && d.some((h) => h.name === 'right-1') && d })
+  ok('clock: in the list of servers', list && list.find((h) => h.name === 'fast-1').clock?.kind === 'ahead' && list.find((h) => h.name === 'right-1').clock === null, list?.map((h) => [h.name, h.clock]))
+  ok('clock: on the page of the server', (await c.get('/hosts/one?host=fast-1&project=default')).d.clock?.kind === 'ahead')
+  ok('clock: a limited role sees none of it', JSON.stringify((await w.get('/incident?from=1h')).d.data.clocks) === '[]')
+  // Zaman özetten okunur: sunucu yeniden başlayınca da bilinir
+  await s.stop(); await s.start(); await c.login()
+  ok('clock: known after a restart', (await c.get('/hosts?project=default')).d.find((h) => h.name === 'fast-1')?.clock?.kind === 'ahead')
 }

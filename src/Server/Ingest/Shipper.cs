@@ -13,7 +13,7 @@ public sealed class Shipper(DiskQueue queue, SpanQueue spans, ClickHouse ch, Set
     private readonly Bootstrap _boot = boot;
     private readonly ILogger<Shipper> _log = log;
 
-    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(Enumerable.Range(0, _s.Shippers).Select(_ => Task.Run(() => Loop(_queue, "logs", RowWriter.Columns, stop), stop)).Append(Task.Run(() => Loop(_spans, "spans", _ => SpanQueue.Columns, stop), stop)));
+    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(Enumerable.Range(0, _s.Shippers).Select(_ => Task.Run(() => Loop(_queue, "logs", RowWriter.Columns, stop), stop)).Append(Task.Run(() => Loop(_spans, "spans", SpanQueue.Columns, stop), stop)));
 
     private async Task Loop(DiskQueue queue, string table, Func<string, string> columns, CancellationToken stop)
     {

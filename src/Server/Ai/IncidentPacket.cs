@@ -13,9 +13,10 @@ public sealed record PacketRequest(DateTime? From, DateTime? To, string? Service
 /// Olay paketi: bir hatayı anlamak için gereken en küçük kanıt kümesi. AI kullanmadan, sabit kurallarla üretilir.
 /// Neden iddia etmez; her satır neden seçildiğini söyler ve ham kayda geri dönmek için kimlik taşır.
 /// </summary>
-public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issues issues, LogServer.Sources.Stacks stacks, LogServer.Sources.Commits commits, LogServer.Hosts.HostStore hosts)
+public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issues issues, LogServer.Sources.Stacks stacks, LogServer.Sources.Commits commits, LogServer.Hosts.HostStore hosts, LogServer.Hosts.Clocks clocks)
 {
     private readonly LogServer.Hosts.HostStore _hosts = hosts;
+    private readonly LogServer.Hosts.Clocks _clocks = clocks;
     private readonly LogServer.Sources.Commits _commits = commits;
     private readonly LogServer.Sources.Stacks _stacks = stacks;
     private readonly LogQueries _all = logs;
@@ -84,6 +85,9 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issue
 
         var spreads = await _logs.Spreads(suspicious.Take(10).Select(p => ulong.Parse(Str(p, "pattern_id"))).ToHashSet(), from, to, Parts, ct);
         // Disk doldu, sonra hatalar başladı: hataların geldiği makineler pencerede olağan dışıysa tek satırla söylenir
+        var named = spreads.Values.SelectMany(s => s.Hosts.Select(h => h.Host)).ToHashSet();
+        // Saati şaşan makine olayların sırasını bozar; hatayı vermese de söylenir, verenler başta
+        var clocks = (await _clocks.Read(_logs.Scope, from, to, ct)).OrderByDescending(x => named.Contains(x.Host)).ToList();
         var machines = await _hosts.Unusual(_logs.Scope, [.. spreads.Values.SelectMany(s => s.Hosts.Select(h => h.Host))], from.AddMinutes(-10), to, ct);
 
         // Hata olmayan ama yeni başlayan veya kesilen satırlar: elle başlatılan iş, duran görev. Neden çoğu kez buradadır.
@@ -117,6 +121,14 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issue
         {
             b.Line($"- {T(d.Time)} {(d.Project.Length > 0 ? d.Project + "/" : "")}{d.Service} {d.Env} {d.PreviousVersion} -> {d.Version}{(d.Commit.Length > 0 ? $" commit {Short(d.Commit)}" : "")}{(d.PreviousCommit.Length > 0 && d.Commit.Length > 0 ? $" (range {Short(d.PreviousCommit)}..{Short(d.Commit)})" : "")}{(d.Message.Length > 0 ? $" \"{One(d.Message, 120)}\"" : "")}{Address(d, r.Code)}");
             if (d.Files.Length > 0) b.Line($"  changed: {string.Join(", ", d.Files.Take(12))}{(d.Files.Length > 12 ? $" (+{d.Files.Length - 12})" : "")}");
+        }
+
+        var wrong = clocks.Where(x => x.Kind != "late").ToList();
+        if (wrong.Count > 0)
+        {
+            b.Section("Servers whose time stamps cannot be compared with the others");
+            foreach (var x in wrong.Take(4)) b.Try("- " + LogServer.Hosts.HostText.Clock(x));
+            if (wrong.Count > 4) b.Try($"({wrong.Count - 4} more omitted)");
         }
 
         if (machines.Count > 0)
@@ -183,7 +195,7 @@ public sealed class IncidentPacketBuilder(LogQueries logs, MetaStore meta, Issue
         var trends = await _logs.WithTrend(listed, baseFrom, from, to, ct);
         var data = JsonSerializer.SerializeToElement(new
         {
-            from, to, baseFrom, tokens = b.Tokens, hosts = machines.Select(m => new { project = LogServer.Access.Project.Shown(m.Project), m.Host, m.Items }), deploys = windowDeploys, traceId,
+            from, to, baseFrom, tokens = b.Tokens, hosts = machines.Select(m => new { project = LogServer.Access.Project.Shown(m.Project), m.Host, m.Items }), clocks = clocks.Take(20).Select(LogServer.Hosts.HostEndpoints.Shown), deploys = windowDeploys, traceId,
             services = services.Take(10), patterns = listed.Select((p, i) => new { pattern = trends[i], isNew = IsNew(p), noHistory = NoHistory(p), spread = spreads.GetValueOrDefault(SpreadKey(p)) is { } sp ? new { parts = sp.Parts, hosts = sp.Hosts.Select(h => new { host = h.Host, count = h.Count }), sp.ServiceHosts, values = sp.Values.Select(v => new { name = v.Name, value = v.Value, percent = v.Percent }) } : null, sample = i < samples.Length && samples[i].Count > 0 ? samples[i][0] : (JsonElement?)null }),
             started = started.Select((p, i) => new { pattern = p, message = startedSamples[i].Count > 0 ? Str(startedSamples[i][0], "message") : "" }), stopped = stopped.Select(x => x.Line),
             similar = similar.Select(s => new { resolution = s.Item1, why = s.Item2 }), quiet = quiet.Take(5),
