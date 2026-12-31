@@ -28,6 +28,10 @@ export default async function (ok, { port, opened }) {
   ok('list: speed after a reset, without virtual cards', host && near(host.receive, 1e5), host?.receive)
   ok('list: facts of the machine', host && host.agent === '1.0.0' && host.os.startsWith('Debian') && host.arch === 'amd64', host)
   ok('a machine name with a dot opens after a refresh', (await fetch(s.base + '/hosts/web-1.example.com')).headers.get('content-type')?.startsWith('text/html'))
+  ok('the page is asked for again on every visit', (await Promise.all(['/', '/index.html', '/logs', '/hosts/web-1.example.com'].map((p) => fetch(s.base + p)))).every((r) => r.status === 200 && r.headers.get('cache-control') === 'no-cache'))
+  // CI'da arayüz derlenmeden denenir, sayfada dosya olmayabilir
+  const file = (await (await fetch(s.base + '/')).text()).match(/\/assets\/[^"]+\.js/)?.[0]
+  if (file) ok('its files are kept, a missing one is not', (await fetch(s.base + file)).headers.get('cache-control')?.includes('immutable') && !(await fetch(s.base + '/assets/gone.js')).ok)
   ok('one machine', (await c.get('/hosts/one?host=web-1')).d.name === 'web-1' && (await c.get('/hosts/one?host=nope')).s === 404)
   const boxes = (await c.get('/hosts/containers?host=web-1')).d
   ok('containers', boxes.length === 1 && boxes[0].name === 'shop-api-1' && boxes[0].service === 'shop-api' && boxes[0].image === 'shop/api:2' && boxes[0].state === 'running' && boxes[0].health === 'healthy' && near(boxes[0].cpu, 1.5) && boxes[0].memoryLimit === 400 && boxes[0].restarts === 1, boxes)

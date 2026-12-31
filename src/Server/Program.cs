@@ -82,8 +82,17 @@ app.UseResponseCompression();
 if (s.Ingests) { IngestEndpoints.Map(app); LogServer.Sentry.SentryInput.Map(app); }
 if (s.Queries)
 {
+    // Sayfa her açılışta sorulur, yoksa tarayıcı yükseltmeden sonra eski ekranı gösterir. Adında özet olan dosyalar değişmez.
+    var files = new StaticFileOptions
+    {
+        OnPrepareResponse = c =>
+        {
+            if (c.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) c.Context.Response.Headers.CacheControl = "no-cache";
+            else if (c.Context.Request.Path.StartsWithSegments("/assets")) c.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        },
+    };
     app.UseDefaultFiles();
-    app.UseStaticFiles();
+    app.UseStaticFiles(files);
     ApiEndpoints.Map(app);
     LogServer.Prom.PromEndpoints.Map(app);
     Inputs.MapApi(app);
@@ -121,8 +130,8 @@ if (s.Queries)
     app.MapMcp("/mcp").Need(Perm.Logs);
     app.MapMcp("/").Need(Perm.Logs); // adresin sonuna /mcp yazmayan da bağlanır
     app.MapFallback("/api/{**path}", () => Results.StatusCode(404)).Need(null);
-    app.MapFallbackToFile("index.html");
-    app.MapFallbackToFile("/hosts/{**name}", "index.html"); // makine adında nokta olabilir; üstteki satır onu dosya sanır
+    app.MapFallbackToFile("index.html", files);
+    app.MapFallbackToFile("/hosts/{**name}", "index.html", files); // makine adında nokta olabilir; üstteki satır onu dosya sanır
 }
 
 // Yetkisi yazılmamış uç zaten kapalıdır; unutulduğu ilk açılışta görülsün

@@ -2,6 +2,10 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## Unreleased
+
+- After an upgrade the browser shows the new interface at once. Before, it could keep opening the old one for a while.
+
 ## 0.13.1
 
 - The logo is drawn in motion while the interface opens and while a whole page loads. Short waits do not show it, and it stays still when your system asks for less motion.
