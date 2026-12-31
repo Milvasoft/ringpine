@@ -2,12 +2,13 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
-## Unreleased
+## 0.14.0
 
 - SAML: encrypted assertions are accepted. The server makes its own key for this, and its metadata carries the certificate. [How](docs/operations.md#encrypted-saml-assertions)
 - After an upgrade the browser shows the new interface at once. Before, it could keep opening the old one for a while.
 - Servers with a wrong clock are found and named: the incident page, the text for an AI agent and the Servers page say which clock is ahead or behind and by how much. [How](docs/operations.md#servers-with-a-wrong-clock).
 - Database cluster with two replicas: a line now counts as written when both have it, so losing one server no longer loses the newest lines. When one replica is down or late, writing goes on with the other, and **System** says so. [What to know](docs/operations.md#database-cluster).
+- The compose files and the chart start ClickHouse 26.12. It opens the files of 26.8 as they are; back up first, as before every database upgrade.
 
 ## 0.13.1
 

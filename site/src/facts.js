@@ -1,6 +1,6 @@
 // Every number, name and command on the site comes from here. Texts per language are in i18n/.
 // Sources: README.md, CHANGELOG.md, docs/operations.md and docs/measurements.md of the same version.
-export const VERSION = '0.13.1'
+export const VERSION = '0.14.0'
 
 /** Demo shop, 6 hours of tools/demo.mjs. The counts add up to 48,306 lines. */
 export const PATTERNS = [
@@ -85,7 +85,7 @@ export const CHANNELS = ['Slack', 'Teams', 'Discord', 'Mattermost', 'Google Chat
 
 /** Shown in this order; texts in i18n under `more.items`. Add an id here and its text there to extend the list. */
 export const MORE = ['masking', 'issues', 'projects', 'sso', 'audit', 'dashboards', 'retention', 'cold', 'backup', 'languages']
-export const LIMITS = ['status', 'bench', 'hardware', 'skew', 'replicas', 'saml', 'masking']
+export const LIMITS = ['status', 'bench', 'hardware', 'masking']
 
 /** The section "It watches more than logs". Calls are those of tools/demo.mjs; `bad` of `all` requests failed, from the pattern counts above. The other values are samples. */
 const count = (svc, lv) => PATTERNS.filter((p) => p.svc === svc && lv.includes(p.lv)).reduce((a, p) => a + p.n, 0), ASKED = PATTERNS[0].n, PAID = PATTERNS[3].n + PATTERNS[8].n
