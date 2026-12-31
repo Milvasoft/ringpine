@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Milvasoft/ringpine",
+  "title": "Ringpine",
+  "description": "Self-hosted log server with a built-in MCP server: search logs, find what broke since a deploy.",
+  "websiteUrl": "https://ringpine.milvasoft.com",
+  "repository": { "url": "https://github.com/Milvasoft/ringpine", "source": "github" },
+  "version": "0.14.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/milvasoft/ringpine:0.14.0",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://localhost:8080/mcp",
+        "headers": [
+          { "name": "Authorization", "description": "Bearer followed by a Ringpine read key (or a control key to change settings)", "isRequired": true, "isSecret": true }
+        ]
+      },
+      "runtimeArguments": [
+        { "type": "named", "name": "-p", "value": "8080:8080", "description": "Publish the server port" }
+      ]
+    }
+  ]
+}
