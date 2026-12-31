@@ -38,7 +38,7 @@ public sealed partial class McpTools(LogQueries logs, IncidentPacketBuilder pack
             return string.Join('\n', _meta.Projects.Where(p => seen.ContainsKey(p.Id) || _logs.Scope.Allows(p.Id, "")).Select(p => $"{Access.Project.Shown(p.Id)} ({p.Name}): {(seen.TryGetValue(p.Id, out var l) ? string.Join(", ", l.Take(40)) + (l.Count > 40 ? $" (+{l.Count - 40})" : "") : "no logs in the last day")}"));
         });
 
-    [McpServerTool(Name = "get_incident_packet", ReadOnly = true), Description("START HERE for any 'what broke / why errors' question. Returns a small evidence packet: new and grown error patterns since the last deploy, samples, code location, suspect commit, one request chain, earlier fixes. Window defaults to the latest deploy, else the last hour.")]
+    [McpServerTool(Name = "get_incident_packet", ReadOnly = true), Description("START HERE for any 'what broke / why errors' question. Returns a small evidence packet: new and grown error patterns since the last deploy, samples, code location, suspect commit, one request chain, servers with a wrong clock, earlier fixes. Window defaults to the latest deploy, else the last hour.")]
     public Task<string> Packet([Description("e.g. 2h, 1d or ISO UTC")] string? from = null, string? to = null, string? service = null, string? env = null, [Description("Analyse since this version was deployed")] string? deploy_version = null, int max_tokens = 3000, [Description(InProject)] string? project = null, CancellationToken ct = default) =>
         Run(async () =>
         {

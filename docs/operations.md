@@ -147,6 +147,24 @@ Values per minute are kept 14 days (`RINGPINE_HOST_MINUTE_DAYS`), averages of te
 
 **Moving from Beszel.** Install the agent next to the Beszel agent, compare the numbers for a while, then remove the other one. History is not taken over.
 
+### Servers with a wrong clock
+
+A wrong clock mixes up the order of events across servers. The incident page, the text for an AI agent, the full evidence and the Servers page name such a server, with the direction and the size of the error. No agent is needed: the time stamps of log lines and traces are enough. Lines without a host name count for their service.
+
+| What is seen | What is said |
+|---|---|
+| Lines or spans stamped later than the moment they arrived | The clock is ahead. |
+| Calls between two servers where the called side starts before the caller or ends after it, in the median of at least five calls of the last hour | One clock is ahead of the other. When one of the two is known to be right, the other one is ahead or behind. |
+| Lines that always arrive with the same delay of more than a minute, while other servers are on time | Behind, or sent late. Only traces between the servers can decide which. |
+
+- **Differences up to 2 seconds are not reported.** Synchronized clocks are milliseconds apart; time stamps in whole seconds and the way over the network add up to about a second.
+- **Imported old files, retries after an outage and long batches raise nothing**: their delay changes from line to line, a wrong clock gives the same difference all the time.
+- **More than an hour ahead**: such lines are stored with the time they arrived (the original is in `original_timestamp`), so their order is right.
+- **All servers ahead by the same amount**: the clock of this log server is probably the one that is behind.
+- A clock that is only 2 to 60 seconds behind is found through traces alone, because many senders collect lines for some seconds.
+
+The database keeps the smallest delay per sender and minute, for as long as the logs and at least 90 days. Lines received before the upgrade are not included.
+
 ## AI
 
 AI is off until an administrator sets it up under Settings > AI. There are two kinds of provider:

@@ -13,7 +13,10 @@ public sealed class Span
 /// <summary>İz verisinin kendi kuyruğu: yoğun iz verisi logların önüne geçmesin diye ayrıdır.</summary>
 public sealed class SpanQueue(Settings settings, ILogger<DiskQueue> log, Readers? readers = null) : IAsyncDisposable
 {
-    public const string Format = "s1", Columns = "ts,trace_id,span_id,parent_id,name,kind,service,env,host,version,duration_ms,status,status_message,attrs,events,project";
+    public const string Format = "s2";
+    private const string First = "ts,trace_id,span_id,parent_id,name,kind,service,env,host,version,duration_ms,status,status_message,attrs,events,project";
+    /// <summary>Eski sürümün kuyrukta bıraktığı dosyada varış anı yoktur.</summary>
+    public static string Columns(string format) => format == Format ? First + ",received" : First;
     public DiskQueue Queue { get; } = new(settings, log, "spans", Format, readers);
     public ValueTask DisposeAsync() => Queue.DisposeAsync();
 }

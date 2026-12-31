@@ -8,13 +8,13 @@ import { Waiting } from '../Waiting'
 import { WithLog, codeOf } from './LogDrawer'
 import { AskButton } from './Ask'
 import { DiagnoseButton } from './Diagnose'
-import { HostStates, type HostState } from './HostLine'
+import { ClockNote, HostStates, type ClockOff, type HostState } from './HostLine'
 import { ShareButton } from './Share'
 import { CodeLink } from './StackView'
 import { Fix, ServiceFilter, State } from './Patterns'
 
 interface Spread { parts: number[]; hosts: { host: string; count: number }[]; serviceHosts: number; values: { name: string; value: string; percent: number }[] }
-interface Packet { text: string; data: { from: string; to: string; baseFrom: string; tokens: number; hosts?: HostState[]; deploys: Deploy[]; traceId: string | null; patterns: { pattern: Pattern; isNew: boolean; spread: Spread | null; sample: Log | null }[]; started: { pattern: Pattern; message: string }[]; stopped: Pattern[]; similar: { resolution: Resolution; why: string }[]; quiet: Pattern[] } }
+interface Packet { text: string; data: { from: string; to: string; baseFrom: string; tokens: number; hosts?: HostState[]; clocks?: ClockOff[]; deploys: Deploy[]; traceId: string | null; patterns: { pattern: Pattern; isNew: boolean; spread: Spread | null; sample: Log | null }[]; started: { pattern: Pattern; message: string }[]; stopped: Pattern[]; similar: { resolution: Resolution; why: string }[]; quiet: Pattern[] } }
 
 export function Incident() {
   const { params } = useLocation(), toast = useToast()
@@ -31,6 +31,7 @@ export function Incident() {
       {r.error && <Err e={r.error} retry={r.reload} />}<Bar on={r.loading} /><Waiting on={r.loading && !r.data} />
       {d && r.data && (tab === 'text' ? <Code text={r.data.text} /> : <WithLog log={sel} onPick={setSel} min={1600}><div className="col">
         <Finding d={d} />
+        <ClockNote list={d.clocks ?? []} named />
         {!!d.hosts?.length && <HostStates list={d.hosts} range={{ from: new Date(Date.parse(d.from) - 30 * 60e3).toISOString(), to: d.to }} />}
         <div className={side ? 'two' : 'col'}>
           <div className="col">

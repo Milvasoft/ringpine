@@ -43,6 +43,38 @@ public static class HostText
     private static string Name(NoticeData d) => d.Metric == "container" ? d.Detail : d.Host;
     public static string Path(NoticeData d) => $"/hosts/{Uri.EscapeDataString(d.Host)}?project={Uri.EscapeDataString(Project.Shown(d.Project))}" + (d.Metric == "container" ? "&container=" + Uri.EscapeDataString(d.Detail) : "");
 
+    /// <summary>Süre: "5 s", "3 min 20 s", "12 min", "3 h 30 min", "4 days".</summary>
+    internal static string Size(double seconds)
+    {
+        var s = (long)Math.Round(seconds);
+        if (s < 100) return $"{s} s";
+        if (s < 600) return s % 60 == 0 ? $"{s / 60} min" : $"{s / 60} min {s % 60} s";
+        var m = (long)Math.Round(seconds / 60);
+        return m < 100 ? $"{m} min" : m < 2880 ? m % 60 == 0 ? $"{m / 60} h" : $"{m / 60} h {m % 60} min" : $"{Math.Round(m / 1440.0)} days";
+    }
+
+    /// <summary>Şaşan saat ve olayların sırası için ne demek olduğu, tek cümle. Yapay zekâya ve MCP'ye gittiği için İngilizcedir.</summary>
+    public static string Clock(ClockIssue x)
+    {
+        var size = Size(x.Seconds);
+        var one = x.Service.Length > 0; // makinenin saati değil, bir servisin yazdığı zamanlar
+        var who = x.Host.Length == 0 ? $"service {x.Service} (names no host)" : one ? $"service {x.Service} on {x.Host}" : x.Host;
+        var when = (x.Since is { } a ? $" since {a:yyyy-MM-dd HH:mm} UTC" : "") + (x.Until is { } b ? $" until {b:yyyy-MM-dd HH:mm} UTC" : "");
+        var clock = x.Host.Length > 0 && one ? "its time stamps are" : "its clock is";
+        var zone = x.Zone ? " (a round number of hours: more likely a wrong time zone in the time stamps than a wrong clock)" : "";
+        var order = "before you read the order of events across servers";
+        return x.Kind switch
+        {
+            "ahead" or "behind" when x.Moved => $"{who}: {clock} about {size} {x.Kind}{when}{zone}, so this server stored its lines with the time of arrival; their order is right, but do not trust times written inside their text.",
+            "ahead" => $"{who}: {clock} about {size} ahead{when}{zone}, so its lines really happened about {size} earlier than their time stamps say; subtract that {order}.",
+            "behind" => $"{who}: {clock} about {size} behind{when}{zone}, so its lines really happened about {size} later than their time stamps say; add that {order}.",
+            "unsure" => $"{who}: {clock} about {size} behind, or its lines are sent that much late{when}{zone}; which of the two is not known, so do not rely on the order of its lines against other servers.",
+            "late" => $"{who}: its lines arrive about {size} late{when}, but its time stamps are right, so the order of events can be trusted.",
+            "apart" => $"{who}: its clock is about {size} ahead of the clock of {x.Other}{zone}; which of the two is wrong is not known, so do not rely on the order of events between them.",
+            _ => $"All servers: their clocks are about {size} ahead of the clock of this log server{when}, which is therefore probably the one that is behind; the order of events among them can be trusted.",
+        };
+    }
+
     /// <summary>"web-1: disk / 97% full since 14:02" gibi tek satır. Yapay zekâya ve MCP'ye gittiği için İngilizcedir.</summary>
     public static string Line(HostState s) => $"{s.Host}: " + string.Join(", ", s.Items.Select(i => (i.Kind switch
     {

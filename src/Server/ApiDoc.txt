@@ -28,7 +28,7 @@ GET /api/people | People an error can be assigned to
 GET /api/resolutions | Recorded causes and fixes of past errors
 POST /api/resolutions | Record the cause and fix of an error
 DELETE /api/resolutions/{id} | Delete a recorded cause and fix
-GET /api/incident | Short summary of what went wrong in a time window | New and growing error patterns, sample lines, deploys. Small enough to hand to a model.
+GET /api/incident | Short summary of what went wrong in a time window | New and growing error patterns, sample lines, deploys, servers with a wrong clock. Small enough to hand to a model.
 POST /api/compare | Find what is common to slow or failed requests or log lines | `source`: logs or traces. `pick`: errors, slow (with `slowMs`) or query (with `pickQuery`).
 
 GET /api/services | Services with request, error and latency numbers
@@ -64,8 +64,8 @@ DELETE /api/sourcemaps | Delete the source maps of a version
 GET /api/symbols | Uploaded iOS, Android and native symbol files (dSYM, ProGuard, R8, ELF)
 DELETE /api/symbols/{id} | Delete a symbol file
 
-GET /api/hosts | Servers (hosts) with CPU, memory and disk use
-GET /api/hosts/one | One server: CPU, memory, disks, network | `host`: a name from GET /api/hosts.
+GET /api/hosts | Servers (hosts) with CPU, memory and disk use | `clock` is null, or how far the clock of the server was off in the last hour: `seconds` and `kind` (ahead, behind, unsure: behind or sending late, apart: ahead of `other`, all: every server is ahead of this one).
+GET /api/hosts/one | One server: CPU, memory, disks, network, wrong clock | `host`: a name from GET /api/hosts. `clock`: as in GET /api/hosts.
 GET /api/hosts/containers | Docker containers of a server
 GET /api/hosts/series | CPU, memory, disk and network of a server or container over time
 GET /api/hosts/services | Services that run on a server

@@ -103,7 +103,7 @@ public sealed class Pipeline(DiskQueue queue, SpanQueue spans, Settings settings
             Masker.Mask(s.E);
             s.E.Message = Short(s.E.Message);
             if (s.Events.Length > 0) s.Events = Masker.Text(Cut(s.Events));
-            RowWriter.Write(buf, s);
+            RowWriter.Write(buf, s, now);
         }
 
         if (!await _spans.AppendAsync(buf.WrittenMemory, spans.Count, batch, ct)) { Interlocked.Add(ref _stats.Repeated, spans.Count); return; }
