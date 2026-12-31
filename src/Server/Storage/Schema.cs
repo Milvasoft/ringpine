@@ -324,6 +324,9 @@ public static class Schema
         .. Hosts.Clocks.Views(db),
     ];
 
+    /// <summary>Bu tabloya yazılan satırların görünümlerle ulaştığı tablolar.</summary>
+    internal static IEnumerable<string> Fed(string table) => Views("db").Where(v => System.Text.RegularExpressions.Regex.IsMatch(v.Query, $@"\bdb\.{table}\b")).Select(v => v.Table);
+
     /// <summary>0.3'ten önce kurulmuş tablolara proje sütunu eklenir. Toplayan tablolarda sıralama anahtarına da girmelidir, yoksa iki projenin aynı kalıbı birleşir.</summary>
     private static async Task AddProject(ClickHouse ch, string db, CancellationToken ct)
     {

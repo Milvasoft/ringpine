@@ -23,7 +23,7 @@ public sealed class Readers
 /// </summary>
 public sealed class DiskQueue : IAsyncDisposable
 {
-    public sealed record Segment(string Path, long Bytes, int Rows, UInt128[] Batches)
+    public sealed record Segment(string Path, long Bytes, int Rows, UInt128[] Batches, bool Recovered = false)
     {
         public string Name => System.IO.Path.GetFileNameWithoutExtension(Path);
         /// <summary>Satırların biçimi; 0.3'ten önceki dosyaların adında yoktur.</summary>
@@ -82,7 +82,7 @@ public sealed class DiskQueue : IAsyncDisposable
             RecoveredRows += rows;
             _bytes += len; _rows += rows;
             _waiting[f] = 0;
-            _sealed.Writer.TryWrite(new(f, len, rows, [.. ids]));
+            _sealed.Writer.TryWrite(new(f, len, rows, [.. ids], Recovered: true));
         }
 
         if (RecoveredRows > 0) _log.LogInformation("Recovered {Rows} queued rows from disk", RecoveredRows);

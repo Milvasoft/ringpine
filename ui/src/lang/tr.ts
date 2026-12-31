@@ -517,7 +517,7 @@ const tr: Dict = {
   'n.dbDown': 'Log veritabanına ulaşılamıyor',
   'n.queue': 'Log kuyruğu doluyor',
   'n.queueOk': 'Log kuyruğu normale döndü',
-  'n.replica': 'Bir veritabanı sunucusu kapalı; diğerleri çalışmaya devam ediyor',
+  'n.replica': 'Bir veritabanı sunucusu kapalı ya da geride; diğerleri çalışmaya devam ediyor',
   'n.replicaOk': 'Bütün veritabanı sunucuları yeniden çalışıyor',
   'n.rejected': 'Veritabanı bazı satırları kabul etmedi',
   'n.channel': 'Bildirim gönderilemedi:',

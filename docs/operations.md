@@ -312,7 +312,9 @@ Ringpine creates the replicated tables, chooses a healthy replica, and spreads l
 
 What to know:
 
-- With two replicas, a line is confirmed when one of them has it. If that server is destroyed in the next moment, before the other has copied it, the line is lost. With three or more replicas the majority has to have it.
+- With two replicas, a line counts as written when both have it. With three or more, the majority has to have it. Until then the line stays in the disk queue of the log server. If a server disappears with lines that only it had, their files are kept, and the lines are written again when an empty server takes its place.
+- When one of two replicas is down or does not take new lines within 10 seconds, writing goes on with the other. **System** shows the replica as not reachable or catching up, and a "server problem" alert is sent after a minute. When it has every line again, both are waited for again. This needs no step. A replica that is late again and again is tried less often, at most five minutes apart.
+- **What can still be lost:** while one of two replicas is away or catching up, new lines are on a single server. If that server is destroyed with its disk before the other is back, those lines are lost. Only a third replica closes this. Settings, metrics and other small writes do not pass through the disk queue: if the server that takes them is destroyed in that very moment, the sender gets an error and has to send them again. If a server is destroyed while a batch is on its way to the other, the lines are safe, but the counts behind patterns and charts can miss that batch: they travel separately.
 - A database server that comes back with an empty disk gets its tables and lines again from its replica. No step is needed.
 - **System** lists the database servers and their state. A server that is away for more than a minute is reported.
 - **Moving from a single database:** make a backup, start with the cluster address, restore. The other direction works the same way. Adding a second address to a running single database is refused, because its tables are not replicated.

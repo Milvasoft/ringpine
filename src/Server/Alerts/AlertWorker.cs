@@ -131,8 +131,8 @@ public sealed class AlertWorker(MetaStore meta, ClickHouse ch, Usage usage, Noti
             if (_trouble.Contains("disk") || full.Used >= limit) if (await _meta.Lease("disk", TimeSpan.FromSeconds(_s.AlertSeconds * 3 + 10), default)) await Switch("disk", full.Used >= (_trouble.Contains("disk") ? limit - 3 : limit), $"{full.Used:0}%");
         }
 
-        // Kopya kapalıyken her şey çalışır; bu yüzden ayrıca haber verilir. Kısa kesinti sayılmaz.
-        var away = _ch.Cluster ? _ch.Hosts.Where(h => h.State == 0).ToArray() : [];
+        // Kopya kapalıyken ya da iki kopyadan biri gerideyken her şey çalışır; bu yüzden ayrıca haber verilir. Kısa kesinti sayılmaz.
+        var away = _ch.Cluster ? _ch.Hosts.Where(_ch.Away).ToArray() : [];
         _awaySince = away.Length == 0 ? null : _awaySince ?? now;
         if (_boot.Works && (_trouble.Contains("replica") || _awaySince is { } a && now - a > TimeSpan.FromMinutes(1)) && await _meta.Lease("replica", TimeSpan.FromSeconds(_s.AlertSeconds * 3 + 10), default)) await Switch("replica", away.Length > 0, string.Join(", ", away.Select(h => h.Name)));
 
