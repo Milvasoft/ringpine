@@ -16,7 +16,7 @@ try {
   mkdirSync(join(tmp, 'backups'))
   // Linux'ta yedek klasörüne iki taraf da yazsın diye veritabanı testle aynı kullanıcıda çalışır
   const user = process.getuid ? ['--user', `${process.getuid()}:${process.getgid()}`] : []
-  docker('run', '-d', '--name', `${N}-ch`, ...user, '--add-host', 'host.docker.internal:host-gateway', '-v', `${join(tmp, 'backups')}:/backups`, '-v', `${join(root, 'deploy/clickhouse-backup.xml')}:/etc/clickhouse-server/config.d/backup.xml:ro`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, '--ulimit', 'nofile=262144', 'clickhouse/clickhouse-server:26.8')
+  docker('run', '-d', '--name', `${N}-ch`, ...user, '--add-host', 'host.docker.internal:host-gateway', '-v', `${join(tmp, 'backups')}:/backups`, '-v', `${join(root, 'deploy/clickhouse-backup.xml')}:/etc/clickhouse-server/config.d/backup.xml:ro`, '-v', `${join(root, 'tests/features/clickhouse.xml')}:/etc/clickhouse-server/config.d/tests.xml:ro`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${dbPassword}`, '--ulimit', 'nofile=262144', process.env.CLICKHOUSE_IMAGE ?? 'clickhouse/clickhouse-server:26.8')
   if (!(await until(async () => (await sql('SELECT 1')) === '1'))) throw new Error('database did not start')
   if (want.includes('cold')) cold()
   // Bölümler ayrı veritabanı ve ayrı kapıda çalışır, o yüzden yan yana yürür. Hepsi birden makineyi boğar ve süreli denetimler boş yere düşer

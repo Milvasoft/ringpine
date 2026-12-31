@@ -5,7 +5,7 @@ import { server, sleep, sql, until } from './lib.mjs'
 export default async function (ok, { port, opened }) {
   // ---- 0.2 veritabanı: eski satırlar hazır projede kalmalı
   await sql('CREATE DATABASE projects')
-  for (const q of readFileSync(new URL('schema-0.2.sql', import.meta.url), 'utf8').replaceAll('{db}', 'projects').split(';\n').filter((x) => x.trim())) await sql(q)
+  for (const q of readFileSync(new URL('schema-0.2.sql', import.meta.url), 'utf8').replaceAll('\r', '').replaceAll('{db}', 'projects').split(';\n').filter((x) => x.trim())) await sql(q)
   const old = (service, message, level = 'error') => `(${1000 + Math.floor(Math.random() * 1e9)}, now64(9), '${level}', '${service}', 'prod', 'h1', '1.0', 77, '${message}', '${message}', 'tr-old', nan)`
   await sql(`INSERT INTO projects.logs (id, ts, level, service, env, host, version, pattern_id, template, message, trace_id, duration_ms) VALUES ${old('checkout', 'old failure')}, ${old('checkout', 'old failure')}`)
   const s = await server('projects', port); opened.push(s)

@@ -77,7 +77,7 @@ try {
     }, { clientId: 'logs', secret: pw.client, enabled: true, standardFlowEnabled: true, redirectUris: [`${B}/api/auth/sso/callback`], attributes: { 'pkce.code.challenge.method': 'S256' }, protocolMappers: [{ name: 'groups', protocol: 'openid-connect', protocolMapper: 'oidc-group-membership-mapper', config: { 'claim.name': 'groups', 'full.path': 'false', 'id.token.claim': 'true', 'userinfo.token.claim': 'true' } }] }],
     users: [kcUser('ayse', 'ayse@example.com', ['/log-admins']), kcUser('mehmet', 'mehmet@example.com', ['/others']), kcUser('dis', 'dis@elsewhere.test', []), kcUser('deniz', 'deniz@example.com', []), kcUser('sahte', 'kurban@example.com', [], false)],
   }))
-  docker('run', '-d', '--name', `${N}-ch`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${pw.db}`, '--ulimit', 'nofile=262144', 'clickhouse/clickhouse-server:26.8')
+  docker('run', '-d', '--name', `${N}-ch`, '-p', `${CH}:8123`, '-e', 'CLICKHOUSE_USER=logs', '-e', `CLICKHOUSE_PASSWORD=${pw.db}`, '--ulimit', 'nofile=262144', process.env.CLICKHOUSE_IMAGE ?? 'clickhouse/clickhouse-server:26.8')
   docker('run', '-d', '--name', `${N}-kc`, '-p', `${KC}:8080`, '-e', 'KC_BOOTSTRAP_ADMIN_USERNAME=admin', '-e', `KC_BOOTSTRAP_ADMIN_PASSWORD=${pw.first}`, '-v', `${tmp.replaceAll('\\', '/')}/realm.json:/opt/keycloak/data/import/realm.json:ro`, 'quay.io/keycloak/keycloak:26.8.4', 'start-dev', '--import-realm')
   docker('run', '-d', '--name', `${N}-ld`, '-p', `${LD}:389`, '-e', 'LDAP_DOMAIN=example.org', '-e', `LDAP_ADMIN_PASSWORD=${pw.ldapAdmin}`, '-e', 'LDAP_TLS=false', 'osixia/openldap:1.5.0')
   docker('run', '-d', '--name', `${N}-mp`, '-p', `${MP}:8025`, '-p', `${SMTP}:1025`, 'axllent/mailpit:latest')
