@@ -44,6 +44,8 @@ public sealed class DbHost(int shard, int replica, string url)
     /// <summary>Bırakılan kopya bu andan önce yeniden denenmez. Hep geç kalan kopya yazmayı sürekli bekletmesin diye ara her seferinde uzar.</summary>
     public long RetryAt;
     public int Pause;
+    /// <summary>Süren eşitleme.</summary>
+    public Task Sync = Task.CompletedTask;
     public long FullAt;
     /// <summary>Sunucuya ulaşılamadığı anlaşılınca yarıda kalan yazmaları keser.</summary>
     public CancellationTokenSource Gone = new();
@@ -160,7 +162,7 @@ public sealed class ClickHouse
                 else if (h.Bare) Mark(h, 1, "tables are missing");
                 else if (Pair(h.Shard) && was == 1 && Environment.TickCount64 < h.RetryAt) { }
                 else if (was < 2 && N("late") > 10) Mark(h, 1, $"catching up, {N("late"):0} s behind");
-                else if (Pair(h.Shard)) await Join(h, was, limit.Token);
+                else if (Pair(h.Shard)) Join(h, was, ct);
                 else
                 {
                     // Ayarlar okunup geri yazılır: eskisini okumamak için sıradaki kayıtların gelmesi beklenir
@@ -169,7 +171,7 @@ public sealed class ClickHouse
                 }
                 return was == 0 || h.Bare;
             }
-            catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or IOException or OperationCanceledException or ClickHouseException) { if (h.Error != "catching up") { Mark(h, 0, e.Message); Interlocked.Exchange(ref h.Gone, new()).Cancel(); } return false; }
+            catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or IOException or OperationCanceledException or ClickHouseException) { if (h.Error != "catching up" || Pair(h.Shard)) { Mark(h, 0, e.Message); Interlocked.Exchange(ref h.Gone, new()).Cancel(); } return false; }
         }));
         return back.Any(b => b);
     }
@@ -180,6 +182,8 @@ public sealed class ClickHouse
 
     /// <summary>İki kopya varken ikinci kopya en çok bu kadar beklenir; sonra tek kopyaya yazılır.</summary>
     private const int ConfirmSeconds = 10;
+    /// <summary>Geri gelen kopyanın eksiklerini tamamlaması en çok bu kadar sürer; sonra baştan denenir, o arada alınan satırlar yerinde kalır.</summary>
+    private const int JoinSeconds = 110;
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, int> _alone = new(); // ikinci kopyayı beklemeden süren yazmalar
     private readonly Dictionary<(DbHost, string), Round> _rounds = [];
@@ -212,32 +216,47 @@ public sealed class ClickHouse
 
     /// <summary>
     /// Geri gelen kopyayı ikinci kopya yapar. Önce yeni satırlar ikisine birden yazılmaya başlar, sonra o ana kadar tek kopyaya yazılanların gelmesi beklenir;
-    /// böylece "çalışıyor" görünen kopyada eksik satır yoktur.
+    /// böylece "çalışıyor" görünen kopyada eksik satır yoktur. Eşitleme uzun sürebilir: denetim onu beklemez, sürerken yenisini de başlatmaz.
     /// </summary>
-    private async Task Join(DbHost h, int was, CancellationToken ct)
+    private void Join(DbHost h, int was, CancellationToken ct)
     {
         // Açılışta etkin kopya zaten tam sayılır; ötekinin geride olup olmadığına bakılır
         if (was == 2 && (h.Full || Active(h.Shard) == h)) { h.Full = true; return; }
-        var drops = Volatile.Read(ref h.Drops);
         if (was < 2) Mark(h, 1, "catching up");
+        if (h.Sync.IsCompleted) h.Sync = Task.Run(() => Go(h, ct), CancellationToken.None);
+    }
+
+    private async Task Go(DbHost h, CancellationToken stop)
+    {
+        var drops = Volatile.Read(ref h.Drops);
+        // Bu arada kapandıysa ya da diski boş geri geldiyse baştan başlanır
+        bool Lost() => h.State == 0 || h.Bare;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromSeconds(JoinSeconds));
         try
         {
             // Hiç satır almayan kopya yazmaları bekletmesin: önce kendi başına yetişebildiğine bakılır
             await All();
+            if (Lost()) return;
             h.Joining = true;
             var open = _alone.Where(x => x.Value == h.Shard).Select(x => x.Key).ToArray();
-            while (open.Any(_alone.ContainsKey)) await Task.Delay(20, ct);
+            while (open.Any(_alone.ContainsKey)) await Task.Delay(20, limit.Token);
             await All();
         }
-        catch (Exception e) when (e is ClickHouseException or OperationCanceledException) { if (h.State == 2) Mark(h, 1, "catching up"); return; }
+        catch (Exception e) when (e is ClickHouseException or HttpRequestException or IOException or OperationCanceledException)
+        {
+            lock (h) { h.Joining = false; if (h.State == 2 && !h.Full) Mark(h, 1, "catching up"); }
+            return;
+        }
         lock (h)
         {
-            if (drops != h.Drops || !h.Joining) return;
+            if (drops != h.Drops || !h.Joining || Lost()) return;
             (h.Joining, h.Full, h.FullAt) = (false, true, Environment.TickCount64);
             Mark(h, 2, "");
         }
 
-        async Task All() => await Task.WhenAll((await Read(h, "SELECT table AS t FROM system.replicas WHERE database = {db:String}", new Dictionary<string, object> { ["db"] = Db }, 5, ct)).Select(t => Caught(h, t.GetProperty("t").GetString()!).WaitAsync(ct)));
+        async Task All() => await Task.WhenAll((await Read(h, "SELECT table AS t FROM system.replicas WHERE database = {db:String}", new Dictionary<string, object> { ["db"] = Db }, 20, limit.Token))
+            .Select(t => Run(h, $"SYSTEM SYNC REPLICA {Db}.{t.GetProperty("t").GetString()} LIGHTWEIGHT", limit.Token, $"&receive_timeout={JoinSeconds}&max_execution_time={JoinSeconds}")));
     }
 
     /// <summary>Kopya, bu çağrıdan önce yazılmış satırların hepsini alınca biter. Aynı anda soranlar tek beklemeyi paylaşır.</summary>
@@ -259,18 +278,31 @@ public sealed class ClickHouse
     }
 
     /// <summary>Tek kopyaya yazılmış satırlar için: öteki kopya sağlamsa onun da alması beklenir. Almazsa bırakılır; yazan sunucu bu arada gittiyse sonuç belirsizdir.</summary>
-    private async Task Confirm(DbHost h, string table, CancellationToken ct)
+    /// <param name="began">Yazma başlamadan önceki an (<see cref="Environment.TickCount64"/>).</param>
+    private async Task Confirm(DbHost h, string table, long began, CancellationToken ct)
     {
         var other = Other(h);
         if (!Takes(other)) return;
+        Exception? late = null;
+        var asked = Environment.TickCount64;
         try { await Task.WhenAll(Fed(table).Select(t => Caught(other, t))).WaitAsync(TimeSpan.FromSeconds(ConfirmSeconds), ct); }
-        catch (Exception e) when (!ct.IsCancellationRequested && e is ClickHouseException or HttpRequestException or IOException or OperationCanceledException or TimeoutException)
+        catch (Exception e) when (!ct.IsCancellationRequested && e is ClickHouseException or HttpRequestException or IOException or OperationCanceledException or TimeoutException) { late = e; }
+        // Yanıt vermesi yetmez: diskiyle yok olan sunucunun yerine bu arada boşu gelmiş olabilir, o zaman öteki kopya da satırı beklemekten vazgeçer.
+        // Çabuk biten bekleyişte buna zaman yoktur, bakılmaz.
+        if (late is null && Environment.TickCount64 - asked < 1000) return;
+        try
         {
-            try { using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct); limit.CancelAfter(3000); await Run(h, "SELECT 1", limit.Token); }
-            catch (Exception x) when (!ct.IsCancellationRequested && x is ClickHouseException or HttpRequestException or IOException or OperationCanceledException) { throw new HttpRequestException("the database server went away before its replica had the lines", x); /* çağıranlar kopan bağlantı gibi ele alır */ }
-            Drop(other, e.Message);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(3000);
+            var up = double.Parse((await Read(h, "SELECT uptime() AS up", new Dictionary<string, object>(), 3, limit.Token))[0].GetProperty("up").ToString(), CultureInfo.InvariantCulture);
+            if (!Stayed(up, Environment.TickCount64 - began)) throw new IOException("it was started again");
         }
+        catch (Exception x) when (!ct.IsCancellationRequested && x is ClickHouseException or HttpRequestException or IOException or OperationCanceledException) { throw new HttpRequestException("the database server went away before its replica had the lines", x); /* çağıranlar kopan bağlantı gibi ele alır */ }
+        if (late is not null) Drop(other, late.Message);
     }
+
+    /// <summary>Sunucu yazma başladığından beri hep açık mıydı? Süre tam saniyedir, aşağı yuvarlanır; emin olunamıyorsa hayır.</summary>
+    internal static bool Stayed(double upSeconds, long sinceMs) => upSeconds * 1000 >= sinceMs;
 
     /// <summary>Tablo ve onun satırlarından beslenen tablolar.</summary>
     private string[] Fed(string table) => _fed.GetOrAdd(table, t => [t, .. Schema.Fed(t)]);
@@ -283,9 +315,10 @@ public sealed class ClickHouse
     public async Task<bool> Finish(string table, string columns, Func<HttpContent> rows, string token, int shard, FirstRow row, Held held, CancellationToken ct)
     {
         using var _ = Alone(shard);
+        var began = Environment.TickCount64;
         var used = await Try(shard, true, h => Repeat(h, table, columns, rows, token, row, held, ct), ct);
         if (used is null) return false;
-        await Confirm(used, table, ct);
+        await Confirm(used, table, began, ct);
         return true;
     }
 
@@ -296,14 +329,14 @@ public sealed class ClickHouse
     /// <returns>Null: satırın gelip gelmeyeceği henüz belli değil.</returns>
     private async Task<DbHost?> Repeat(DbHost h, string table, string columns, Func<HttpContent> rows, string token, FirstRow row, Held held, CancellationToken ct)
     {
-        const string Views = "&parallel_view_processing=1", NoViews = Views + "&deduplicate_blocks_in_dependent_materialized_views=0";
+        const string Views = "&parallel_view_processing=1";
         if (!held.Again)
         {
             // Satır burada: yarım kalmış olabilecek sayaçlar tamamlanır
             if (await Has(h, table, row, ct) || await Nothing(h, table, ct) is var none && none && await Has(h, table, row, ct)) { await Send(h, table, columns, rows, token, Views, ct); return h; }
             if (!none) return null;
-            // Ya hiç yazılmamıştır ya da onu tutan sunucu diskiyle birlikte yok olmuştur. İkincisinde bu yazma yok sayılır, sayaçlara da dokunmaz
-            await Send(h, table, columns, rows, token, NoViews, ct);
+            // Ya hiç yazılmamıştır ya da onu tutan sunucu diskiyle birlikte yok olmuştur. İkincisinde bu yazma yok sayılır. Görünümlerin belirteçleri de sorulur: sorulmazsa yok sayılan satır sayaçlara yine eklenir
+            await Send(h, table, columns, rows, token, Views, ct);
             if (await Has(h, table, row, ct)) return h;
             held.Again = true;
         }
@@ -368,8 +401,9 @@ public sealed class ClickHouse
         if (!insert || !Pair(shard)) { await Try(shard, false, async h => { if (insert) Whole(h); await Run(h, sql, ct, extra, args); return true; }, ct); return; }
         // Bir kopyaya yazılır, sonra ötekinin alması beklenir
         using var _ = Alone(shard);
+        var began = Environment.TickCount64;
         var used = await Try(shard, false, async h => { Whole(h); await Run(h, sql, ct, extra, args); return h; }, ct);
-        await Confirm(used, sql[(sql.IndexOf('.') + 1)..].Split(' ', 2)[0], ct);
+        await Confirm(used, sql[(sql.IndexOf('.') + 1)..].Split(' ', 2)[0], began, ct);
     }
 
     private static void Whole(DbHost h) { if (h.Bare) throw new ClickHouseException(60, "tables are missing"); }
@@ -471,6 +505,7 @@ public sealed class ClickHouse
         if (!Pair(shard)) { await Try(shard, true, async h => { await Send(h, table, columns, rows, token, more, ct); return true; }, ct); return null; }
 
         using var _ = Alone(shard);
+        var began = Environment.TickCount64;
         try
         {
             var held = new Held(shard);
@@ -484,7 +519,7 @@ public sealed class ClickHouse
                 catch (Exception e) when (!NeverSent(e)) { tried = true; throw; }
             }, ct);
             if (used is null) return held;
-            await Confirm(used, table, ct);
+            await Confirm(used, table, began, ct);
             return null;
         }
         catch (Exception e) when (tried && NeverSent(e)) { throw new IOException(e.Message, e); }
@@ -494,7 +529,7 @@ public sealed class ClickHouse
     {
         Whole(h);
         var sql = Uri.EscapeDataString($"INSERT INTO {Db}.{table} ({columns}) FORMAT RowBinary");
-        using var q = Request(h, $"query={sql}&insert_deduplication_token={Uri.EscapeDataString(token)}&insert_deduplicate=1&async_insert=0&input_format_parallel_parsing=0&max_insert_block_size=20000000&max_partitions_per_insert_block=5000&wait_end_of_query=1&http_max_field_value_size=1048576{(more.Contains("dependent_materialized", StringComparison.Ordinal) ? "" : "&deduplicate_blocks_in_dependent_materialized_views=1")}{more}", rows());
+        using var q = Request(h, $"query={sql}&insert_deduplication_token={Uri.EscapeDataString(token)}&insert_deduplicate=1&async_insert=0&input_format_parallel_parsing=0&max_insert_block_size=20000000&max_partitions_per_insert_block=5000&wait_end_of_query=1&http_max_field_value_size=1048576&deduplicate_blocks_in_dependent_materialized_views=1{more}", rows());
         var began = System.Diagnostics.Stopwatch.GetTimestamp();
         using var r = await _http.SendAsync(q, ct);
         await Check(r, ct);

@@ -46,7 +46,7 @@ export async function server(db, port, env = {}) {
     s.out = ''
     s.proc = spawn('dotnet', [join(root, `src/Server/bin/${process.env.CONF ?? 'Debug'}/net10.0/${brand.name}.Server.dll`), '--contentRoot', join(root, 'src/Server')], { env: { ...process.env, ...Object.fromEntries(Object.entries({ CLICKHOUSE_URL: `http://localhost:${CH}`, CLICKHOUSE_USER: 'logs', CLICKHOUSE_PASSWORD: dbPassword, DATABASE: db, DATA_DIR: join(tmp, db), PORT: port, GRPC_PORT: 0, INGEST_KEY: 'test-ingest', ALERT_SECONDS: 2, FLUSH_MS: 200, SECRET_KEY: 'test-secret-key', MIN_FREE_DISK_MB: 1, ADMIN_PASSWORD: 'test-password-1', ...env, ...more }).map(([k, v]) => [P + k, String(v)])) } })
     s.proc.stdout.on('data', (x) => (s.out += x)); s.proc.stderr.on('data', (x) => (s.out += x))
-    if (!(await until(async () => (await (await fetch(base + '/api/auth')).json()).ready))) throw new Error('server did not start\n' + s.out)
+    if (!(await until(async () => (await (await fetch(base + '/api/auth')).json()).ready, 150e3))) throw new Error('server did not start\n' + s.out)
     await until(async () => (await fetch(base + '/ready')).ok)
   }
   s.stop = () => new Promise((r) => { if (!s.proc || s.proc.exitCode !== null || s.proc.signalCode) return r(); s.proc.once('exit', r); s.proc.kill() })

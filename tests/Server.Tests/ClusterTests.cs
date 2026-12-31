@@ -102,6 +102,14 @@ public class ClusterTests
         Assert.Empty(Schema.Fed("meta"));
     }
 
+    /// <summary>Yok olup boş diskle geri gelen sunucu yanıt verir ama yazılanlar artık onda değildir.</summary>
+    [Theory]
+    [InlineData(3600, 10_500, true)]
+    [InlineData(5, 10_500, false)]
+    [InlineData(10, 10_500, false)]
+    [InlineData(11, 10_500, true)]
+    public void A_server_that_started_after_the_write_does_not_vouch_for_it(double up, long since, bool stayed) => Assert.Equal(stayed, ClickHouse.Stayed(up, since));
+
     [Fact]
     public void The_first_row_of_a_batch_is_found_again()
     {
