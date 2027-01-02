@@ -59,7 +59,14 @@ function App() {
   // Bekleme ekranı da doğru renkle açılsın diye ilk boyamadan önce
   useLayoutEffect(() => {
     const m = matchMedia('(prefers-color-scheme: dark)')
-    const f = () => { document.documentElement.dataset.theme = theme === 'auto' ? (m.matches ? 'dark' : 'light') : theme; const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); document.querySelectorAll('meta[name=theme-color]').forEach((x) => x.setAttribute('content', bg)) }
+    const f = () => {
+      const now = theme === 'auto' ? (m.matches ? 'dark' : 'light') : theme
+      document.documentElement.dataset.theme = now
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
+      document.querySelectorAll('meta[name=theme-color]').forEach((x) => x.setAttribute('content', bg))
+      // Yüklü uygulamanın sistem çubukları rengini buradan alır (vite.config.ts)
+      document.querySelector('link[rel=manifest]')?.setAttribute('href', now === 'light' ? '/manifest-light.webmanifest' : '/manifest.webmanifest')
+    }
     f(); m.addEventListener('change', f)
     return () => m.removeEventListener('change', f)
   }, [theme])
