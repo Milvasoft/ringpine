@@ -3,7 +3,7 @@ import { ago, t, tf, when } from '../i18n'
 import { useApi, type ApiError } from '../lib'
 import { send, useAct, type AuthState } from '../me'
 import { Bar, Confirm, Err, Icon, Segments } from '../ui'
-import { Shell } from './Login'
+import { Shell } from './LoginShell'
 
 interface Asked { name: string; host: string; local: boolean }
 /** Bir uygulama (Claude gibi) kişinin girişiyle bağlanmak istiyor; izin burada verilir. */

@@ -196,6 +196,13 @@ try {
   ok('the first account still gets in', (await new Browser().login('selin', pw.first)).s === 204)
   ok('the last way in cannot be removed', (await admin.api(`/sso/${sid}`, 'DELETE')).d.error === 'sso_last')
   await admin.api('/settings/general', 'PUT', { passwordLogin: true, publicUrl: B, language: 'tr' })
+  const page = async () => (await new Browser().api('/auth')).d?.loginPage, general = { passwordLogin: true, publicUrl: B, language: 'tr' }, first = await page()
+  await admin.api('/settings/general', 'PUT', { ...general, loginPage: 'classic' })
+  const chosen = await page()
+  await admin.api('/settings/general', 'PUT', general)
+  const kept = await page(), wrong = (await admin.api('/settings/general', 'PUT', { ...general, loginPage: 'x' })).s
+  ok('sign-in screen: forest at first, the choice is public and stays when it is left out', first === 'forest' && chosen === 'classic' && kept === 'classic' && await page() === 'classic', JSON.stringify({ first, chosen, kept, wrong }))
+  await admin.api('/settings/general', 'PUT', { ...general, loginPage: 'forest' })
 
   // ---- SAML
   const meta = `http://localhost:${KC}/realms/test/protocol/saml/descriptor`, sm = { kind: 'saml', name: 'Company SAML', enabled: true, authority: meta, autoCreate: true, defaultRole: 'viewer', domains: ['example.com'], map: [{ group: 'log-admins', role: 'admin' }] }

@@ -7,6 +7,11 @@ The client libraries have their own versions; see [sdks](sdks).
 - Added to the home screen of a phone or tablet, the interface opens as an app, in portrait and landscape, and the system bars take its dark colour instead of white. If you added it before, remove it and add it again.
 - On tablets: notifications and your account stay visible at the bottom of the menu on low screens, menu rows are larger for fingers, and the mark of the open page under **Settings** sits in its place in portrait.
 
+## Unreleased
+
+- New sign-in screen: a pine forest made of log lines. It answers as you type, and on sign-in the camera looks down on the tree, its lines close into rings and the panel opens through them. It stands still when your system asks for less motion, and draws less on slower devices.
+- The simple sign-in screen is redrawn too. Choose between the two under **Settings → General → Sign-in screen**. Both show a password on request and say when Caps Lock is on.
+
 ## 0.14.0
 
 - SAML: encrypted assertions are accepted. The server makes its own key for this, and its metadata carries the certificate. [How](docs/operations.md#encrypted-saml-assertions)

@@ -10,6 +10,7 @@ import { Channels } from './Channels'
 import { CodeSettings } from './CodeSettings'
 import { SharedLinks } from './Share'
 import { ConfigFile } from './ConfigFile'
+import { LoginPages, type LoginPage } from './LoginPages'
 import { Processing } from './Processing'
 import { Scim } from './Scim'
 import { Security } from './Security'
@@ -52,12 +53,12 @@ export function Settings({ id }: { id: string }) {
   )
 }
 
-interface G { publicUrl: string; passwordLogin: boolean; language: string; detected: string; encrypts: boolean }
+interface G { publicUrl: string; passwordLogin: boolean; language: string; loginPage: LoginPage; detected: string; encrypts: boolean }
 function General() {
   const r = useApi<G>('/settings/general'), can = useCan(), toast = useToast(), act = useAct(), [v, setV] = useState<G>()
   useEffect(() => { if (r.data) setV(r.data) }, [r.data])
-  const same = v && r.data && v.publicUrl === r.data.publicUrl && v.passwordLogin === r.data.passwordLogin && v.language === r.data.language
-  const save = () => act.run(async () => { await send('PUT', '/settings/general', { publicUrl: v!.publicUrl, passwordLogin: v!.passwordLogin, language: v!.language }); toast(t('saved')); r.reload() })
+  const same = v && r.data && v.publicUrl === r.data.publicUrl && v.passwordLogin === r.data.passwordLogin && v.language === r.data.language && v.loginPage === r.data.loginPage
+  const save = () => act.run(async () => { await send('PUT', '/settings/general', { publicUrl: v!.publicUrl, passwordLogin: v!.passwordLogin, language: v!.language, loginPage: v!.loginPage }); toast(t('saved')); r.reload() })
   return <>
     <Head title={t('general')}><button className="btn primary" data-tour="general-save" disabled={act.busy || !v || !!same} onClick={save}>{t('save')}</button></Head>
     {(r.error ?? act.err) && <Err e={(r.error ?? act.err)!} />}
@@ -69,6 +70,7 @@ function General() {
       <div className="card"><header><h2>{t('security')}</h2></header><div className="body stack">
         <Switch label={t('passwordLogin')} tip={t('passwordLoginTip')} tour="general-password-login" disabled={!can('users.manage')} on={v.passwordLogin} onChange={(passwordLogin) => setV({ ...v, passwordLogin })} />
         <div className={'note' + (r.data!.encrypts ? '' : ' warn')}>{t(r.data!.encrypts ? 'encryptsOn' : 'encryptsOff')}</div></div></div>
+      <LoginPages value={v.loginPage} onChange={(loginPage) => setV({ ...v, loginPage })} />
     </div>}
   </>
 }

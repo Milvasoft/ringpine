@@ -210,7 +210,7 @@ GET /api/activity | Activity log: who changed what
 GET /api/activity/export | Download the activity log | Streams `csv` or `ndjson`.
 
 GET /api/system | State of the server: version, queue, storage, database
-GET /api/settings/general | General settings: public address, language, password sign-in
+GET /api/settings/general | General settings: public address, language, password sign-in, sign-in screen (loginPage: forest or classic)
 PUT /api/settings/general | Change the general settings
 GET /api/settings/security | Security policy: second step, password length, session length, allowed networks
 PUT /api/settings/security | Change the security policy | `secondStep`: empty, everyone or roles. A wrong network list locks everyone out.

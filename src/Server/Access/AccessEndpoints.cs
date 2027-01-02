@@ -31,18 +31,20 @@ public static class AccessEndpoints
         Roles(app);
         Providers(app);
         app.MapGet("/api/activity", async (Activity a, string? actor, string? action, DateTime? before, int? limit, CancellationToken ct) => Results.Json(await a.List(actor, action, before?.ToUniversalTime(), limit ?? 100, ct))).Need(Perm.Activity);
-        app.MapGet("/api/settings/general", (HttpContext c, MetaStore m, Sso sso, Protector p) => Results.Json(new { m.General.PublicUrl, m.General.PasswordLogin, m.General.Language, detected = $"{c.Request.Scheme}://{c.Request.Host}", encrypts = p.Encrypts })).Need(Perm.Settings);
+        app.MapGet("/api/settings/general", (HttpContext c, MetaStore m, Sso sso, Protector p) => Results.Json(new { m.General.PublicUrl, m.General.PasswordLogin, m.General.Language, loginPage = LoginPage(m), detected = $"{c.Request.Scheme}://{c.Request.Host}", encrypts = p.Encrypts })).Need(Perm.Settings);
         app.MapPut("/api/settings/general", async (HttpContext c, MetaStore m, Activity log, General r, CancellationToken ct) =>
         {
             var url = string.IsNullOrWhiteSpace(r.PublicUrl) ? "" : Outbound.Url(r.PublicUrl, "public");
             if (!r.PasswordLogin && !m.Sso.Any(x => x.Enabled)) throw new ArgumentException("sso_first");
             // Parolayla girişi kapatmak bir erişim kararıdır
             if (r.PasswordLogin != m.General.PasswordLogin && !c.Actor().Can(Perm.Users)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
-            await m.Save("setting", "general", new General(url, r.PasswordLogin, r.Language is "tr" or "zh" or "fr" ? r.Language : "en"), ct);
+            await m.Save("setting", "general", new General(url, r.PasswordLogin, r.Language is "tr" or "zh" or "fr" ? r.Language : "en", r.LoginPage is "forest" or "classic" ? r.LoginPage : m.General.LoginPage), ct);
             await log.Add(c, "settings.general", url, r.PasswordLogin ? "" : "password sign-in off");
             return Results.NoContent();
         }).Need(Perm.Settings);
     }
+
+    private static string LoginPage(MetaStore m) => m.General.LoginPage ?? "forest";
 
     // ---- giriş
 
@@ -72,7 +74,7 @@ public static class AccessEndpoints
             return Results.Json(new
             {
                 brand = Settings.Brand, ready = m.Ready, setup = m.Ready && !m.HasUsers, signedIn = u is not null, passwordLogin = m.General.PasswordLogin || m.Sso.Any(p => p is { Enabled: true, Kind: "ldap" }),
-                passkeys = m.Users.Any(x => x is { Active: true, Passkeys.Length: > 0 } && (m.General.PasswordLogin || x.Id == MetaStore.FirstUser)), minPassword = m.Security.MinPassword,
+                passkeys = m.Users.Any(x => x is { Active: true, Passkeys.Length: > 0 } && (m.General.PasswordLogin || x.Id == MetaStore.FirstUser)), minPassword = m.Security.MinPassword, loginPage = LoginPage(m),
                 sso = m.Sso.Where(p => p is { Enabled: true, Kind: "oidc" or "saml" }).Select(p => new { p.Id, p.Name }),
                 user = u is null ? null : new { u.Id, u.UserName, u.Name, u.Email, roles = m.Roles.Where(r => u.Roles.Contains(r.Id)).Select(r => new { r.Id, r.Name }), permissions = m.ActorOf(u).Permissions, u.MustChange, hasPassword = u.Password.Length > 0, fixedPassword = u.Id == MetaStore.FirstUser && m.FixedPassword, passkeys = u.Passkeys?.Length ?? 0, secondStepMissing = m.MissesSecondStep(u), twoStep = u.Totp.Length > 0, recoveryLeft = u.Recovery?.Length ?? 0, hide = u.Hide ?? [], links = u.Links.Select(l => l.Split('|')[0]) },
             });

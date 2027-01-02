@@ -43,7 +43,8 @@ public sealed record Running(string Project, string Service, string Env, string 
 
 /// <param name="PublicUrl">Tarayıcıdan görülen adres; SSO dönüş adresi ve bildirimlerdeki bağlantılar bundan üretilir.</param>
 /// <param name="PasswordLogin">Kapalıysa yalnızca SSO ile girilir. İlk yönetici hesabı her zaman parolayla girebilir.</param>
-public sealed record General(string PublicUrl = "", bool PasswordLogin = true, string Language = "en");
+/// <param name="LoginPage">Giriş ekranı: "forest" hareketli orman, "classic" hareketsiz sayfa. Boşsa orman.</param>
+public sealed record General(string PublicUrl = "", bool PasswordLogin = true, string Language = "en", string? LoginPage = null);
 
 /// <summary>
 /// Anahtar, kullanıcı ve ayar kayıtları. Giriş yolu veritabanına sormaz: bellekteki kopyayı kullanır, kopya diskte de durur.
