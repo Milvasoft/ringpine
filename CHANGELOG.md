@@ -2,6 +2,11 @@
 
 The client libraries have their own versions; see [sdks](sdks).
 
+## 0.14.1
+
+- Added to the home screen of a phone or tablet, the interface opens as an app, in portrait and landscape, and the system bars take its dark colour instead of white. If you added it before, remove it and add it again.
+- On tablets: notifications and your account stay visible at the bottom of the menu on low screens, menu rows are larger for fingers, and the mark of the open page under **Settings** sits in its place in portrait.
+
 ## 0.14.0
 
 - SAML: encrypted assertions are accepted. The server makes its own key for this, and its metadata carries the certificate. [How](docs/operations.md#encrypted-saml-assertions)

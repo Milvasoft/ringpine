@@ -59,7 +59,7 @@ function App() {
   // Bekleme ekranı da doğru renkle açılsın diye ilk boyamadan önce
   useLayoutEffect(() => {
     const m = matchMedia('(prefers-color-scheme: dark)')
-    const f = () => { document.documentElement.dataset.theme = theme === 'auto' ? (m.matches ? 'dark' : 'light') : theme; document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()) }
+    const f = () => { document.documentElement.dataset.theme = theme === 'auto' ? (m.matches ? 'dark' : 'light') : theme; const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); document.querySelectorAll('meta[name=theme-color]').forEach((x) => x.setAttribute('content', bg)) }
     f(); m.addEventListener('change', f)
     return () => m.removeEventListener('change', f)
   }, [theme])
@@ -91,8 +91,10 @@ function App() {
         <ProjectSwitch />
         {grouped(nav).map((g) => <div key={g.k} className="navgroup" role="group" aria-labelledby={'ng-' + g.k}><h2 id={'ng-' + g.k}>{t(g.k)}</h2>{g.items.map((n) => <Link key={n.k} to={n.to + keep()} className="nav" data-tour={`nav-${n.k}`} aria-current={'/' + seg === n.to ? 'page' : undefined} onClick={() => setOpen(false)}><Icon n={n.k} />{t(n.k)}</Link>)}</div>)}
         <div className="grow" />
-        <Bell className="nav quiet" />
-        <AccountMenu theme={theme} setTheme={setTheme} onSignOut={out} />
+        <div className="sidefoot">
+          <Bell className="nav quiet" />
+          <AccountMenu theme={theme} setTheme={setTheme} onSignOut={out} />
+        </div>
       </Side>
       <main key={seg === 'settings' ? seg : seg + id} id="main" tabIndex={-1}>
         {!allowed ? <div className="page"><div className="card"><Empty title={t('err.forbidden')} text={t('forbiddenText')} /></div></div> : seg === 'alerts' ? <AlertsPage /> : seg === 'settings' ? <Settings id={id} /> : seg === 'profile' ? <Profile /> : seg === 'incident' ? <Incident /> : seg === 'patterns' ? (id ? <PatternPage id={id} /> : <Patterns />) : seg === 'services' ? (id ? <ServicePage name={id} /> : <Services />) : seg === 'apps' ? (id ? <AppPage name={id} /> : <Apps />) : seg === 'hosts' ? (id ? <HostPage name={id} /> : <Hosts />) : seg === 'deploys' ? <Deploys /> : seg === 'fixes' ? <Fixes /> : seg === 'connect' ? <Connect /> : seg === 'system' ? <System /> : seg === 'traces' ? (id ? <TracePage id={id} /> : <Traces />) : seg === 'map' ? <ServiceMap /> : seg === 'metrics' ? <Metrics /> : seg === 'monitors' ? <Monitors /> : seg === 'operation' ? <OperationPage /> : seg === 'dashboards' ? (id ? <DashboardPage id={id} /> : <Dashboards />) : <Logs />}
